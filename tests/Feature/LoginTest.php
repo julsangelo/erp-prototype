@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\UserRole;
 use Database\Seeders\DemoUserSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Inertia\Testing\AssertableInertia;
@@ -21,17 +22,36 @@ class LoginTest extends TestCase
         );
     }
 
-    public function test_the_seeded_demo_user_can_sign_in(): void
+    public function test_the_default_seeder_creates_a_demo_administrator_who_can_sign_in(): void
     {
-        $this->seed(DemoUserSeeder::class);
+        $this->seed();
 
         $response = $this->post('/sign-in', [
-            'email' => 'john.doe@example.com',
+            'email' => 'system.admin@example.com',
             'password' => 'strongpassword',
         ]);
 
         $response->assertRedirectToRoute('home');
-        $this->assertAuthenticatedAs(User::where('email', 'john.doe@example.com')->firstOrFail());
+        $this->assertAuthenticatedAs(User::where('email', 'system.admin@example.com')->where('name', 'System Admin')->firstOrFail());
+        $this->get(route('home'))->assertRedirectToRoute('users.index');
+    }
+
+    public function test_reseeding_renames_the_existing_demo_user_and_preserves_the_password(): void
+    {
+        $user = User::factory()->create([
+            'email' => 'john.doe@example.com',
+            'role' => UserRole::Member,
+        ]);
+        $passwordHash = $user->password;
+
+        $this->seed(DemoUserSeeder::class);
+
+        $user->refresh();
+        $this->assertSame(UserRole::Admin, $user->role);
+        $this->assertSame('System Admin', $user->name);
+        $this->assertSame('system.admin@example.com', $user->email);
+        $this->assertSame($passwordHash, $user->password);
+        $this->assertDatabaseCount('users', 1);
     }
 
     public function test_a_wrong_password_leaves_the_visitor_signed_out(): void

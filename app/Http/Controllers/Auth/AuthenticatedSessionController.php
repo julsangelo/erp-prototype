@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\UserStatus;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -41,7 +42,11 @@ class AuthenticatedSessionController extends Controller
             ]);
         }
 
-        if (! Auth::attempt($credentials)) {
+        if (! Auth::attempt([
+            ...$credentials,
+            'status' => UserStatus::Active->value,
+            'setup_pending' => false,
+        ])) {
             RateLimiter::hit($throttleKey);
 
             throw ValidationException::withMessages(['email' => __('auth.failed')]);

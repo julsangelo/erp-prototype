@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\User;
+use App\UserRole;
 use Illuminate\Database\Seeder;
 
 class DemoUserSeeder extends Seeder
@@ -16,9 +17,17 @@ class DemoUserSeeder extends Seeder
             return;
         }
 
-        User::firstOrCreate(
-            ['email' => 'john.doe@example.com'],
-            ['name' => 'John Doe', 'password' => 'strongpassword'],
-        );
+        $email = 'system.admin@example.com';
+        $attributes = ['name' => 'System Admin', 'role' => UserRole::Admin];
+
+        $user = User::where('email', $email)->first()
+            ?? User::where('email', 'john.doe@example.com')->first()
+            ?? User::firstOrCreate(['email' => $email], [...$attributes, 'password' => 'strongpassword']);
+
+        $user->fill([...$attributes, 'email' => $email]);
+
+        if ($user->isDirty()) {
+            $user->save();
+        }
     }
 }
