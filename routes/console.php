@@ -1,8 +1,29 @@
 <?php
 
+use App\Models\User;
+use App\UserRole;
+use App\UserStatus;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Artisan::command('users:grant-admin {email}', function (string $email): int {
+    $user = User::query()->where('email', $email)
+        ->where('status', UserStatus::Active)
+        ->where('setup_pending', false)
+        ->first();
+
+    if ($user === null) {
+        $this->error('No active account with a password matches that email.');
+
+        return 1;
+    }
+
+    $user->update(['role' => UserRole::Admin]);
+    $this->info('Administrator access granted.');
+
+    return 0;
+})->purpose('Grant administrator access to an existing active account');

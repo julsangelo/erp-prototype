@@ -1,4 +1,4 @@
-import { Head, useForm } from '@inertiajs/react';
+import { Head, useForm, usePage } from '@inertiajs/react';
 import type { SubmitEvent } from 'react';
 import { z } from 'zod';
 import { store } from '@/actions/App/Http/Controllers/Auth/AuthenticatedSessionController';
@@ -26,6 +26,7 @@ const signInSchema = z.object({
 });
 
 export default function SignIn() {
+    const { flash } = usePage();
     const form = useForm<z.input<typeof signInSchema>>({
         email: '',
         password: '',
@@ -79,6 +80,14 @@ export default function SignIn() {
                 </CardHeader>
 
                 <CardContent>
+                    {flash.message && (
+                        <p
+                            role="status"
+                            className="mb-4 rounded-md border bg-muted p-3 text-sm"
+                        >
+                            {flash.message}
+                        </p>
+                    )}
                     <form onSubmit={signIn} noValidate className="grid gap-5">
                         <div className="grid gap-2">
                             <Label

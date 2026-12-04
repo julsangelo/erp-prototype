@@ -1,11 +1,14 @@
 <?php
 
+use App\Http\Middleware\EnsureActiveAccount;
 use App\Http\Middleware\HandleInertiaRequests;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -15,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [
+            EnsureActiveAccount::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
         ]);
@@ -23,4 +27,29 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        $exceptions->respond(function (Response $response, Throwable $exception, Request $request): Response {
+            $action = match ($request->route()?->getName()) {
+                'users.store' => 'create',
+                'users.update' => 'update',
+                'users.destroy' => 'delete',
+                default => null,
+            };
+            $status = $exception instanceof AuthenticationException ? 401 : $response->getStatusCode();
+
+            if ($action === null || ! $request->headers->has('X-Inertia') || $status < 400) {
+                return $response;
+            }
+
+            $reason = match ($status) {
+                401, 419 => 'Your session has expired. Open the sign-in page and try again.',
+                403 => 'You do not have permission to perform this action.',
+                404 => 'This user no longer exists. Return to the directory and refresh the list.',
+                409 => 'The record changed. Refresh the page before trying again.',
+                429 => 'Too many requests. Wait a moment and try again.',
+                default => 'The request could not be completed. Refresh the directory to check the result before trying again.',
+            };
+
+            return response()->json(['userActionError' => "Could not {$action} the user. {$reason}"], $status);
+        });
     })->create();
