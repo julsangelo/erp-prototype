@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use LogicException;
 
 /**
  * @property int $id
@@ -66,6 +67,45 @@ class StockDocument extends Model
     public function isReversal(): bool
     {
         return $this->reversal_of_id !== null;
+    }
+
+    /** Whether the stored status makes the document read-only (lines and amounts frozen). */
+    public function isLocked(): bool
+    {
+        $status = $this->getOriginal('status');
+
+        return in_array($status, [DocumentStatus::Posted, DocumentStatus::InTransit, DocumentStatus::Cancelled], true);
+    }
+
+    /**
+     * Maker-checker: the creator, the last editor and the submitter all prepared the document,
+     * so none of them may approve it.
+     */
+    public function wasPreparedBy(User $user): bool
+    {
+        return in_array($user->id, [$this->created_by, $this->updated_by, $this->submitted_by], true);
+    }
+
+    protected static function booted(): void
+    {
+        static::updating(function (self $document): void {
+            $status = $document->getOriginal('status');
+
+            if (! in_array($status, [DocumentStatus::Posted, DocumentStatus::Cancelled], true)) {
+                return;
+            }
+
+            // A posted document only gets the link to its reversal; everything else is final.
+            if (array_diff(array_keys($document->getDirty()), ['reversed_by_id', 'updated_at']) !== []) {
+                throw new LogicException("{$document->number} is {$status->value} and cannot be changed. Post a reversal instead.");
+            }
+        });
+
+        static::deleting(function (self $document): void {
+            if ($document->getOriginal('status') !== DocumentStatus::Draft) {
+                throw new LogicException("{$document->number} cannot be deleted. Cancel or reverse it instead.");
+            }
+        });
     }
 
     /** @return HasMany<StockDocumentLine, $this> */

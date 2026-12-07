@@ -34,7 +34,7 @@ class UpdateInventorySettingsRequest extends FormRequest
             'features' => ['present', 'array'],
             'features.*' => ['bail', 'string', 'distinct', Rule::enum(Feature::class)],
             'default_costing_method' => ['required', Rule::enum(CostingMethod::class)->only(CostingMethod::available())],
-            'stock_frozen_until' => ['nullable', 'date_format:Y-m-d'],
+            'stock_frozen_until' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'over_receipt_tolerance_pct' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:100'],
             'retention_years' => ['required', 'integer', Rule::in(InventorySetting::RETENTION_OPTIONS)],
         ];
@@ -77,6 +77,7 @@ class UpdateInventorySettingsRequest extends FormRequest
             'default_costing_method.required' => 'Select a costing method.',
             'default_costing_method.enum' => 'Only moving average costing is available for now.',
             'stock_frozen_until.date_format' => 'Enter the freeze date as YYYY-MM-DD.',
+            'stock_frozen_until.before_or_equal' => 'The stock freeze date cannot be in the future.',
             'over_receipt_tolerance_pct.required' => 'Enter the over-receipt tolerance.',
             'over_receipt_tolerance_pct.numeric' => 'Enter the tolerance as a number.',
             'over_receipt_tolerance_pct.decimal' => 'Use at most two decimal places.',

@@ -1172,13 +1172,7 @@ export default function DocumentShowPage({
                                                                         line.unit_cost
                                                                     }
                                                                     className="min-w-28 text-right tabular-nums"
-                                                                    placeholder={
-                                                                        optionalCostTypes.includes(
-                                                                            data.doc_type,
-                                                                        )
-                                                                            ? 'Item cost'
-                                                                            : undefined
-                                                                    }
+                                                                    placeholder="Item cost"
                                                                     aria-invalid={Boolean(
                                                                         err(
                                                                             'unit_cost',
@@ -1312,7 +1306,18 @@ export default function DocumentShowPage({
                                                 {line.base_uom_symbol}
                                             </TableCell>
                                             <TableCell className={numCell}>
-                                                {money(line.unit_cost)}
+                                                {line.unit_cost === null &&
+                                                line.estimated_unit_cost ? (
+                                                    <span title="Unit cost missing; the item cost will be used">
+                                                        {
+                                                            line.estimated_unit_cost
+                                                        }
+                                                        /{line.base_uom_symbol}{' '}
+                                                        (item cost)
+                                                    </span>
+                                                ) : (
+                                                    money(line.unit_cost)
+                                                )}
                                             </TableCell>
                                             <TableCell className={numCell}>
                                                 {money(line.amount)}

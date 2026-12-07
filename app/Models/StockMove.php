@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Support\AppendOnlyQueryBuilder;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder;
 use LogicException;
 
 /**
@@ -87,6 +89,14 @@ class StockMove extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /** Mass updates and deletes through the query builder are refused too (model events do not fire for them). */
+    protected function newBaseQueryBuilder(): Builder
+    {
+        $connection = $this->getConnection();
+
+        return new AppendOnlyQueryBuilder($connection, $connection->getQueryGrammar(), $connection->getPostProcessor());
     }
 
     protected static function booted(): void

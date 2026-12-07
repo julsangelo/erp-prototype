@@ -249,6 +249,8 @@ export type DocumentLine = {
     serial_no: string | null;
     /** Raw editable value, per line unit; null without inventory.costs.view. */
     unit_cost: Display;
+    /** Item cost per base unit that posting will use for a blank inbound cost (unposted, costs.view only). */
+    estimated_unit_cost?: Display;
     amount: Display;
 };
 

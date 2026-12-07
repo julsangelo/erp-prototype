@@ -62,6 +62,10 @@ class StockDocumentPolicy
             return Response::deny('The person who created this document cannot approve it.');
         }
 
+        if ($document->wasPreparedBy($actor)) {
+            return Response::deny('You edited or submitted this document, so someone else must approve it.');
+        }
+
         return Response::allow();
     }
 
