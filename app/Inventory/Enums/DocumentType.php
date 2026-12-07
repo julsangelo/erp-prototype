@@ -1,0 +1,130 @@
+<?php
+
+namespace App\Inventory\Enums;
+
+use App\Models\InventorySetting;
+
+enum DocumentType: string
+{
+    case Receipt = 'receipt';
+    case Delivery = 'delivery';
+    case Transfer = 'transfer';
+    case Adjustment = 'adjustment';
+    case Scrap = 'scrap';
+    case OpeningBalance = 'opening_balance';
+    case ProductionIssue = 'production_issue';
+    case ProductionReturn = 'production_return';
+    case ProductionOutput = 'production_output';
+    case CountAdjustment = 'count_adjustment';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::Receipt => 'Goods receipt',
+            self::Delivery => 'Goods issue / delivery',
+            self::Transfer => 'Transfer',
+            self::Adjustment => 'Adjustment',
+            self::Scrap => 'Scrap / write-off',
+            self::OpeningBalance => 'Opening balance',
+            self::ProductionIssue => 'Issue to production',
+            self::ProductionReturn => 'Return from production',
+            self::ProductionOutput => 'Production output',
+            self::CountAdjustment => 'Count adjustment',
+        };
+    }
+
+    public function prefix(): string
+    {
+        return match ($this) {
+            self::Receipt => 'GR',
+            self::Delivery => 'GI',
+            self::Transfer => 'TR',
+            self::Adjustment => 'AJ',
+            self::Scrap => 'SC',
+            self::OpeningBalance => 'OB',
+            self::ProductionIssue => 'PI',
+            self::ProductionReturn => 'PR',
+            self::ProductionOutput => 'PO',
+            self::CountAdjustment => 'CA',
+        };
+    }
+
+    /**
+     * Types a user can create by hand on the document screen in phase 1.
+     *
+     * @return list<self>
+     */
+    public static function manual(): array
+    {
+        return [self::Receipt, self::Delivery, self::Transfer, self::Adjustment, self::Scrap];
+    }
+
+    public function needsApproval(InventorySetting $settings): bool
+    {
+        return match ($this) {
+            self::OpeningBalance => true,
+            self::Adjustment, self::Scrap, self::CountAdjustment => $settings->enabled(Feature::AdjustmentApproval),
+            default => false,
+        };
+    }
+
+    /** Permission key an approver must hold. */
+    public function approvalPermission(): string
+    {
+        return $this === self::CountAdjustment ? 'inventory.counts.approve' : 'inventory.adjustments.approve';
+    }
+
+    /**
+     * Location type the stock comes from when it is not an internal location (null = internal).
+     * Adjustments use either direction per line, so both sides are open.
+     */
+    public function sourceType(): ?LocationType
+    {
+        return match ($this) {
+            self::Receipt => LocationType::Supplier,
+            self::OpeningBalance => LocationType::Adjustment,
+            self::ProductionOutput, self::ProductionReturn => LocationType::Production,
+            default => null,
+        };
+    }
+
+    /** Location type the stock goes to when it is not an internal location (null = internal). */
+    public function destinationType(): ?LocationType
+    {
+        return match ($this) {
+            self::Delivery => LocationType::Customer,
+            self::Scrap => LocationType::Scrap,
+            self::ProductionIssue => LocationType::Production,
+            default => null,
+        };
+    }
+
+    public function isAdjustment(): bool
+    {
+        return $this === self::Adjustment || $this === self::CountAdjustment;
+    }
+
+    /**
+     * Outbound moves of these types need AVAILABLE stock (released lots outside quarantine locations).
+     * Transfers, scrap and loss adjustments may move quarantined stock.
+     */
+    public function requiresReleasedStock(): bool
+    {
+        return $this === self::Delivery || $this === self::ProductionIssue;
+    }
+
+    /**
+     * Receipt and opening-balance lines may leave the unit cost blank (clerks never see costs);
+     * posting then falls back to the item's standard cost, else its current moving average.
+     */
+    public function unitCostIsOptional(): bool
+    {
+        return in_array($this, [self::Receipt, self::OpeningBalance], true);
+    }
+
+    /** Lines of these types carry the unit cost of stock that enters from outside. */
+    public function takesUnitCost(): bool
+    {
+        return in_array($this, [self::Receipt, self::Adjustment, self::OpeningBalance, self::ProductionOutput, self::CountAdjustment], true);
+    }
+}

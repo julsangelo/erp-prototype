@@ -1,0 +1,73 @@
+<?php
+
+namespace App\Policies;
+
+use App\Models\StockDocument;
+use App\Models\User;
+use Illuminate\Auth\Access\Response;
+
+/**
+ * Permission checks only; status rules live in DocumentService/PostingService (they answer 422, not 403),
+ * so a repeated request with the same idempotency key still gets its original result.
+ */
+class StockDocumentPolicy
+{
+    public function viewAny(User $actor): bool
+    {
+        return $actor->hasPermission('inventory.items.view');
+    }
+
+    public function view(User $actor, StockDocument $document): bool
+    {
+        return $this->viewAny($actor);
+    }
+
+    public function create(User $actor): bool
+    {
+        return $actor->hasPermission('inventory.documents.create');
+    }
+
+    public function update(User $actor, StockDocument $document): bool
+    {
+        return $this->create($actor);
+    }
+
+    public function submit(User $actor, StockDocument $document): bool
+    {
+        return $this->create($actor);
+    }
+
+    public function post(User $actor, StockDocument $document): bool
+    {
+        return $actor->hasPermission('inventory.documents.post');
+    }
+
+    public function receive(User $actor, StockDocument $document): bool
+    {
+        return $this->post($actor, $document);
+    }
+
+    public function reverse(User $actor, StockDocument $document): bool
+    {
+        return $this->post($actor, $document);
+    }
+
+    public function approve(User $actor, StockDocument $document): Response
+    {
+        if (! $actor->hasPermission($document->doc_type->approvalPermission())) {
+            return Response::deny('You do not have permission to approve this document.');
+        }
+
+        if ($document->created_by === $actor->id) {
+            return Response::deny('The person who created this document cannot approve it.');
+        }
+
+        return Response::allow();
+    }
+
+    public function cancel(User $actor, StockDocument $document): bool
+    {
+        return $this->create($actor)
+            && ($document->created_by === $actor->id || $actor->hasPermission('inventory.documents.post'));
+    }
+}

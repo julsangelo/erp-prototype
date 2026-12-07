@@ -53,7 +53,10 @@ function Sidebar() {
     );
 
     const [open, setOpen] = useState<Partial<Record<NavGroup, boolean>>>({});
-    const activeGroup = visible.find((item) => isActive(item, url))?.group;
+    const activeItem = visible
+        .filter((item) => isActive(item, url))
+        .sort((a, b) => b.href().length - a.href().length)[0];
+    const activeGroup = activeItem?.group;
     const isOpen = (group: NavGroup) => open[group] ?? group === activeGroup;
 
     return (
@@ -113,7 +116,7 @@ function Sidebar() {
                             </CollapsibleTrigger>
                             <CollapsibleContent className="grid gap-0.5">
                                 {items.map((item) => {
-                                    const active = isActive(item, url);
+                                    const active = item.key === activeItem?.key;
 
                                     return (
                                         <Button

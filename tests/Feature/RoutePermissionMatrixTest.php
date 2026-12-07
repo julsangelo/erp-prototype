@@ -3,8 +3,15 @@
 namespace Tests\Feature;
 
 use App\Auth\PermissionCatalogue;
+use App\Inventory\DocumentService;
+use App\Inventory\Enums\DocumentType;
+use App\Inventory\InventoryBootstrapper;
+use App\Models\Company;
+use App\Models\Item;
+use App\Models\Location;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\StockDocument;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Routing\Route as LaravelRoute;
@@ -39,6 +46,26 @@ class RoutePermissionMatrixTest extends TestCase
             'roles.update' => ['put', 'users.manage'],
             'inventory.settings.edit' => ['get', 'inventory.settings.manage'],
             'inventory.settings.update' => ['put', 'inventory.settings.manage'],
+            'inventory.overview' => ['get', 'inventory.items.view'],
+            'inventory.stock.index' => ['get', 'inventory.items.view'],
+            'inventory.movements.index' => ['get', 'inventory.items.view'],
+            'inventory.items.index' => ['get', 'inventory.items.view'],
+            'inventory.items.show' => ['get', 'inventory.items.view'],
+            'inventory.items.create' => ['get', 'inventory.items.manage'],
+            'inventory.items.store' => ['post', 'inventory.items.manage'],
+            'inventory.items.update' => ['put', 'inventory.items.manage'],
+            'inventory.items.archive' => ['post', 'inventory.items.manage'],
+            'inventory.documents.index' => ['get', 'inventory.items.view'],
+            'inventory.documents.show' => ['get', 'inventory.items.view'],
+            'inventory.documents.create' => ['get', 'inventory.documents.create'],
+            'inventory.documents.store' => ['post', 'inventory.documents.create'],
+            'inventory.documents.update' => ['put', 'inventory.documents.create'],
+            'inventory.documents.submit' => ['post', 'inventory.documents.create'],
+            'inventory.documents.cancel' => ['post', 'inventory.documents.create'],
+            'inventory.documents.post' => ['post', 'inventory.documents.post'],
+            'inventory.documents.reverse' => ['post', 'inventory.documents.post'],
+            'inventory.documents.receive' => ['post', 'inventory.documents.post'],
+            'inventory.documents.approve' => ['post', 'inventory.adjustments.approve'],
             'activity.index' => ['get', 'inventory.audit.view'],
             'activity.export' => ['get', 'inventory.audit.view'],
             ...PurchasingRouteFixtures::matrix(),
@@ -91,7 +118,7 @@ class RoutePermissionMatrixTest extends TestCase
         $name = $this->nameFor($method, $key, $this->dataName());
         $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key]))->id]);
 
-        $this->actingAs($everythingElse)->call(strtoupper($method), $this->url($name), $this->payload($name))->assertForbidden();
+        $this->actingAs($everythingElse)->call(strtoupper($method), $this->url($name, $everythingElse), $this->payload($name))->assertForbidden();
     }
 
     #[DataProvider('matrix')]
@@ -103,9 +130,13 @@ class RoutePermissionMatrixTest extends TestCase
         $user = User::factory()->create(['role_id' => $this->roleWith([$key])->id]);
         $this->actingAs($user);
 
-        $response = $this->call(strtoupper($method), $this->url($name), $this->payload($name));
+        $response = $this->call(strtoupper($method), $this->url($name, $user), $this->payload($name));
 
-        if ($method === 'get' && $name !== 'activity.export') {
+        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.')) {
+            // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
+            $this->assertNotSame(403, $response->getStatusCode());
+            $method === 'get' && $response->assertOk();
+        } elseif ($method === 'get' && $name !== 'activity.export') {
             $response->assertOk();
         } elseif ($name === 'activity.export') {
             $response->assertOk()->assertDownload();
@@ -121,7 +152,7 @@ class RoutePermissionMatrixTest extends TestCase
         $name = $this->nameFor($method, $key, $this->dataName());
         $pending = User::factory()->admin()->create(['setup_pending' => true]);
 
-        $this->actingAs($pending)->call(strtoupper($method), $this->url($name), $this->payload($name))->assertForbidden();
+        $this->actingAs($pending)->call(strtoupper($method), $this->url($name, $pending), $this->payload($name))->assertForbidden();
     }
 
     private function requiresSignIn(LaravelRoute $route): bool
@@ -138,8 +169,20 @@ class RoutePermissionMatrixTest extends TestCase
         return $dataName;
     }
 
-    private function url(string $name): string
+    private function url(string $name, ?User $actor = null): string
     {
+        if (str_starts_with($name, 'inventory.items.') && in_array($name, ['inventory.items.show', 'inventory.items.update', 'inventory.items.archive'], true)) {
+            return route($name, $this->inventoryFixtures()['item']);
+        }
+
+        if (str_starts_with($name, 'inventory.documents.') && ! in_array($name, ['inventory.documents.index', 'inventory.documents.create', 'inventory.documents.store'], true)) {
+            // The creator is the actor so the cancel policy (creator or post key) is decided by the matrix key alone;
+            // approve needs a different creator (separation of duties).
+            $creator = $name === 'inventory.documents.approve' || $actor === null ? $this->inventoryFixtures()['clerk'] : $actor;
+
+            return route($name, $this->inventoryDraft($creator));
+        }
+
         return match (true) {
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
@@ -155,6 +198,16 @@ class RoutePermissionMatrixTest extends TestCase
             'users.store' => ['name' => 'New Person', 'email' => 'new.person@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
+            'inventory.items.store' => ['sku' => 'MATRIX-1', 'name' => 'Matrix item', 'type' => 'stockable', 'item_class' => 'raw_material', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'costing_method' => 'moving_average', 'status' => 'active'],
+            'inventory.items.update' => ['sku' => 'MATRIX-2', 'name' => 'Renamed item'],
+            'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
+            'inventory.documents.update' => $this->documentPayload(),
+            'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
+            'inventory.items.store' => ['sku' => 'MATRIX-1', 'name' => 'Matrix item', 'type' => 'stockable', 'item_class' => 'raw_material', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'costing_method' => 'moving_average', 'status' => 'active'],
+            'inventory.items.update' => ['sku' => 'MATRIX-2', 'name' => 'Renamed item'],
+            'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
+            'inventory.documents.update' => $this->documentPayload(),
+            'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
             'inventory.settings.update' => [
                 'business_profile' => 'manufacturing',
                 'features' => ['lots'],
@@ -174,5 +227,39 @@ class RoutePermissionMatrixTest extends TestCase
         $role->permissions()->attach(Permission::query()->whereIn('key', [...$keys])->pluck('id')->all());
 
         return $role;
+    }
+
+    /** @var array{item: Item, clerk: User, location: Location}|null */
+    private ?array $fixtures = null;
+
+    /** @return array{item: Item, clerk: User, location: Location} */
+    private function inventoryFixtures(): array
+    {
+        if ($this->fixtures === null) {
+            app(InventoryBootstrapper::class)->ensureForCompany(Company::current());
+            $this->fixtures = [
+                'item' => Item::factory()->create(),
+                'clerk' => User::factory()->withRole('warehouse_clerk')->create(),
+                'location' => Location::query()->where('code', 'MAIN/STOCK')->firstOrFail(),
+            ];
+        }
+
+        return $this->fixtures;
+    }
+
+    /** @return array<string, mixed> */
+    private function documentPayload(): array
+    {
+        $fixtures = $this->inventoryFixtures();
+
+        return [
+            'posting_date' => now()->toDateString(),
+            'lines' => [['item_id' => $fixtures['item']->id, 'qty' => '1', 'uom_id' => $fixtures['item']->base_uom_id, 'direction' => 'gain', 'to_location_id' => $fixtures['location']->id]],
+        ];
+    }
+
+    private function inventoryDraft(User $creator): StockDocument
+    {
+        return app(DocumentService::class)->createDraft($creator, DocumentType::Adjustment, $this->documentPayload());
     }
 }

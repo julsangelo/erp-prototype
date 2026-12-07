@@ -33,7 +33,7 @@ class LoginTest extends TestCase
 
         $response->assertRedirectToRoute('home');
         $this->assertAuthenticatedAs(User::where('email', 'system.admin@example.com')->where('name', 'System Admin')->firstOrFail());
-        $this->get(route('home'))->assertRedirectToRoute('users.index');
+        $this->get(route('home'))->assertRedirectToRoute('inventory.overview');
     }
 
     public function test_reseeding_renames_the_existing_demo_user_and_preserves_the_password(): void

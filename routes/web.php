@@ -4,6 +4,11 @@ use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordSetupController;
 use App\Http\Controllers\Inventory\InventorySettingsController;
+use App\Http\Controllers\Inventory\ItemController;
+use App\Http\Controllers\Inventory\MovementController;
+use App\Http\Controllers\Inventory\OverviewController;
+use App\Http\Controllers\Inventory\StockController;
+use App\Http\Controllers\Inventory\StockDocumentController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
 use Illuminate\Http\RedirectResponse;
@@ -14,6 +19,10 @@ use Inertia\Response;
 
 Route::middleware('auth')->group(function (): void {
     Route::get('home', function (): Response|RedirectResponse {
+        if (Gate::allows('inventory.items.view')) {
+            return to_route('inventory.overview');
+        }
+
         if (Gate::allows('users.manage')) {
             return to_route('users.index');
         }
@@ -33,6 +42,27 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('settings/activity', [ActivityLogController::class, 'index'])->name('activity.index');
     Route::get('settings/activity/export', [ActivityLogController::class, 'export'])->name('activity.export');
+
+    Route::get('inventory', OverviewController::class)->name('inventory.overview');
+    Route::get('inventory/stock', [StockController::class, 'index'])->name('inventory.stock.index');
+    Route::get('inventory/movements', [MovementController::class, 'index'])->name('inventory.movements.index');
+
+    Route::get('inventory/items', [ItemController::class, 'index'])->name('inventory.items.index');
+    Route::get('inventory/items/create', [ItemController::class, 'create'])->name('inventory.items.create');
+    Route::post('inventory/items', [ItemController::class, 'store'])->name('inventory.items.store');
+    Route::get('inventory/items/{item}', [ItemController::class, 'show'])->name('inventory.items.show');
+    Route::put('inventory/items/{item}', [ItemController::class, 'update'])->name('inventory.items.update');
+    Route::post('inventory/items/{item}/archive', [ItemController::class, 'archive'])->name('inventory.items.archive');
+
+    Route::get('inventory/documents', [StockDocumentController::class, 'index'])->name('inventory.documents.index');
+    Route::get('inventory/documents/create', [StockDocumentController::class, 'create'])->name('inventory.documents.create');
+    Route::post('inventory/documents', [StockDocumentController::class, 'store'])->name('inventory.documents.store');
+    Route::get('inventory/documents/{document}', [StockDocumentController::class, 'show'])->name('inventory.documents.show');
+    Route::put('inventory/documents/{document}', [StockDocumentController::class, 'update'])->name('inventory.documents.update');
+
+    foreach (['submit', 'approve', 'post', 'cancel', 'reverse', 'receive'] as $action) {
+        Route::post("inventory/documents/{document}/{$action}", [StockDocumentController::class, $action])->name("inventory.documents.{$action}");
+    }
 
     Route::middleware('can:inventory.settings.manage')->group(function (): void {
         Route::get('settings/inventory', [InventorySettingsController::class, 'edit'])->name('inventory.settings.edit');

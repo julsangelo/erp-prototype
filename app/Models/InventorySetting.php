@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\BusinessProfile;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\Feature;
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonInterface|null $stock_frozen_until
  * @property string $over_receipt_tolerance_pct
  * @property int $retention_years
+ * @property array<string, string>|null $default_accounts Company default GL account codes keyed by AccountRole value.
  * @property int|null $updated_by
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
@@ -27,7 +29,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 #[Fillable([
     'company_id', 'business_profile', 'features', 'default_costing_method', 'stock_frozen_until',
-    'over_receipt_tolerance_pct', 'retention_years',
+    'over_receipt_tolerance_pct', 'retention_years', 'default_accounts',
 ])]
 class InventorySetting extends Model
 {
@@ -55,6 +57,24 @@ class InventorySetting extends Model
     public function enabled(Feature $feature): bool
     {
         return $this->featureMap()[$feature->value];
+    }
+
+    /**
+     * Company default account codes, falling back to the chart defaults for roles not set.
+     *
+     * @return array<string, string>
+     */
+    public function defaultAccounts(): array
+    {
+        $stored = $this->default_accounts ?? [];
+        $accounts = [];
+
+        foreach (AccountRole::defaults() as $role => $code) {
+            $value = $stored[$role] ?? null;
+            $accounts[$role] = is_string($value) && $value !== '' ? $value : $code;
+        }
+
+        return $accounts;
     }
 
     /** @return array<string, bool> */
@@ -108,6 +128,7 @@ class InventorySetting extends Model
             'stock_frozen_until' => 'date',
             'over_receipt_tolerance_pct' => 'decimal:2',
             'retention_years' => 'integer',
+            'default_accounts' => 'array',
             'updated_by' => 'integer',
         ];
     }
