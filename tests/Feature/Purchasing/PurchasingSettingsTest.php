@@ -268,6 +268,7 @@ class PurchasingSettingsTest extends TestCase
         $settings = PurchasingSetting::current();
         $settings->features = [...$settings->featureMap(), PurchasingFeature::ApprovalMatrix->value => false];
         $settings->save();
+        $this->withoutVite();
         $before = ApprovalRule::query()->where('status', 'active')->pluck('id')->all();
         $this->actingAs(User::factory()->admin()->create());
 

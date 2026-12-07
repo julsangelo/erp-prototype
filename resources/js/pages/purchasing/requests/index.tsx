@@ -40,7 +40,8 @@ type RequestRow = {
     requested_by: string | null;
     department: string | null;
     line_count: number;
-    est_value: string;
+    /** Null without purchasing.prices.view. */
+    est_value: string | null;
     needed_by: string | null;
     orders: { id: number; number: string }[];
     status: string;
@@ -58,12 +59,14 @@ type RequestPage = {
 
 export default function RequestsIndex({
     requests,
+    canViewPrices,
     filters,
     pageSizes,
     statuses,
     statusCounts,
 }: {
     requests: RequestPage;
+    canViewPrices: boolean;
     filters: Filters;
     pageSizes: number[];
     statuses: { value: string; label: string }[];
@@ -167,9 +170,14 @@ export default function RequestsIndex({
                                 <TableHead scope="col">Request</TableHead>
                                 <TableHead scope="col">Source</TableHead>
                                 <TableHead scope="col">Lines</TableHead>
-                                <TableHead scope="col" className="text-right">
-                                    Est. value
-                                </TableHead>
+                                {canViewPrices && (
+                                    <TableHead
+                                        scope="col"
+                                        className="text-right"
+                                    >
+                                        Est. value
+                                    </TableHead>
+                                )}
                                 <TableHead scope="col">Needed by</TableHead>
                                 <TableHead scope="col">
                                     Purchase order
@@ -200,9 +208,13 @@ export default function RequestsIndex({
                                             ? 'line'
                                             : 'lines'}
                                     </TableCell>
-                                    <TableCell className="text-right tabular-nums">
-                                        {pesoExact(row.est_value)}
-                                    </TableCell>
+                                    {canViewPrices && (
+                                        <TableCell className="text-right tabular-nums">
+                                            {row.est_value === null
+                                                ? '—'
+                                                : pesoExact(row.est_value)}
+                                        </TableCell>
+                                    )}
                                     <TableCell>
                                         {formatDate(row.needed_by)}
                                     </TableCell>
@@ -242,7 +254,7 @@ export default function RequestsIndex({
                             {requests.data.length === 0 && (
                                 <TableRow>
                                     <TableCell
-                                        colSpan={7}
+                                        colSpan={canViewPrices ? 7 : 6}
                                         className="py-8 text-center text-muted-foreground"
                                     >
                                         {filters.search ||

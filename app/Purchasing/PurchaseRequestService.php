@@ -56,17 +56,18 @@ class PurchaseRequestService
     /**
      * @param  array{department_id?: int|null, needed_by?: string|null, notes?: string|null}  $header
      * @param  list<array<string, mixed>>  $lines
+     * @param  bool  $keepBlankCosts  A blank or absent est_unit_cost keeps the stored one (editors who cannot see prices).
      */
-    public function updateDraft(PurchaseRequest $request, array $header, array $lines, User $actor): PurchaseRequest
+    public function updateDraft(PurchaseRequest $request, array $header, array $lines, User $actor, bool $keepBlankCosts = false): PurchaseRequest
     {
-        return DB::transaction(function () use ($request, $header, $lines, $actor): PurchaseRequest {
+        return DB::transaction(function () use ($request, $header, $lines, $actor, $keepBlankCosts): PurchaseRequest {
             $request = $this->lock($request);
             $this->ensureDraft($request, 'Only draft purchase requests can be edited.');
 
             $request->fill($this->headerValues($header));
             $request->updated_by = $actor->id;
             $request->save();
-            $this->syncLines($request, $lines);
+            $this->syncLines($request, $lines, $keepBlankCosts);
 
             ActivityLogger::record('purchase_request.updated', $request, "Updated purchase request {$request->number}.", [
                 'after' => ['lines' => count($lines)],
@@ -247,7 +248,7 @@ class PurchaseRequestService
      *
      * @param  list<array<string, mixed>>  $lines
      */
-    private function syncLines(PurchaseRequest $request, array $lines): void
+    private function syncLines(PurchaseRequest $request, array $lines, bool $keepBlankCosts = false): void
     {
         $existing = $request->lines()->get()->keyBy('id');
         $keep = [];
@@ -261,6 +262,10 @@ class PurchaseRequestService
                 $line = new PurchaseRequestLine;
                 $line->company_id = $request->company_id;
                 $line->request_id = $request->id;
+            }
+
+            if ($keepBlankCosts && $line->exists && ($values['est_unit_cost'] ?? null) === null) {
+                unset($values['est_unit_cost']);
             }
 
             $line->fill([...$values, 'line_no' => $position + 1]);

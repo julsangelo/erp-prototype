@@ -253,7 +253,7 @@ class PurchaseRequestTest extends TestCase
         $this->draft($clerk, [['item_id' => $this->item->id, 'qty' => '2', 'uom_id' => $this->item->base_uom_id, 'est_unit_cost' => '10.25']]);
         $this->submitted($clerk, '5');
 
-        $this->actingAs($clerk)->get(route('purchasing.requests.index'))
+        $this->actingAs(User::factory()->withRole('buyer')->create())->get(route('purchasing.requests.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('purchasing/requests/index')
                 ->where('statusCounts.all', 2)
@@ -340,6 +340,58 @@ class PurchaseRequestTest extends TestCase
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>
      */
+    public function test_estimated_costs_are_null_without_prices_view(): void
+    {
+        $this->withoutVite();
+        $clerk = User::factory()->withRole('warehouse_clerk')->create();
+        $request = $this->draft($clerk);
+
+        $this->actingAs($clerk)->get(route('purchasing.requests.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('canViewPrices', false)
+                ->where('requests.data.0.est_value', null));
+
+        $this->get(route('purchasing.requests.show', $request))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('can.view_prices', false)
+                ->where('request.est_total', null)
+                ->where('request.lines.0.est_unit_cost', null)
+                ->where('request.lines.0.amount', null));
+
+        $this->actingAs(User::factory()->withRole('buyer')->create())->get(route('purchasing.requests.show', $request))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('request.est_total', '50')
+                ->where('request.lines.0.est_unit_cost', '10'));
+    }
+
+    public function test_an_update_without_prices_view_keeps_the_stored_estimates(): void
+    {
+        $clerk = User::factory()->withRole('warehouse_clerk')->create();
+        $request = $this->draft($clerk);
+        $lineId = $request->lines()->sole()->id;
+
+        $this->actingAs($clerk)->put(route('purchasing.requests.update', $request), $this->payload([
+            'lines' => [['id' => $lineId, 'item_id' => $this->item->id, 'qty' => '7', 'uom_id' => $this->item->base_uom_id, 'est_unit_cost' => null]],
+        ]))->assertSessionHasNoErrors();
+        $this->put(route('purchasing.requests.update', $request), $this->payload([
+            'lines' => [['id' => $lineId, 'item_id' => $this->item->id, 'qty' => '8', 'uom_id' => $this->item->base_uom_id]],
+        ]))->assertSessionHasNoErrors();
+
+        $line = $request->lines()->sole();
+        $this->assertSame('8.0000', $line->qty);
+        $this->assertSame('10.000000', $line->est_unit_cost);
+
+        $this->put(route('purchasing.requests.update', $request), $this->payload([
+            'lines' => [['id' => $lineId, 'item_id' => $this->item->id, 'qty' => '8', 'uom_id' => $this->item->base_uom_id, 'est_unit_cost' => '12']],
+        ]))->assertSessionHasNoErrors();
+        $this->assertSame('12.000000', $line->refresh()->est_unit_cost);
+
+        $this->actingAs(User::factory()->withRole('buyer')->create())->put(route('purchasing.requests.update', $request), $this->payload([
+            'lines' => [['id' => $lineId, 'item_id' => $this->item->id, 'qty' => '8', 'uom_id' => $this->item->base_uom_id, 'est_unit_cost' => null]],
+        ]))->assertSessionHasNoErrors();
+        $this->assertNull($line->refresh()->est_unit_cost);
+    }
+
     private function payload(array $overrides = []): array
     {
         return [
