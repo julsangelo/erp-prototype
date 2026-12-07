@@ -5,7 +5,10 @@ namespace App\Http\Controllers\Purchasing;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\PurchaseOrder;
+use App\Models\ReceiptApproval;
+use App\Models\StockDocument;
 use App\Models\User;
+use App\Purchasing\ReceiptApprovalService;
 use App\Purchasing\ReceivingPresenter;
 use App\Purchasing\ReceivingService;
 use Illuminate\Http\RedirectResponse;
@@ -103,6 +106,12 @@ class ReceivingController extends Controller
             'lines' => $lines,
         ], $post ? (string) $validated['idempotency_key'] : null);
 
+        if (ReceiptApproval::query()->where('stock_document_id', $document->id)->exists()) {
+            Inertia::flash('message', 'Over-receipt sent for approval.');
+
+            return to_route($post ? 'purchasing.orders.show' : 'inventory.documents.show', $post ? $order : $document);
+        }
+
         if ($post) {
             Inertia::flash('message', "Goods receipt {$document->number} posted; {$order->number} is updated.");
 
@@ -112,6 +121,20 @@ class ReceivingController extends Controller
         Inertia::flash('message', "Goods receipt {$document->number} saved as a draft. Check it and post it to update {$order->number}.");
 
         return to_route('inventory.documents.show', $document);
+    }
+
+    /** Ask for over-receipt approval of an existing goods receipt draft that went over the tolerance after it was created. */
+    public function requestApproval(Request $request, PurchaseOrder $order, StockDocument $document, ReceiptApprovalService $approvals): RedirectResponse
+    {
+        Gate::authorize('inventory.documents.create');
+        $this->ensureCompany($order);
+        abort_unless($document->company_id === $order->company_id, 404);
+
+        $approvals->requestForDraft($document, $order, $this->actor($request));
+
+        Inertia::flash('message', 'Over-receipt sent for approval.');
+
+        return to_route('purchasing.orders.show', $order);
     }
 
     public function confirmDelivery(Request $request, PurchaseOrder $order): RedirectResponse

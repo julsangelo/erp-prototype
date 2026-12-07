@@ -18,6 +18,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseReceipt;
 use App\Models\PurchasingSetting;
+use App\Models\ReceiptApproval;
 use App\Models\Role;
 use App\Models\ServiceAcceptance;
 use App\Models\StockDocument;
@@ -218,7 +219,7 @@ class ReceivingTest extends TestCase
         $this->assertSame('60.0000', $bottle->refresh()->qty_received);
     }
 
-    public function test_over_receipt_beyond_the_tolerance_is_refused_and_nothing_moves(): void
+    public function test_over_receipt_beyond_the_tolerance_waits_for_approval_and_nothing_moves(): void
     {
         $settings = InventorySetting::current();
         $settings->over_receipt_tolerance_pct = '5';
@@ -226,21 +227,22 @@ class ReceivingTest extends TestCase
         $order = $this->sentOrder();
         $bottle = $order->lines[0];
 
-        // Within tolerance: 105 of 100 is fine on a separate order line check below; 106 is not.
+        // 105 of 100 is within the tolerance; 106 is not: the draft is saved, not posted, and an approval is raised.
         $this->actingAs($this->clerk)
             ->post(route('purchasing.orders.receive.store', $order), $this->receivePayload([
                 ['purchase_order_line_id' => $order->lines[1]->id, 'qty' => ''],
                 ['purchase_order_line_id' => $bottle->id, 'qty' => '106'],
             ], post: true))
-            ->assertSessionHasErrors(['lines.1.qty' => 'Received qty is 6% over the purchase order (tolerance 5%).']);
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('purchasing.orders.show', $order));
 
-        $this->assertSame(0, StockDocument::query()->count());
+        $draft = StockDocument::query()->sole();
+        $this->assertSame(DocumentStatus::Draft, $draft->status);
+        $this->assertSame(1, ReceiptApproval::query()->where('stock_document_id', $draft->id)->count());
         $this->assertSame(0, StockMove::query()->count());
         $this->assertSame('0.0000', $bottle->refresh()->qty_received);
 
-        // A draft over the tolerance can be saved, but posting it from Inventory rolls back.
-        $draft = $this->createReceipt($order, [['purchase_order_line_id' => $bottle->id, 'qty' => '110']]);
-
+        // Posting the draft from Inventory is still refused until the approval is given.
         $this->actingAs($this->clerk)
             ->post(route('inventory.documents.post', $draft), ['idempotency_key' => (string) Str::uuid()])
             ->assertSessionHasErrors('lines.0.qty');

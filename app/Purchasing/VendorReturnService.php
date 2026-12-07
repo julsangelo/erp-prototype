@@ -318,6 +318,61 @@ class VendorReturnService
         }, attempts: 3);
     }
 
+    /**
+     * Posted goods receipt qty arrived on a purchase order line: it replaces what shipped replacement returns
+     * reopened on that line, oldest return first. A return settles once all its lines are fully replaced; a
+     * partial receipt leaves it shipped. Runs inside the receipt's posting transaction.
+     *
+     * Reversing the receipt does not un-settle a return: the replacement qty it allocated stays allocated.
+     * Replacement returns only come from stock (goods receipt) lines, so deliveries never apply.
+     */
+    public function replacementReceived(PurchaseOrderLine $orderLine, BigDecimal $qty, string $reference): void
+    {
+        if (! $qty->isPositive()) {
+            return;
+        }
+
+        $open = VendorReturnLine::query()
+            ->select('vendor_return_lines.*')
+            ->join('vendor_returns', 'vendor_returns.id', '=', 'vendor_return_lines.vendor_return_id')
+            ->where('vendor_return_lines.purchase_order_line_id', $orderLine->id)
+            ->where('vendor_returns.status', VendorReturnStatus::Shipped->value)
+            ->where('vendor_returns.settlement', ReturnSettlement::Replacement->value)
+            ->whereColumn('vendor_return_lines.qty_replaced', '<', 'vendor_return_lines.qty_reopened')
+            ->orderBy('vendor_returns.shipped_at')
+            ->orderBy('vendor_returns.id')
+            ->orderBy('vendor_return_lines.id')
+            ->lockForUpdate()
+            ->get();
+        $left = $qty;
+        $touched = [];
+
+        foreach ($open as $line) {
+            if (! $left->isPositive()) {
+                break;
+            }
+
+            $need = BigDecimal::of($line->qty_reopened)->minus($line->qty_replaced);
+            $take = $need->isLessThan($left) ? $need : $left;
+            $line->qty_replaced = (string) BigDecimal::of($line->qty_replaced)->plus($take)->toScale(4);
+            $line->save();
+            $left = $left->minus($take);
+            $touched[$line->vendor_return_id] = true;
+        }
+
+        foreach (array_keys($touched) as $returnId) {
+            $return = VendorReturn::query()->whereKey($returnId)->lockForUpdate()->first();
+            $pending = VendorReturnLine::query()
+                ->where('vendor_return_id', $returnId)
+                ->whereColumn('qty_replaced', '<', 'qty_reopened')
+                ->exists();
+
+            if ($return !== null && $return->status === VendorReturnStatus::Shipped && ! $pending) {
+                $this->settle($return, "Return {$return->number} settled: replacement received with {$reference}.", ['reference' => $reference]);
+            }
+        }
+    }
+
     /** The supplier paid the refund back: settle a refund return. */
     public function markRefunded(VendorReturn $return, User $user): VendorReturn
     {
@@ -479,6 +534,8 @@ class VendorReturnService
                 }
 
                 $orderLine->qty_received = (string) $received->toScale(4);
+                $line->qty_reopened = (string) $qty->toScale(4);
+                $line->save();
 
                 continue;
             }
@@ -526,9 +583,8 @@ class VendorReturnService
     /** @param  array{net: string, vat: string, total: string}  $claim the invoiced part of the return */
     private function startSettlement(VendorReturn $return, User $user, array $claim): void
     {
+        // A replacement stays shipped until the replacement goods are received (see replacementReceived()).
         if ($return->settlement === ReturnSettlement::Replacement) {
-            $this->settle($return, "Return {$return->number} settled: the returned qty is open on {$return->order?->number} again.", []);
-
             return;
         }
 

@@ -52,11 +52,13 @@ class ReceivingService
         private readonly ReceiptPricing $pricing,
         private readonly PurchaseOrderProgress $progress,
         private readonly PurchaseJournal $journal,
+        private readonly ReceiptApprovalService $receiptApprovals,
     ) {}
 
     /**
      * Create a goods receipt draft for stock lines of the order (lines carry the PO price and link) and,
-     * with an idempotency key, post it in the same transaction. Errors on `lines.N.*` are reported on the
+     * with an idempotency key, post it in the same transaction. A draft that takes a line beyond the over-receipt
+     * tolerance is not posted: an over-receipt approval is requested for it and the draft is returned as it is. Errors on `lines.N.*` are reported on the
      * caller's row numbers.
      *
      * @param  ReceiptInput  $data
@@ -125,6 +127,11 @@ class ReceivingService
                     'document_id' => $document->id,
                     'document_number' => $document->number,
                 ]);
+
+                // Beyond the tolerance the draft waits for an over-receipt approval instead of posting.
+                if ($this->receiptApprovals->requestIfNeeded($document, $order, $user) !== null) {
+                    return $document->refresh();
+                }
 
                 if ($postKey !== null) {
                     $document = $this->posting->post($document->refresh(), $user, $postKey);

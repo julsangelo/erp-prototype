@@ -11,7 +11,7 @@ import {
     CloseOrderButton,
     ConfirmDeliveryButton,
 } from '@/components/purchasing/receiving-dialogs';
-import StatusBadge from '@/components/status-badge';
+import StatusBadge, { type StatusTone } from '@/components/status-badge';
 import {
     AlertDialog,
     AlertDialogCancel,
@@ -48,6 +48,7 @@ import {
     show as invoiceShow,
 } from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
+import { requestApproval as requestReceiptApproval } from '@/routes/purchasing/orders/receipts';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import {
     create as returnCreate,
@@ -59,6 +60,18 @@ import { show as rfqShow } from '@/routes/purchasing/rfqs';
 import { show as supplierShow } from '@/routes/purchasing/suppliers';
 import type { PurchaseOrderShowProps } from '@/types/purchase-orders';
 import { formatDate } from '../format';
+
+const overReceiptTones: Record<string, StatusTone> = {
+    for_approval: 'warning',
+    approved: 'success',
+    rejected: 'danger',
+};
+
+const overReceiptLabels: Record<string, string> = {
+    for_approval: 'awaiting approval',
+    approved: 'approved',
+    rejected: 'rejected',
+};
 
 const receiptNotes = [
     ['Stock', 'receipt posts a stock move and Dr Inventory / Cr GRNI.'],
@@ -451,7 +464,10 @@ export default function PurchaseOrderShow({
                                             : ' lines · ') +
                                         (receipt.reversed
                                             ? 'reversed'
-                                            : receipt.status_label.toLowerCase())
+                                            : receipt.status_label.toLowerCase()) +
+                                        (receipt.over_receipt === 'for_approval'
+                                            ? ' · over-receipt awaiting approval'
+                                            : '')
                                     }
                                 />
                             </Link>
@@ -765,6 +781,39 @@ export default function PurchaseOrderShow({
                                         ? 'Reversed'
                                         : receipt.status_label}
                                 </StatusBadge>
+                                {receipt.over_receipt &&
+                                    receipt.over_receipt !== 'cancelled' && (
+                                        <StatusBadge
+                                            tone={
+                                                overReceiptTones[
+                                                    receipt.over_receipt
+                                                ]
+                                            }
+                                        >
+                                            {'Over-receipt ' +
+                                                overReceiptLabels[
+                                                    receipt.over_receipt
+                                                ]}
+                                        </StatusBadge>
+                                    )}
+                                {receipt.can_request_approval && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy}
+                                        onClick={() =>
+                                            act(
+                                                requestReceiptApproval({
+                                                    order: order.id,
+                                                    document: receipt.id,
+                                                }),
+                                            )
+                                        }
+                                    >
+                                        Request approval
+                                    </Button>
+                                )}
                                 <span className="text-muted-foreground">
                                     {receipt.is_reversal
                                         ? 'reversal'

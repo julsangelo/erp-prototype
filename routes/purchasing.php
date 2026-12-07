@@ -46,6 +46,7 @@ Route::post('purchasing/orders/{order}/cancel', [PurchaseOrderController::class,
 Route::post('purchasing/orders/{order}/amend', [PurchaseOrderController::class, 'amend'])->name('purchasing.orders.amend');
 Route::get('purchasing/orders/{order}/receive', [ReceivingController::class, 'create'])->name('purchasing.orders.receive.create');
 Route::post('purchasing/orders/{order}/receive', [ReceivingController::class, 'store'])->name('purchasing.orders.receive.store');
+Route::post('purchasing/orders/{order}/receipts/{document}/request-approval', [ReceivingController::class, 'requestApproval'])->name('purchasing.orders.receipts.request-approval');
 Route::post('purchasing/orders/{order}/deliveries', [ReceivingController::class, 'confirmDelivery'])->name('purchasing.orders.deliveries.store');
 Route::post('purchasing/orders/{order}/acceptances', [ReceivingController::class, 'acceptService'])->name('purchasing.orders.acceptances.store');
 Route::post('purchasing/orders/{order}/close', [ReceivingController::class, 'close'])->name('purchasing.orders.close');

@@ -21,7 +21,7 @@ enum ReturnSettlement: string
     {
         return match ($this) {
             self::DebitMemo => 'Deduct from the next payment',
-            self::Replacement => 'Reopens the returned qty on the PO for a new receipt',
+            self::Replacement => 'Reopens the returned qty on the PO; settled when the replacement is received',
             self::Refund => 'Supplier pays back',
         };
     }

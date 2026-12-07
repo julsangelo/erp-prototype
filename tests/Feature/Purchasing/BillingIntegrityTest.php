@@ -299,8 +299,10 @@ class BillingIntegrityTest extends TestCase
         $invoice = $this->service()->create($this->buyer, $this->invoicePayload($order, [['100', '40.00']]), true);
         $memo = $this->service()->payAtPoPrice($invoice, $this->accountant);
 
-        $this->assertStringNotContainsString('40', $memo->reason);
-        $this->assertStringNotContainsString('8.5', $memo->reason);
+        // The random supplier invoice no. may contain digits; check the reason without it.
+        $reason = str_replace($invoice->supplier_invoice_no, '', $memo->reason);
+        $this->assertStringNotContainsString('40', $reason);
+        $this->assertStringNotContainsString('8.5', $reason);
         $this->assertStringContainsString('billed above the PO price or qty', $memo->reason);
 
         // A reason written before the fix spelled the prices out.

@@ -31,6 +31,7 @@ class ApprovalInboxPageTest extends TestCase
                     ['value' => 'purchase_request', 'label' => 'Purchase requests', 'count' => 0],
                     ['value' => 'purchase_order', 'label' => 'Purchase orders', 'count' => 0],
                     ['value' => 'vendor_return', 'label' => 'Returns', 'count' => 0],
+                    ['value' => 'over_receipt', 'label' => 'Over-receipts', 'count' => 0],
                 ])
                 ->where('items', [])
                 ->where('selected', null));
@@ -56,6 +57,7 @@ class ApprovalInboxPageTest extends TestCase
                     ['value' => 'purchase_request', 'label' => 'Purchase requests', 'count' => 1],
                     ['value' => 'purchase_order', 'label' => 'Purchase orders', 'count' => 1],
                     ['value' => 'vendor_return', 'label' => 'Returns', 'count' => 0],
+                    ['value' => 'over_receipt', 'label' => 'Over-receipts', 'count' => 0],
                 ])
                 ->has('items', 2)
                 ->where('items.0.label', $order->approvalLabel())
