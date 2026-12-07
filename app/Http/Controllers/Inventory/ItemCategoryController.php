@@ -81,6 +81,7 @@ class ItemCategoryController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $companyId = Company::current()->id;
+        $this->normaliseCode($request);
         $data = $request->validate($this->rules($companyId, null));
 
         $category = DB::transaction(function () use ($request, $data, $companyId): ItemCategory {
@@ -101,6 +102,7 @@ class ItemCategoryController extends Controller
 
     public function update(Request $request, ItemCategory $category): RedirectResponse
     {
+        $this->normaliseCode($request);
         $data = $request->validate([
             ...$this->rules(Company::current()->id, $category),
             'status' => ['required', Rule::enum(RecordStatus::class)],

@@ -35,6 +35,14 @@ trait SetupPages
         return $this->nullableText($value) ?? '';
     }
 
+    /** Codes are compared upper case, so "cnt" must hit the unique rule of "CNT" instead of the database index. */
+    private function normaliseCode(Request $request): void
+    {
+        if (is_string($request->input('code'))) {
+            $request->merge(['code' => strtoupper(trim($request->string('code')->toString()))]);
+        }
+    }
+
     private function fail(string $field, string $message): never
     {
         throw ValidationException::withMessages([$field => $message]);

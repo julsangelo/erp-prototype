@@ -42,11 +42,20 @@ class OpeningBalanceImporter
      */
     public function read(OpeningBalanceImport $import, string $path): void
     {
-        $handle = fopen($path, 'r');
+        $contents = file_get_contents($path);
+
+        if ($contents === false) {
+            throw ValidationException::withMessages(['file' => 'The file could not be read.']);
+        }
+
+        $handle = fopen('php://temp', 'r+');
 
         if ($handle === false) {
             throw ValidationException::withMessages(['file' => 'The file could not be read.']);
         }
+
+        fwrite($handle, $this->utf8($contents));
+        rewind($handle);
 
         try {
             $header = fgetcsv($handle, escape: '');
@@ -97,6 +106,29 @@ class OpeningBalanceImporter
         foreach (array_chunk($rows, 500) as $chunk) {
             $import->rows()->createMany($chunk);
         }
+    }
+
+    /**
+     * Excel saves CSV as UTF-8 with a BOM, UTF-16 ("Unicode text") or Windows-1252. Bring all of them to
+     * plain UTF-8 so a quoted first header and accented text survive, and refuse binary files.
+     */
+    private function utf8(string $contents): string
+    {
+        if (str_starts_with($contents, "\xFF\xFE") || str_starts_with($contents, "\xFE\xFF")) {
+            $contents = mb_convert_encoding($contents, 'UTF-8', 'UTF-16');
+        } elseif (str_starts_with($contents, "\xEF\xBB\xBF")) {
+            $contents = substr($contents, 3);
+        }
+
+        if (str_contains($contents, "\0")) {
+            throw ValidationException::withMessages(['file' => 'The file is not a text CSV file.']);
+        }
+
+        if (! mb_check_encoding($contents, 'UTF-8')) {
+            $contents = mb_convert_encoding($contents, 'UTF-8', 'Windows-1252');
+        }
+
+        return $contents;
     }
 
     /**

@@ -89,7 +89,7 @@ class OpeningBalanceController extends Controller
     {
         $companyId = Company::current()->id;
         $data = $request->validate([
-            'file' => ['required', 'file', 'mimes:csv,txt', 'max:5120'],
+            'file' => ['required', 'file', 'extensions:csv,txt', 'mimes:csv,txt', 'max:5120'],
             'balance_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('company_id', $companyId)->where('status', RecordStatus::Active->value)],
             'counter_account' => ['required', 'string', 'max:30'],
@@ -202,7 +202,7 @@ class OpeningBalanceController extends Controller
 
             foreach ($rows as $row) {
                 foreach ($row->issues ?? [] as $issue) {
-                    fputcsv($out, [$row->row_no, $row->sku, $issue['column'], $issue['level'], $issue['message'], $this->rawValue($row, $issue['column'])], escape: '');
+                    fputcsv($out, array_map($this->safeCell(...), [$row->row_no, $row->sku, $issue['column'], $issue['level'], $issue['message'], $this->rawValue($row, $issue['column'])]), escape: '');
                 }
             }
 
@@ -259,6 +259,16 @@ class OpeningBalanceController extends Controller
         $code = InventorySetting::current()->defaultAccounts()['opening_balance'];
 
         return [['value' => $code, 'label' => "{$code} · Opening Balance Equity"]];
+    }
+
+    /** Spreadsheets run cells that start with = + - @ (or a tab/CR) as formulas: keep uploaded text inert. */
+    private function safeCell(mixed $value): mixed
+    {
+        if (! is_string($value) || $value === '') {
+            return $value;
+        }
+
+        return preg_match('/^[=+\-@\t\r]/', $value) === 1 ? "'".$value : $value;
     }
 
     private function rawValue(OpeningBalanceImportRow $row, string $column): ?string
