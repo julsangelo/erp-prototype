@@ -4,9 +4,11 @@ namespace Tests\Feature\Inventory;
 
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\ItemClass;
+use App\Inventory\Exports\BirInventoryWorkbook;
 use App\Inventory\InventoryReportService;
 use App\Inventory\PostingService;
 use App\Inventory\ReplenishmentService;
+use App\Models\Company;
 use App\Models\InventoryJournalEntry;
 use App\Models\Item;
 use App\Models\ReorderRule;
@@ -15,6 +17,8 @@ use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -158,7 +162,9 @@ class ReplenishmentAndReportsTest extends TestCase
     public function test_the_bir_export_is_an_xlsx_with_four_sheets(): void
     {
         $raw = Item::factory()->create(['item_class' => ItemClass::RawMaterial, 'sku' => 'RM-9', 'name' => 'Sugar & salt']);
+        $formula = Item::factory()->create(['item_class' => ItemClass::RawMaterial, 'sku' => 'RM-A', 'name' => '=HYPERLINK("http://x","y")']);
         $this->receive($raw, '12', '3');
+        $this->receive($formula, '2', '1.25');
 
         $response = $this->actingAs($this->manager)->get(route('inventory.reports.bir-export'));
         $response->assertOk()->assertDownload('bir-inventory-list-'.now()->year.'.xlsx');
@@ -166,23 +172,112 @@ class ReplenishmentAndReportsTest extends TestCase
         $path = tempnam(sys_get_temp_dir(), 'xlsx-test');
         $this->assertIsString($path);
         file_put_contents($path, $response->getFile()->getContent());
+        $book = IOFactory::createReader('Xlsx')->load($path);
+        unlink($path);
+
+        $this->assertSame(['Raw materials', 'WIP', 'Finished goods', 'Supplies'], $book->getSheetNames());
+        $sheet = $book->getSheet(0);
+        $this->assertSame('Taxpayer', $sheet->getCell('A1')->getValue());
+        $this->assertSame('Raw materials · year '.now()->year, $sheet->getCell('B7')->getValue());
+        $this->assertSame('Item code', $sheet->getCell('A9')->getValue());
+        $this->assertSame('Total cost', $sheet->getCell('I9')->getValue());
+
+        $this->assertSame('RM-9', $sheet->getCell('A10')->getValue());
+        $this->assertSame('Sugar & salt', $sheet->getCell('B10')->getValue());
+        $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('E10')->getDataType());
+        $this->assertEquals(12, $sheet->getCell('E10')->getValue());
+        $this->assertEquals(12, $sheet->getCell('G10')->getValue());
+        $this->assertEquals(3, $sheet->getCell('H10')->getValue());
+        $this->assertEquals(36, $sheet->getCell('I10')->getValue());
+        $this->assertSame(BirInventoryWorkbook::QTY_FORMAT, $sheet->getStyle('E10')->getNumberFormat()->getFormatCode());
+        $this->assertSame(BirInventoryWorkbook::UNIT_COST_FORMAT, $sheet->getStyle('H10')->getNumberFormat()->getFormatCode());
+        $this->assertSame(BirInventoryWorkbook::MONEY_FORMAT, $sheet->getStyle('I10')->getNumberFormat()->getFormatCode());
+
+        // Text that looks like a formula stays text.
+        $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('B11')->getDataType());
+        $this->assertSame('=HYPERLINK("http://x","y")', $sheet->getCell('B11')->getValue());
+        $this->assertEquals(2, $sheet->getCell('G11')->getValue());
+
+        $this->assertSame('Total', $sheet->getCell('A12')->getValue());
+        $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('I12')->getDataType());
+        $this->assertEqualsWithDelta(38.5, $sheet->getCell('I12')->getValue(), 0.001);
+        $this->assertSame('Total', $book->getSheet(3)->getCell('A10')->getValue());
+        $book->disconnectWorksheets();
+    }
+
+    public function test_the_bir_export_leaves_costs_out_without_the_cost_permission(): void
+    {
+        $raw = Item::factory()->create(['item_class' => ItemClass::RawMaterial, 'sku' => 'RM-9']);
+        $this->receive($raw, '12', '3');
+
+        $response = $this->actingAs($this->userWith(['inventory.reports.view']))->get(route('inventory.reports.bir-export'))->assertOk();
+        $path = tempnam(sys_get_temp_dir(), 'xlsx-test');
+        $this->assertIsString($path);
+        file_put_contents($path, $response->getFile()->getContent());
+        $sheet = IOFactory::createReader('Xlsx')->load($path)->getSheet(0);
+        unlink($path);
+
+        $this->assertEquals(12, $sheet->getCell('G10')->getValue());
+        $this->assertNull($sheet->getCell('H10')->getValue());
+        $this->assertNull($sheet->getCell('I10')->getValue());
+        $this->assertNull($sheet->getCell('I11')->getValue());
+    }
+
+    public function test_the_bir_sworn_declaration_is_a_docx_with_the_taxpayer_and_totals(): void
+    {
+        Company::current()->update(['name' => 'Acme & Sons Foods', 'tin' => '123-456-789-00000', 'branch_code' => '00002', 'address' => '12 Rizal Ave, Makati']);
+        $raw = Item::factory()->create(['item_class' => ItemClass::RawMaterial]);
+        $finished = Item::factory()->create(['item_class' => ItemClass::FinishedGood]);
+        $this->receive($raw, '1000', '2.5');
+        $this->receive($finished, '10', '25');
+        $year = (int) now()->year;
+
+        $response = $this->actingAs($this->manager)->get(route('inventory.reports.bir-declaration', ['year' => $year]));
+        $response->assertOk()->assertDownload("bir-sworn-declaration-{$year}.docx");
+        $this->assertSame('application/vnd.openxmlformats-officedocument.wordprocessingml.document', $response->headers->get('Content-Type'));
+
+        $text = $this->docxText($response->getFile()->getContent());
+        $this->assertStringContainsString('SWORN DECLARATION', $text);
+        $this->assertStringContainsString('Acme & Sons Foods', $text);
+        $this->assertStringContainsString('123-456-789-00000', $text);
+        $this->assertStringContainsString('00002', $text);
+        $this->assertStringContainsString('12 Rizal Ave, Makati', $text);
+        $this->assertStringContainsString("31 December {$year}", $text);
+        $this->assertStringContainsString('true and correct', $text);
+        $this->assertStringContainsString('2,500.00', $text);
+        $this->assertStringContainsString('250.00', $text);
+        $this->assertStringContainsString('Grand total', $text);
+        $this->assertStringContainsString('2,750.00', $text);
+        $this->assertStringContainsString('NOTARY PUBLIC', $text);
+        $this->assertStringContainsString('Taxpayer / Authorized representative', $text);
+    }
+
+    public function test_the_bir_sworn_declaration_leaves_amounts_blank_without_the_cost_permission(): void
+    {
+        $raw = Item::factory()->create(['item_class' => ItemClass::RawMaterial]);
+        $this->receive($raw, '1000', '2.5');
+
+        $response = $this->actingAs($this->userWith(['inventory.reports.view']))->get(route('inventory.reports.bir-declaration'))->assertOk();
+        $text = $this->docxText($response->getFile()->getContent());
+
+        $this->assertStringContainsString('Grand total', $text);
+        $this->assertStringNotContainsString('2,500.00', $text);
+    }
+
+    /** Plain text of word/document.xml. */
+    private function docxText(string $contents): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'docx-test');
+        $this->assertIsString($path);
+        file_put_contents($path, $contents);
         $zip = new ZipArchive;
         $this->assertTrue($zip->open($path));
-
-        $workbook = (string) $zip->getFromName('xl/workbook.xml');
-        $this->assertSame(4, substr_count($workbook, '<sheet '));
-        $this->assertStringContainsString('name="Raw materials"', $workbook);
-        $this->assertStringContainsString('name="Supplies"', $workbook);
-        $this->assertNotFalse($zip->getFromName('[Content_Types].xml'));
-
-        $sheet = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
-        $this->assertStringContainsString('<t xml:space="preserve">Item code</t>', $sheet);
-        $this->assertStringContainsString('<t xml:space="preserve">Sugar &amp; salt</t>', $sheet);
-        $this->assertStringContainsString('<v>36</v>', $sheet);
-        $this->assertNotFalse(simplexml_load_string($sheet));
-        $this->assertNotFalse($zip->getFromName('xl/worksheets/sheet4.xml'));
+        $xml = (string) $zip->getFromName('word/document.xml');
         $zip->close();
         unlink($path);
+        $this->assertNotFalse(simplexml_load_string($xml));
+
+        return html_entity_decode(strip_tags(str_replace('</w:p>', "</w:p>\n", $xml)), ENT_QUOTES | ENT_XML1, 'UTF-8');
     }
 
     public function test_the_inventory_book_lists_posted_moves_with_reversals_as_their_own_lines(): void
