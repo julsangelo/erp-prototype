@@ -53,6 +53,7 @@ class ReceivingService
         private readonly PurchaseOrderProgress $progress,
         private readonly PurchaseJournal $journal,
         private readonly ReceiptApprovalService $receiptApprovals,
+        private readonly AgreementCallOffs $callOffs,
     ) {}
 
     /**
@@ -284,6 +285,7 @@ class ReceivingService
             }
 
             $before = $order->status;
+            $this->callOffs->onClosed($order);
             $order->status = PurchaseOrderStatus::Closed;
             $order->closed_at = now();
             $order->closed_by = $user->id;

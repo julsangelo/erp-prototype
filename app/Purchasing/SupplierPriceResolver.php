@@ -41,6 +41,8 @@ class SupplierPriceResolver
     /**
      * The price to prefill: an active, in-date blanket agreement line of the supplier beats the price list
      * (while blanket agreements are on and the qty fits its minimum call-off and remaining quantity).
+     * Agreement prices use the same VAT basis as the PO they are drawn on (its prices_include_vat snapshot),
+     * exactly like supplier price lists; nothing converts between the two.
      *
      * @return array{unit_price: string, source: 'agreement'|'price_list', agreement_line_id: int|null}|null
      */

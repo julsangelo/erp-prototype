@@ -245,11 +245,23 @@ class RfqService
                 throw ValidationException::withMessages(['quote_id' => 'Choose a supplier that has replied.']);
             }
 
+            if ($quote->valid_until !== null && $quote->valid_until->toDateString() < now()->toDateString()) {
+                throw ValidationException::withMessages(['quote_id' => "This reply expired on {$quote->valid_until->format('d M Y')}. Ask the supplier to requote or choose another reply."]);
+            }
+
             $quoteLines = $quote->lines()->get()->keyBy('rfq_line_id');
             $orderLines = [];
 
             foreach ($rfq->lines()->with('item')->get() as $line) {
-                $price = $quoteLines->get($line->id)?->unit_price;
+                $quoted = $quoteLines->get($line->id);
+                $price = $quoted?->unit_price;
+
+                if ($quoted?->min_qty !== null && BigDecimal::of($quoted->min_qty)->isGreaterThan($line->qty)) {
+                    $label = $line->item->sku ?? "#{$line->id}";
+                    $minimum = Decimal::trim($quoted->min_qty);
+
+                    throw ValidationException::withMessages(['quote_id' => "This reply needs at least {$minimum} of {$label} (minimum quantity) but the request is for ".Decimal::trim($line->qty).'. Choose another reply.']);
+                }
 
                 if ($price === null) {
                     $label = $line->item->sku ?? "#{$line->id}";

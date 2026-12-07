@@ -2,6 +2,7 @@
 
 namespace App\Purchasing;
 
+use App\Inventory\Exceptions\InventoryException;
 use App\Inventory\Format;
 use App\Models\Company;
 use App\Models\LandedCost;
@@ -173,9 +174,17 @@ class LandedCostPresenter
         $costs = $this->showCosts();
         $draft = $landedCost->status === LandedCostStatus::Draft;
         $shares = $this->landedCosts->allocate($landedCost);
-        $preview = $draft && $costs && BigDecimal::of($landedCost->total_cost)->isPositive()
-            ? collect($this->landedCosts->preview($landedCost))->keyBy('line_id')
-            : collect();
+        $warnings = $draft ? $this->landedCosts->reversedLines($landedCost) : [];
+        $preview = collect();
+
+        if ($draft && $costs && $warnings === [] && BigDecimal::of($landedCost->total_cost)->isPositive()) {
+            try {
+                $preview = collect($this->landedCosts->preview($landedCost))->keyBy('line_id');
+            } catch (InventoryException $exception) {
+                $warnings[] = 'The cost preview is not available: '.$exception->getMessage();
+            }
+        }
+
         $stored = $landedCost->allocations->keyBy('stock_document_line_id');
         $totalBasis = BigDecimal::zero();
         $column = $landedCost->split_method->column();
@@ -248,13 +257,14 @@ class LandedCostPresenter
                 'input_vat' => $prices ? Format::money($landedCost->total_input_vat) : null,
                 'landed' => $prices ? Format::money($goods->plus($landedCost->total_cost)) : null,
             ],
+            'warnings' => $warnings,
             'previewVisible' => $costs,
             'can' => [
                 'view_prices' => $prices,
                 'view_costs' => $costs,
                 'edit' => $draft && Gate::allows('purchasing.orders.create'),
                 'cancel' => $draft && Gate::allows('purchasing.orders.create'),
-                'post' => $draft && Gate::allows('accounting.journals.post') && $costs && $landedCost->created_by !== $user?->id,
+                'post' => $draft && $warnings === [] && Gate::allows('accounting.journals.post') && $costs && $landedCost->created_by !== $user?->id,
             ],
             'sod_blocked' => $draft && $landedCost->created_by === $user?->id && Gate::allows('accounting.journals.post'),
             'accounts' => [

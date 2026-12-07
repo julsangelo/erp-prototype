@@ -3,7 +3,10 @@
 namespace Tests\Feature\Purchasing;
 
 use App\Inventory\Exceptions\DocumentStateException;
+use App\Inventory\Exceptions\PostingDateException;
+use App\Models\ActivityLog;
 use App\Models\InventoryJournalEntry;
+use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\LandedCost;
 use App\Models\PostingRequest;
@@ -18,6 +21,7 @@ use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\LandedCostService;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\ReceivingService;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Str;
@@ -334,6 +338,146 @@ class LandedCostTest extends TestCase
         app(LandedCostService::class)->post($posted, $this->accountant);
         $this->actingAs($this->buyer)->post(route('purchasing.landed-costs.cancel', $posted), ['reason' => 'Oops'])->assertSessionHasErrors('document');
         $this->assertSame(LandedCostStatus::Posted, $posted->refresh()->status);
+    }
+
+    public function test_a_foreign_charge_with_a_six_decimal_rate_posts_and_logs_without_a_rounding_error(): void
+    {
+        $this->features(['multi_currency' => true]);
+        $landedCost = $this->newDraft(['kind' => 'import', 'charges' => [
+            ['charge_type' => 'freight', 'currency' => 'USD', 'fx_rate' => '56.123456', 'amount' => '100'],
+            ['charge_type' => 'import_vat', 'currency' => 'USD', 'fx_rate' => '56.123456', 'amount' => '100'],
+        ]]);
+        $this->assertSame(['5612.3456', '5612.3456'], [$landedCost->total_cost, $landedCost->total_input_vat]);
+
+        app(LandedCostService::class)->post($landedCost, $this->accountant);
+
+        $this->assertSame(LandedCostStatus::Posted, $landedCost->refresh()->status);
+        $this->assertSame("Posted {$landedCost->number}: ₱5612.35 to stock, ₱5612.35 input VAT.", ActivityLog::query()->where('event', 'landed_cost.posted')->sole()->description);
+    }
+
+    public function test_a_vat_only_landed_cost_posts_the_journal_and_leaves_stock_alone(): void
+    {
+        $landedCost = $this->newDraft(['kind' => 'import', 'charges' => [['charge_type' => 'import_vat', 'amount' => '1000.5555']]]);
+        $before = $this->valuation($this->paste)->total_value;
+
+        app(LandedCostService::class)->post($landedCost, $this->accountant);
+
+        $this->assertSame(LandedCostStatus::Posted, $landedCost->refresh()->status);
+        $this->assertSame($before, $this->valuation($this->paste)->total_value);
+        $this->assertSame(0, $landedCost->allocations()->count());
+        $this->assertSame('1000.5555', PurchaseJournalEntry::query()->where('source_id', $landedCost->id)->where('source_type', $landedCost->getMorphClass())->sole()->amount);
+    }
+
+    public function test_a_cost_only_landed_cost_with_four_decimal_totals_posts(): void
+    {
+        $landedCost = $this->newDraft(['charges' => [['charge_type' => 'freight', 'amount' => '1234.5678'], ['charge_type' => 'port', 'amount' => '0.0001']]]);
+        $this->assertSame('1234.5679', $landedCost->total_cost);
+
+        app(LandedCostService::class)->post($landedCost, $this->accountant);
+
+        $this->assertSame(LandedCostStatus::Posted, $landedCost->refresh()->status);
+        $this->assertSame('1234.5679', (string) bcadd((string) InventoryJournalEntry::query()->where('source_type', 'landed_cost')->where('source_id', $landedCost->id)->sum('amount'), '0', 4));
+    }
+
+    public function test_a_standard_cost_item_takes_its_whole_share_to_ppv_when_posted(): void
+    {
+        $this->paste->update(['costing_method' => 'standard', 'standard_cost' => '90']);
+        $landedCost = $this->newDraft(['split_method' => 'qty', 'charges' => [['charge_type' => 'freight', 'amount' => '999.9999']]]);
+        $before = $this->valuation($this->paste)->total_value;
+
+        app(LandedCostService::class)->post($landedCost, $this->accountant);
+
+        $this->assertSame(LandedCostStatus::Posted, $landedCost->refresh()->status);
+        $this->assertSame($before, $this->valuation($this->paste)->total_value);
+        $allocation = $landedCost->allocations->firstWhere('stock_document_line_id', $this->receiptLines()[0]);
+        $this->assertNotNull($allocation);
+        $this->assertSame('0.0000', $allocation->on_hand_share);
+        $this->assertSame($allocation->amount, $allocation->to_other);
+    }
+
+    public function test_the_remainder_goes_to_the_last_line_with_a_positive_basis(): void
+    {
+        $this->assertSame(['5.0000', '5.0000', '0.0000'], array_values(LandedCostService::split([1 => '1', 2 => '1', 3 => '0'], '10')));
+        $this->assertSame(['3.3333', '6.6667', '0.0000', '0.0000'], array_values(LandedCostService::split([1 => '1', 2 => '2', 3 => '0', 4 => '0'], '10')));
+        $this->assertSame(['0.0000', '10.0000', '0.0000'], array_values(LandedCostService::split([1 => '0', 2 => '3', 3 => '0'], '10')));
+    }
+
+    public function test_a_draft_whose_receipt_was_reversed_still_opens_with_a_warning_and_cannot_be_posted(): void
+    {
+        $landedCost = $this->newDraft();
+        $document = StockDocumentLine::query()->findOrFail($this->receiptLines()[0])->document;
+        $this->actingAs($this->manager)
+            ->post(route('inventory.documents.reverse', $document), ['idempotency_key' => (string) Str::uuid()])
+            ->assertSessionHasNoErrors();
+
+        $this->actingAs($this->accountant)
+            ->get(route('purchasing.landed-costs.show', $landedCost))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('purchasing/landed-costs/show')
+                ->has('warnings', 2)
+                ->where('warnings.0', fn (string $warning): bool => str_contains($warning, $document->number) && str_contains($warning, 'RM-0001'))
+                ->where('lines.0.where', null)
+                ->where('can.post', false)
+                ->where('can.cancel', false));
+
+        $this->actingAs($this->accountant)
+            ->post(route('purchasing.landed-costs.post', $landedCost))
+            ->assertSessionHasErrors('lines');
+        $this->assertSame(LandedCostStatus::Draft, $landedCost->refresh()->status);
+
+        $this->actingAs($this->buyer)
+            ->get(route('purchasing.landed-costs.show', $landedCost))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('can.cancel', true));
+        $this->actingAs($this->buyer)->post(route('purchasing.landed-costs.cancel', $landedCost), ['reason' => 'Receipt reversed'])->assertRedirect();
+        $this->assertSame(LandedCostStatus::Cancelled, $landedCost->refresh()->status);
+    }
+
+    public function test_a_vat_only_landed_cost_obeys_the_stock_freeze_and_future_dates(): void
+    {
+        $landedCost = $this->newDraft(['charges' => [['charge_type' => 'import_vat', 'amount' => '500']]]);
+        $settings = InventorySetting::current();
+        $settings->stock_frozen_until = CarbonImmutable::today();
+        $settings->save();
+
+        try {
+            app(LandedCostService::class)->post($landedCost, $this->manager);
+            $this->fail('A VAT-only landed cost on a frozen date was accepted.');
+        } catch (PostingDateException) {
+            $this->assertSame(0, PurchaseJournalEntry::query()->where('source_id', $landedCost->id)->where('source_type', $landedCost->getMorphClass())->count());
+            $this->assertSame(LandedCostStatus::Draft, $landedCost->refresh()->status);
+        }
+
+        $future = $this->newDraft(['posting_date' => now()->addDay()->toDateString(), 'charges' => [['charge_type' => 'import_vat', 'amount' => '500']]]);
+        $this->expectException(PostingDateException::class);
+        app(LandedCostService::class)->post($future, $this->accountant);
+    }
+
+    public function test_a_charge_that_overflows_the_peso_column_is_a_validation_error(): void
+    {
+        $this->features(['multi_currency' => true]);
+        $charge = ['charge_type' => 'freight', 'currency' => 'USD', 'fx_rate' => '999999', 'amount' => '999999999999'];
+
+        try {
+            $this->newDraft(['charges' => [$charge]]);
+            $this->fail('An amount in pesos beyond decimal(18,4) should be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('charges.0.amount', $exception->errors());
+        }
+
+        $this->actingAs($this->buyer)
+            ->post(route('purchasing.landed-costs.store'), $this->payload(['charges' => [$charge]]))
+            ->assertSessionHasErrors('charges.0.amount');
+        $this->assertSame(0, LandedCost::query()->count());
+
+        try {
+            $half = ['charge_type' => 'freight', 'currency' => 'USD', 'fx_rate' => '99999', 'amount' => '600000000'];
+            $this->newDraft(['charges' => [$half, $half]]);
+            $this->fail('Totals beyond decimal(18,4) should be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('charges', $exception->errors());
+        }
     }
 
     /** @return array<string, mixed> */

@@ -5,8 +5,10 @@ namespace App\Purchasing;
 use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Exceptions\DocumentStateException;
+use App\Inventory\PostingService;
 use App\Inventory\Valuation\ReceiptRevaluationService;
 use App\Models\Company;
+use App\Models\InventorySetting;
 use App\Models\LandedCost;
 use App\Models\LandedCostAllocation;
 use App\Models\LandedCostCharge;
@@ -33,7 +35,7 @@ use Illuminate\Validation\ValidationException;
  *
  * Charges are converted to PHP (own currency and rate per charge; PHP/1 while multi-currency is off). The
  * cost-treatment charges are split over the chosen posted receipt lines by weight, value, qty or volume (4 dp,
- * the remainder lands on the last line). Posting hands that to Inventory's ReceiptRevaluationService (inventory
+ * the remainder lands on the last line with a basis). Posting hands that to Inventory's ReceiptRevaluationService (inventory
  * value for the on-hand share, WIP/COGS/other for the consumed share, credit accrued import costs) and books
  * import VAT as Dr input VAT / Cr accrued import costs through the purchase journal - never into inventory.
  * A posted landed cost is final: Inventory offers no reversal of a revaluation, so it cannot be undone here.
@@ -46,12 +48,16 @@ class LandedCostService
 {
     public const string SOURCE = 'landed_cost';
 
+    /** Largest peso amount a decimal(18,4) column holds. */
+    public const string MAX_PHP = '99999999999999.9999';
+
     public const string SOD_MESSAGE = 'You created this landed cost, so someone else has to post it.';
 
     public function __construct(
         private readonly PurchasingNumberer $numberer,
         private readonly ReceiptRevaluationService $revaluation,
         private readonly PurchaseJournal $journal,
+        private readonly PostingService $posting,
     ) {}
 
     public function enabled(): bool
@@ -154,7 +160,7 @@ class LandedCostService
     }
 
     /**
-     * Split a total by weights: each share rounded to 4 dp, the last line takes the remainder.
+     * Split a total by weights: each share rounded to 4 dp, the last line with a positive basis takes the remainder.
      *
      * @param  array<int, string>  $bases  key => basis (qty, value, weight, volume)
      * @return array<int, string>
@@ -173,7 +179,14 @@ class LandedCostService
 
         $left = BigDecimal::of($total)->toScale(4, RoundingMode::HalfUp);
         $all = $left;
-        $last = array_key_last($bases);
+        $last = null;
+
+        foreach ($bases as $key => $basis) {
+            if (BigDecimal::of($basis)->isPositive()) {
+                $last = $key;
+            }
+        }
+
         $shares = [];
 
         foreach ($bases as $key => $basis) {
@@ -223,6 +236,9 @@ class LandedCostService
             $settings = PurchasingSetting::current();
             $accrued = $settings->account('accrued_import');
             $date = CarbonImmutable::parse($landedCost->posting_date->toDateString());
+            $this->assertReceiptsLive($landedCost);
+            // Same date rule as every Inventory posting (future date, stock freeze); a VAT-only cost never reaches the revaluation that checks it.
+            $this->posting->assertPostingDate($date, $user, InventorySetting::current());
             $allocations = $this->allocations($landedCost);
             $landedCost->allocations()->delete();
 
@@ -253,10 +269,48 @@ class LandedCostService
             $landedCost->posted_at = now();
             $landedCost->save();
 
-            ActivityLogger::record('landed_cost.posted', $landedCost, "Posted {$landedCost->number}: ₱{$cost->toScale(2)} to stock, ₱{$vat->toScale(2)} input VAT.");
+            ActivityLogger::record('landed_cost.posted', $landedCost, "Posted {$landedCost->number}: ₱{$cost->toScale(2, RoundingMode::HalfUp)} to stock, ₱{$vat->toScale(2, RoundingMode::HalfUp)} input VAT.");
 
             return $landedCost->refresh();
         });
+    }
+
+    /**
+     * Source receipt lines of a draft that were reversed (or are no longer posted) after it was saved.
+     *
+     * @return list<string> one sentence per affected line
+     */
+    public function reversedLines(LandedCost $landedCost): array
+    {
+        $landedCost->loadMissing('lines.receiptLine.document', 'lines.receiptLine.item');
+        $problems = [];
+
+        foreach ($landedCost->lines as $line) {
+            $receipt = $line->receiptLine;
+            $document = $receipt?->document;
+
+            if ($receipt === null || $document === null) {
+                $problems[] = "Receipt line #{$line->stock_document_line_id} no longer exists.";
+
+                continue;
+            }
+
+            if ($document->status !== DocumentStatus::Posted || $document->reversed_by_id !== null || $document->reversal_of_id !== null) {
+                $item = $receipt->item === null ? '' : " ({$receipt->item->sku})";
+                $problems[] = "Receipt {$document->number} line {$receipt->line_no}{$item} was reversed after this draft was saved.";
+            }
+        }
+
+        return $problems;
+    }
+
+    private function assertReceiptsLive(LandedCost $landedCost): void
+    {
+        $problems = $this->reversedLines($landedCost);
+
+        if ($problems !== []) {
+            throw ValidationException::withMessages(['lines' => implode(' ', $problems).' Cancel this draft and create a new one from the current receipts.']);
+        }
     }
 
     /** Cancel a draft. */
@@ -426,6 +480,12 @@ class LandedCostService
                 throw ValidationException::withMessages(["charges.{$index}.amount" => 'Enter an amount above zero.']);
             }
 
+            $php = $amount->multipliedBy($rate)->toScale(4, RoundingMode::HalfUp);
+
+            if ($php->isGreaterThan(self::MAX_PHP)) {
+                throw ValidationException::withMessages(["charges.{$index}.amount" => 'The amount in pesos (amount x rate) is too large. Check the amount and the rate.']);
+            }
+
             $rows[] = [
                 'charge_type' => $type->value,
                 'supplier_id' => $charge['supplier_id'] ?? null,
@@ -433,7 +493,7 @@ class LandedCostService
                 'currency' => $currency,
                 'fx_rate' => (string) $rate,
                 'amount' => (string) $amount,
-                'amount_php' => (string) $amount->multipliedBy($rate)->toScale(4, RoundingMode::HalfUp),
+                'amount_php' => (string) $php,
                 // VAT on importation is never cost.
                 'treatment' => $type === ChargeType::ImportVat ? ChargeTreatment::InputVat->value : ChargeTreatment::from($charge['treatment'] ?? 'cost')->value,
             ];
@@ -451,6 +511,10 @@ class LandedCostService
             if ($charge['treatment'] === $treatment->value) {
                 $total = $total->plus((string) $charge['amount_php']);
             }
+        }
+
+        if ($total->isGreaterThan(self::MAX_PHP)) {
+            throw ValidationException::withMessages(['charges' => 'The charges add up to too much. Check the amounts and rates.']);
         }
 
         return (string) $total->toScale(4, RoundingMode::HalfUp);

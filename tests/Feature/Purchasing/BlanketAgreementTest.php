@@ -16,11 +16,14 @@ use App\Models\Role;
 use App\Models\Supplier;
 use App\Models\SupplierPrice;
 use App\Models\User;
+use App\Purchasing\AgreementCallOffs;
 use App\Purchasing\BlanketAgreementService;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\BlanketAgreementStatus;
+use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\PurchaseOrderService;
+use App\Purchasing\ReceivingService;
 use App\Purchasing\SupplierPriceResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -275,6 +278,49 @@ class BlanketAgreementTest extends TestCase
         $this->actingAs(User::factory()->withRole('warehouse_clerk')->create())
             ->get(route('purchasing.agreements.index'))
             ->assertForbidden();
+    }
+
+    public function test_closing_or_cancelling_a_part_received_order_releases_only_the_undelivered_qty(): void
+    {
+        $line = $this->activeAgreement();
+        $orders = app(PurchaseOrderService::class);
+        $order = $orders->createDraft($this->buyer, $this->orderPayload($line, '100', '66'));
+        $orders->submit($order, $this->buyer);
+        $this->approveAll($order);
+        $orders->send($order->refresh(), $this->buyer);
+        $order->lines()->update(['qty_received' => '40']);
+        $order->refresh();
+        $order->status = PurchaseOrderStatus::PartiallyReceived;
+        $order->save();
+
+        // A cancel gives back only what was never delivered (the service refuses part-received orders; the hook is exercised directly).
+        app(AgreementCallOffs::class)->onCancelled($order);
+        $this->assertSame('40.0000', $line->refresh()->qty_called_off);
+
+        $line->qty_called_off = '100.0000';
+        $line->save();
+        app(ReceivingService::class)->close($order->refresh(), $this->buyer, 'Supplier short-shipped.');
+        $this->assertSame('40.0000', $line->refresh()->qty_called_off);
+        $this->assertSame(PurchaseOrderStatus::Closed, $order->refresh()->status);
+    }
+
+    public function test_approval_is_refused_when_the_agreement_has_run_out_of_dates(): void
+    {
+        $line = $this->activeAgreement();
+        $orders = app(PurchaseOrderService::class);
+        $order = $orders->createDraft($this->buyer, $this->orderPayload($line, '100', '66'));
+        $orders->submit($order, $this->buyer);
+        BlanketAgreement::query()->whereKey($line->agreement_id)->update(['valid_to' => now()->subDay()->toDateString()]);
+
+        try {
+            $this->approveAll($order);
+            $this->fail('Approval should be refused after valid_to.');
+        } catch (DocumentStateException $exception) {
+            $this->assertStringContainsString('is not valid on', $exception->getMessage());
+        }
+
+        $this->assertSame('0.0000', $line->refresh()->qty_called_off);
+        $this->assertNull($order->refresh()->approved_at);
     }
 
     /** @return array<string, mixed> */

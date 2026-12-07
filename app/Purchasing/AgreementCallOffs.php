@@ -21,7 +21,15 @@ use Illuminate\Support\Carbon;
  *
  * Call-offs: purchase order lines that draw on a blanket agreement line. Validates them on save,
  * forces the agreement price, and keeps the agreement line's qty_called_off in step with the order
- * (up when it is approved, by the delta when an amendment is approved, down when it is cancelled).
+ * (up when it is approved, by the delta when an amendment is approved, down when it is cancelled or closed).
+ *
+ * Only the undelivered part (qty_ordered - qty_received, in the agreement line's unit: call-offs must use the
+ * agreement line's unit) goes back when an order is cancelled or closed; what was received stays called off.
+ * Approval (and a qty increase by amendment) needs the agreement to be active on the approval date, inside its
+ * valid_from..valid_to window.
+ *
+ * Price basis: the agreement price is the unit price of the PO line and so has the same VAT basis as the
+ * order (the prices_include_vat snapshot on the PO), exactly like supplier price lists.
  */
 class AgreementCallOffs
 {
@@ -145,11 +153,19 @@ class AgreementCallOffs
         $this->adjust($this->snapshotSums($after), $this->sums($order), $order->number);
     }
 
-    /** A cancelled order gives its call-offs back (only once they were booked). */
+    /** A cancelled order gives its undelivered call-offs back (only once they were booked). */
     public function onCancelled(PurchaseOrder $order): void
     {
         if ($this->isCounted($order)) {
-            $this->adjust([], $this->sums($order), $order->number);
+            $this->adjust([], $this->sums($order, true), $order->number);
+        }
+    }
+
+    /** A closed order gives back the part that was never delivered (call this before the status changes). */
+    public function onClosed(PurchaseOrder $order): void
+    {
+        if ($this->isCounted($order)) {
+            $this->adjust([], $this->sums($order, true), $order->number);
         }
     }
 
@@ -168,14 +184,24 @@ class AgreementCallOffs
         return $order->exists && $order->approved_at !== null && $order->status !== PurchaseOrderStatus::Cancelled;
     }
 
-    /** @return array<int, BigDecimal> */
-    private function sums(PurchaseOrder $order): array
+    /**
+     * @param  bool  $undelivered  only qty_ordered - qty_received per line (never below zero)
+     * @return array<int, BigDecimal>
+     */
+    private function sums(PurchaseOrder $order, bool $undelivered = false): array
     {
         $sums = [];
 
         foreach ($order->lines()->whereNotNull('agreement_line_id')->get() as $line) {
             $id = (int) $line->agreement_line_id;
-            $sums[$id] = ($sums[$id] ?? BigDecimal::zero())->plus($line->qty_ordered);
+            $qty = BigDecimal::of($line->qty_ordered);
+
+            if ($undelivered) {
+                $qty = $qty->minus($line->qty_received);
+                $qty = $qty->isNegative() ? BigDecimal::zero() : $qty;
+            }
+
+            $sums[$id] = ($sums[$id] ?? BigDecimal::zero())->plus($qty);
         }
 
         return $sums;
@@ -232,6 +258,12 @@ class AgreementCallOffs
 
                 if ($line->agreement?->status !== BlanketAgreementStatus::Active) {
                     throw new DocumentStateException("{$document} calls off {$number}, which is no longer active.");
+                }
+
+                $today = Carbon::today();
+
+                if (! $line->agreement->isUsableOn($today)) {
+                    throw new DocumentStateException("{$document} calls off {$number}, which is not valid on {$today->toDateString()} (it runs {$line->agreement->valid_from->toDateString()} to {$line->agreement->valid_to->toDateString()}).");
                 }
 
                 if ($next->isGreaterThan($line->cap())) {

@@ -31,6 +31,7 @@ export default function LandedCostShow({
     charges,
     totals,
     previewVisible,
+    warnings,
     can,
     sod_blocked: sodBlocked,
     accounts,
@@ -117,6 +118,21 @@ export default function LandedCostShow({
                 >
                     {errors.document ?? errors.idempotency_key ?? errors.date}
                 </p>
+            )}
+
+            {warnings.length > 0 && (
+                <Notice
+                    tone="warning"
+                    title="This draft cannot be posted as it is"
+                >
+                    <ul className="list-disc pl-5">
+                        {warnings.map((warning) => (
+                            <li key={warning}>{warning}</li>
+                        ))}
+                    </ul>
+                    Cancel this draft and create a new one from the current
+                    receipts.
+                </Notice>
             )}
 
             {sodBlocked && (

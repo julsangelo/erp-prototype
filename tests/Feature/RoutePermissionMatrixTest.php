@@ -193,6 +193,7 @@ class RoutePermissionMatrixTest extends TestCase
     private const array EXTRA_KEYS = [
         'inventory.opening-balances.post' => ['inventory.documents.create'],
         'purchasing.returns.ship' => ['inventory.documents.post'],
+        'purchasing.rfqs.award' => ['purchasing.orders.create'],
         'purchasing.landed-costs.post' => ['inventory.costs.view'],
         'accounting.journals.export-csv' => ['inventory.costs.view'],
         'accounting.journals.batches.download' => ['inventory.costs.view'],

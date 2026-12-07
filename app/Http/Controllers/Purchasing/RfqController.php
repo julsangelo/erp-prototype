@@ -224,6 +224,7 @@ class RfqController extends Controller
     public function award(Request $request, Rfq $rfq): RedirectResponse
     {
         $this->authorizeManage();
+        Gate::authorize('purchasing.orders.create');
         $this->ensureCompany($rfq);
         $data = $request->validate(['quote_id' => ['required', 'integer']], ['quote_id.required' => 'Choose the supplier to award.']);
         $quote = RfqQuote::query()->where('rfq_id', $rfq->id)->findOrFail((int) $data['quote_id']);

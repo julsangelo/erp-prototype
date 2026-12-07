@@ -151,6 +151,7 @@ export type LandedCostShowProps = {
         cancel: boolean;
         post: boolean;
     };
+    warnings: string[];
     sod_blocked: boolean;
     accounts: { credit: string; input_vat: string };
 };

@@ -7,6 +7,7 @@ use App\Inventory\InventoryBootstrapper;
 use App\Models\ApprovalStep;
 use App\Models\Company;
 use App\Models\Item;
+use App\Models\Permission;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequest;
 use App\Models\PurchasingSetting;
@@ -196,6 +197,11 @@ class RfqTest extends TestCase
 
         $this->get(route('purchasing.rfqs.export', $rfq))->assertOk()->assertDownload();
 
+        // A minimum above the requested qty blocks the award until the supplier lowers it.
+        $this->post(route('purchasing.rfqs.award', $rfq), ['quote_id' => $visayas->id])->assertSessionHasErrors('quote_id');
+        $this->assertSame(0, PurchaseOrder::query()->count());
+        $visayas->lines()->where('rfq_line_id', $rfq->lines()->pluck('id')[0])->update(['min_qty' => '6000']);
+
         // Awarding the USD quote hands currency and rate to the draft order.
         $this->post(route('purchasing.rfqs.award', $rfq), ['quote_id' => $visayas->id])->assertSessionHasNoErrors();
         $order = PurchaseOrder::query()->sole();
@@ -288,6 +294,46 @@ class RfqTest extends TestCase
         $this->actingAs($this->buyer)
             ->get(route('purchasing.rfqs.compare', $rfq))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('lines.0.cells.0.php_unit_price', '54.00'));
+    }
+
+    public function test_an_expired_reply_or_one_with_a_minimum_above_the_requested_qty_cannot_be_awarded(): void
+    {
+        $rfq = $this->sentRfq();
+        [$sweet, $visayas] = $this->quotes($rfq);
+        $ids = $rfq->lines()->orderBy('id')->pluck('id')->all();
+        $this->actingAs($this->buyer);
+
+        $this->post(route('purchasing.rfqs.reply', [$rfq, $sweet]), [...$this->reply($rfq, '54', '5'), 'valid_until' => now()->addDay()->toDateString()])->assertSessionHasNoErrors();
+        RfqQuote::query()->whereKey($sweet->id)->update(['valid_until' => now()->subDay()->toDateString()]);
+        $this->post(route('purchasing.rfqs.award', $rfq), ['quote_id' => $sweet->id])->assertSessionHasErrors(['quote_id' => 'This reply expired on '.now()->subDay()->format('d M Y').'. Ask the supplier to requote or choose another reply.']);
+
+        $this->post(route('purchasing.rfqs.reply', [$rfq, $visayas]), ['lines' => [
+            ['rfq_line_id' => $ids[0], 'unit_price' => '52', 'min_qty' => '6500'],
+            ['rfq_line_id' => $ids[1], 'unit_price' => '5'],
+        ]])->assertSessionHasNoErrors();
+        $this->post(route('purchasing.rfqs.award', $rfq), ['quote_id' => $visayas->id])->assertSessionHasErrors('quote_id');
+        $this->assertSame(0, PurchaseOrder::query()->count());
+        $this->assertSame(RfqStatus::Sent, $rfq->refresh()->status);
+    }
+
+    public function test_awarding_needs_the_order_create_key_as_well_as_the_rfq_manage_key(): void
+    {
+        $rfq = $this->sentRfq();
+        [$sweet] = $this->quotes($rfq);
+        $this->actingAs($this->buyer)->post(route('purchasing.rfqs.reply', [$rfq, $sweet]), $this->reply($rfq, '54', '5'));
+        $manager = User::factory()->create(['role_id' => (new class
+        {
+            public function make(): int
+            {
+                $role = Role::query()->create(['key' => 'rfq_only', 'name' => 'RFQ only', 'is_system' => false]);
+                $role->permissions()->attach(Permission::query()->whereIn('key', ['purchasing.rfq.manage', 'purchasing.orders.view', 'purchasing.prices.view'])->pluck('id')->all());
+
+                return $role->id;
+            }
+        })->make()]);
+
+        $this->actingAs($manager)->post(route('purchasing.rfqs.award', $rfq), ['quote_id' => $sweet->id])->assertForbidden();
+        $this->assertSame(0, PurchaseOrder::query()->count());
     }
 
     /** @return array<string, mixed> */
