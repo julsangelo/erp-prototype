@@ -540,6 +540,11 @@ export default function ItemShowPage({
                                     id="standard_cost"
                                     label="Standard cost"
                                     error={errors.standard_cost}
+                                    note={
+                                        data.costing_method === 'standard'
+                                            ? 'Receipts and output post at this cost. Changing it revalues the stock on hand (journal against 5189).'
+                                            : undefined
+                                    }
                                 >
                                     <Input
                                         {...text('standard_cost')}

@@ -19,6 +19,7 @@ use App\Models\Item;
 use App\Models\ItemCategory;
 use App\Models\ItemFamily;
 use App\Models\ItemUomConversion;
+use App\Models\JournalExportBatch;
 use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
@@ -114,6 +115,12 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.reports.bir-export' => ['get', 'inventory.reports.view'],
             'inventory.reports.book' => ['get', 'inventory.reports.view'],
             'inventory.reports.book-export' => ['get', 'inventory.reports.view'],
+            'inventory.reports.cost-variance' => ['get', 'inventory.reports.view'],
+            'inventory.reports.cost-variance-export' => ['get', 'inventory.reports.view'],
+            'accounting.journals.index' => ['get', 'inventory.reports.view'],
+            'accounting.journals.post-to-gl' => ['post', 'accounting.journals.post'],
+            'accounting.journals.export-csv' => ['post', 'accounting.journals.post'],
+            'accounting.journals.batches.download' => ['get', 'accounting.journals.post'],
             'activity.index' => ['get', 'inventory.audit.view'],
             'activity.export' => ['get', 'inventory.audit.view'],
             'inventory.warehouses.index' => ['get', 'inventory.settings.manage'],
@@ -183,6 +190,18 @@ class RoutePermissionMatrixTest extends TestCase
      */
     private const array EXTRA_KEYS = [
         'inventory.opening-balances.post' => ['inventory.documents.create'],
+        'accounting.journals.export-csv' => ['inventory.costs.view'],
+        'accounting.journals.batches.download' => ['inventory.costs.view'],
+    ];
+
+    /**
+     * Routes that also let in users holding one of these keys instead of the matrix key; the 403 check removes
+     * them too. Covered on their own in JournalEntriesTest.
+     *
+     * @var array<string, list<string>>
+     */
+    private const array ALTERNATIVE_KEYS = [
+        'accounting.journals.index' => ['accounting.journals.post'],
     ];
 
     /** Routes any signed-in user may open; they do their own routing by permission. */
@@ -229,7 +248,7 @@ class RoutePermissionMatrixTest extends TestCase
     public function test_a_user_without_the_key_gets_403(string $method, string $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
-        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key]))->id]);
+        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key, ...(self::ALTERNATIVE_KEYS[$name] ?? [])]))->id]);
 
         $this->actingAs($everythingElse);
         $this->send($method, $this->url($name, $everythingElse), $this->payload($name))->assertForbidden();
@@ -246,7 +265,7 @@ class RoutePermissionMatrixTest extends TestCase
 
         $response = $this->send($method, $this->url($name, $user), $this->payload($name));
 
-        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || str_starts_with($name, 'inventory.families.') || $this->isPhaseTwo($name) || str_starts_with($name, 'manufacturing.')) {
+        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || str_starts_with($name, 'inventory.families.') || $this->isPhaseTwo($name) || str_starts_with($name, 'manufacturing.') || str_starts_with($name, 'accounting.')) {
             // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
             $this->assertNotSame(403, $response->getStatusCode());
             $method === 'get' && $response->assertOk();
@@ -334,6 +353,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.categories.update' => route($name, ItemCategory::factory()->create()),
             'inventory.reason-codes.update' => route($name, ReasonCode::query()->where('code', 'EXP')->firstOrFail()),
             'inventory.opening-balances.show', 'inventory.opening-balances.errors', 'inventory.opening-balances.post' => route($name, $this->cleanImport()),
+            'accounting.journals.batches.download' => route($name, $this->exportBatch()),
             default => null,
         };
 
@@ -536,6 +556,17 @@ class RoutePermissionMatrixTest extends TestCase
             'item_id' => $item->id,
             'uom_id' => Uom::query()->where('symbol', 'kg')->value('id'),
             'factor_to_base' => '12',
+        ]);
+    }
+
+    private function exportBatch(): JournalExportBatch
+    {
+        return JournalExportBatch::query()->create([
+            'company_id' => Company::current()->id,
+            'number' => 'JX-MATRIX-0001',
+            'entry_count' => 0,
+            'total' => '0',
+            'exported_at' => now(),
         ]);
     }
 

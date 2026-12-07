@@ -4,10 +4,12 @@ use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordSetupController;
 use App\Http\Controllers\Inventory\ApprovalController;
+use App\Http\Controllers\Inventory\CostVarianceController;
 use App\Http\Controllers\Inventory\InventorySettingsController;
 use App\Http\Controllers\Inventory\ItemCategoryController;
 use App\Http\Controllers\Inventory\ItemController;
 use App\Http\Controllers\Inventory\ItemFamilyController;
+use App\Http\Controllers\Inventory\JournalEntryController;
 use App\Http\Controllers\Inventory\LocationController;
 use App\Http\Controllers\Inventory\LotController;
 use App\Http\Controllers\Inventory\MovementController;
@@ -123,6 +125,15 @@ Route::middleware('auth')->group(function (): void {
         Route::post('{family}/attributes/{attribute}/values', [ItemFamilyController::class, 'storeValue'])->name('attributes.values.store');
         Route::post('{family}/variants', [ItemFamilyController::class, 'storeVariants'])->name('variants.store');
     });
+
+    Route::get('reports/cost-variance', [CostVarianceController::class, 'index'])->name('inventory.reports.cost-variance');
+    Route::get('reports/cost-variance/export', [CostVarianceController::class, 'export'])->name('inventory.reports.cost-variance-export');
+
+    // Phase 4A – journal entries hand-off to accounting (CSV export or GL posting).
+    Route::get('reports/journal-entries', [JournalEntryController::class, 'index'])->name('accounting.journals.index');
+    Route::post('reports/journal-entries/post-to-gl', [JournalEntryController::class, 'post'])->name('accounting.journals.post-to-gl');
+    Route::post('reports/journal-entries/export', [JournalEntryController::class, 'export'])->name('accounting.journals.export-csv');
+    Route::get('reports/journal-entries/batches/{batch}', [JournalEntryController::class, 'download'])->name('accounting.journals.batches.download');
 
     // Phase 3 – manufacturing. Every route answers 404 while the feature is off; controllers check the keys.
     Route::middleware('feature:manufacturing')->prefix('manufacturing')->name('manufacturing.')->group(function (): void {
