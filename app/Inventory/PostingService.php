@@ -3,6 +3,7 @@
 namespace App\Inventory;
 
 use App\Inventory\Enums\AccountRole;
+use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\Feature;
@@ -20,6 +21,8 @@ use App\Inventory\Exceptions\PostingDateException;
 use App\Inventory\Exceptions\StockRuleException;
 use App\Inventory\Posting\Leg;
 use App\Inventory\Posting\LineRules;
+use App\Inventory\Valuation\VarianceAccounts;
+use App\Manufacturing\Enums\ReservationStatus;
 use App\Models\CostLayer;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
@@ -29,6 +32,7 @@ use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
 use App\Models\PostingRequest;
+use App\Models\Reservation;
 use App\Models\Serial;
 use App\Models\StockBalance;
 use App\Models\StockDocument;
@@ -117,6 +121,7 @@ class PostingService
                 PostingAction::Approve => $this->postDocument($locked, $user, $settings, true),
                 PostingAction::Receive => $this->receiveDocument($locked, $user, $settings),
                 PostingAction::Reverse => $this->reverseDocument($locked, $user, $settings),
+                PostingAction::Revalue => throw new DocumentStateException('Revaluations are posted by ReceiptRevaluationService.'),
             };
 
             PostingRequest::query()->create([
@@ -361,6 +366,7 @@ class PostingService
 
         $valuations = $this->lockValuations($document->company_id, $legs);
         $balances = $this->lockBalances($document->company_id, $legs);
+        $this->consumeReservations($document, $legs, $balances);
         $lots = Lot::query()->whereIn('id', array_filter(array_map(fn (Leg $leg): ?int => $leg->lotId, $legs)))->get()->keyBy('id');
         $reasonAccount = $document->reasonCode?->gl_account;
         $originalJournals = $this->originalJournals($legs);
@@ -419,6 +425,7 @@ class PostingService
 
             $this->costLayers($document, $leg, $move, $unitCost);
             $this->journal($document, $leg, $move, $totalCost, $reasonAccount, $originalJournals, $postedAt);
+            $this->purchasePriceVariance($document, $leg, $move, $totalCost, $postedAt);
             $this->residualJournal($document, $leg, $move, $residual, $postedAt);
         }
 
@@ -439,6 +446,57 @@ class PostingService
 
         Item::query()->whereIn('id', $itemIds)->whereNull('costing_locked_at')->update(['costing_locked_at' => $now]);
         Item::query()->whereIn('id', $itemIds)->whereNull('base_uom_locked_at')->update(['base_uom_locked_at' => $now]);
+    }
+
+    /**
+     * Phase 3 (reservations): outbound moves of a document whose source holds open reservations (a production
+     * order) consume those reservations first, so the reserved stock becomes available to that document only.
+     * Runs on the LOCKED balance rows, before the availability check.
+     *
+     * @param  list<Leg>  $legs
+     * @param  array<string, StockBalance>  $balances
+     */
+    private function consumeReservations(StockDocument $document, array $legs, array $balances): void
+    {
+        if ($document->source_type === null || $document->source_id === null || $document->reversal_of_id !== null) {
+            return;
+        }
+
+        foreach ($legs as $leg) {
+            if ($leg->isReversal || ! $leg->from->holdsStock()) {
+                continue;
+            }
+
+            $balance = $balances[$this->balanceKey($leg->item->id, $leg->from->id, $leg->lotId)];
+            $remaining = $leg->qty;
+            $reservations = Reservation::query()
+                ->where('source_type', $document->source_type)
+                ->where('source_id', $document->source_id)
+                ->where('item_id', $leg->item->id)
+                ->where('location_id', $leg->from->id)
+                ->where('lot_key', $leg->lotId ?? 0)
+                ->where('status', ReservationStatus::Open)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($reservations as $reservation) {
+                if ($remaining->isNegativeOrZero()) {
+                    break;
+                }
+
+                $open = BigDecimal::of($reservation->qty);
+                $take = $open->isLessThan($remaining) ? $open : $remaining;
+                $left = $open->minus($take);
+                $reservation->qty = (string) $left->toScale(4);
+                $reservation->status = $left->isZero() ? ReservationStatus::Consumed : ReservationStatus::Open;
+                $reservation->save();
+
+                $reserved = BigDecimal::of($balance->qty_reserved)->minus($take);
+                $balance->qty_reserved = (string) ($reserved->isNegative() ? BigDecimal::zero() : $reserved)->toScale(4);
+                $remaining = $remaining->minus($take);
+            }
+        }
     }
 
     /** Inbound lot items get their lot here (created on first receipt); outbound lines keep the chosen lot. */
@@ -629,6 +687,10 @@ class PostingService
     {
         if ($leg->costFrom !== null) {
             return [BigDecimal::of($leg->costFrom->unit_cost), BigDecimal::of($leg->costFrom->total_cost)];
+        }
+
+        if ($leg->isInbound() && $leg->item->costing_method === CostingMethod::Standard) {
+            return $this->standardCostOf($leg);
         }
 
         if ($leg->isInbound() && $document->doc_type->unitCostIsOptional() && $leg->line->unit_cost === null) {
@@ -940,7 +1002,7 @@ class PostingService
 
         $inventory = $this->accounts->code($item, AccountRole::Inventory);
         $grni = $this->accounts->code($item, AccountRole::Grni);
-        $ppv = $this->accounts->code($item, AccountRole::Ppv);
+        $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
         $matched = $returnCost->isLessThan($value) ? $returnCost : $value;
         $variance = $returnCost->minus($value);
 
@@ -1041,6 +1103,52 @@ class PostingService
     private function lineIndex(StockDocumentLine $line): int
     {
         return max(0, $line->line_no - 1);
+    }
+
+    // ------------------------------------------------------------------ Phase 4A – standard costing
+
+    /**
+     * Standard cost items: every inbound value move (receipt, adjustment gain, opening balance, production output)
+     * enters at the item's standard cost, so the average stays at standard and outbound moves leave at standard.
+     *
+     * @return array{0: BigDecimal, 1: BigDecimal} unit cost (6 dp) and total cost (4 dp)
+     */
+    private function standardCostOf(Leg $leg): array
+    {
+        $standard = BigDecimal::of($leg->item->standard_cost ?? '0')->toScale(6, RoundingMode::HalfUp);
+
+        if (! $standard->isPositive()) {
+            throw new StockRuleException("Set the standard cost of {$leg->item->sku} before posting it.", "lines.{$this->lineIndex($leg->line)}.item_id");
+        }
+
+        return [$standard, $leg->qty->multipliedBy($standard)->toScale(4, RoundingMode::HalfUp)];
+    }
+
+    /**
+     * Receipt of a standard cost item: inventory was debited at standard (Dr Inventory / Cr GRNI). The difference
+     * to the supplier price goes to purchase price variance: Dr PPV / Cr GRNI when the price is above standard,
+     * Dr GRNI / Cr PPV when below. Linked to the move, so a reversal mirrors it.
+     */
+    private function purchasePriceVariance(StockDocument $document, Leg $leg, StockMove $move, BigDecimal $standardTotal, CarbonInterface $postedAt): void
+    {
+        $item = $leg->item;
+
+        if ($leg->isReversal || $document->doc_type !== DocumentType::Receipt || ! $leg->isInbound()
+            || $item->costing_method !== CostingMethod::Standard || $leg->line->unit_cost === null) {
+            return;
+        }
+
+        $actual = BigDecimal::of($leg->line->qty)->multipliedBy($leg->line->unit_cost)->toScale(4, RoundingMode::HalfUp);
+        $variance = $actual->minus($standardTotal);
+
+        if ($variance->isZero()) {
+            return;
+        }
+
+        $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
+        $grni = $this->accounts->code($item, AccountRole::Grni);
+        [$debit, $credit] = $variance->isPositive() ? [$ppv, $grni] : [$grni, $ppv];
+        $this->writeJournal($document, $move, $debit, $credit, (string) $variance->abs()->toScale(4), $postedAt, "PPV {$document->number} {$item->sku}");
     }
 
     private function stateMessage(StockDocument $document, string $action): string

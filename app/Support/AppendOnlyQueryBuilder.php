@@ -17,10 +17,17 @@ class AppendOnlyQueryBuilder extends Builder
     /** @var list<string> columns that may still change (e.g. a workflow status), never amounts or links */
     private array $updatable = [];
 
-    /** @param  list<string>  $columns */
-    public function allowUpdatesOf(array $columns): static
+    /** @var array{0: string, 1: string}|null column and value a row must still have to be updated (final rows stay put) */
+    private ?array $updatableWhile = null;
+
+    /**
+     * @param  list<string>  $columns
+     * @param  array{0: string, 1: string}|null  $onlyWhile  e.g. ['status', 'pending']: rows past that state are never touched
+     */
+    public function allowUpdatesOf(array $columns, ?array $onlyWhile = null): static
     {
         $this->updatable = $columns;
+        $this->updatableWhile = $onlyWhile;
 
         return $this;
     }
@@ -32,6 +39,10 @@ class AppendOnlyQueryBuilder extends Builder
 
         if ($this->updatable === [] || array_diff($columns, $this->updatable) !== []) {
             throw $this->refuse('changed');
+        }
+
+        if ($this->updatableWhile !== null) {
+            $this->where($this->updatableWhile[0], $this->updatableWhile[1]);
         }
 
         return parent::update($values);
