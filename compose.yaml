@@ -8,16 +8,16 @@
 # Only generate an application key for a new .env; preserve existing keys.
 #   docker compose build
 #   docker compose up -d --wait mysql
-#   docker compose run --rm laravel.test php artisan key:generate --no-interaction
-#   docker compose run --rm laravel.test php artisan migrate --no-interaction
-#   docker compose run --rm laravel.test npm ci
+#   docker compose run --rm app php artisan key:generate --no-interaction
+#   docker compose run --rm app php artisan migrate --no-interaction
+#   docker compose run --rm app npm ci
 #   docker compose up -d
 #
 # Daily use: docker compose up -d / docker compose down
-# Artisan: docker compose exec --user sail laravel.test php artisan <command>
-# Tests: docker compose exec --user sail laravel.test php artisan test --compact
+# Artisan: docker compose exec --user sail app php artisan <command>
+# Tests: docker compose exec --user sail app php artisan test --compact
 # MySQL data persists in the sail-mysql volume; uploads stay in the project.
-# After lockfile changes, run composer install / npm ci inside laravel.test,
+# After lockfile changes, run composer install / npm ci inside app,
 # then restart the services. Rebuild after changes to the Sail runtime.
 
 x-sail: &sail
@@ -45,7 +45,7 @@ x-sail: &sail
         - '.:/var/www/html'
 
 services:
-    laravel.test:
+    app:
         <<: *sail
         depends_on:
             mysql:
@@ -79,7 +79,7 @@ services:
             <<: *sail-environment
             CHOKIDAR_USEPOLLING: '${CHOKIDAR_USEPOLLING:-true}'
         depends_on:
-            laravel.test:
+            app:
                 condition: service_healthy
 
     queue:
@@ -93,7 +93,7 @@ services:
             - --timeout=60
         restart: unless-stopped
         depends_on:
-            laravel.test:
+            app:
                 condition: service_healthy
 
     mysql:
