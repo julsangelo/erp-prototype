@@ -10,6 +10,7 @@ use App\Inventory\Enums\JournalStatus;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\LotStatus;
 use App\Inventory\Enums\PostingAction;
+use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Enums\Tracking;
 use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\Exceptions\InsufficientStockException;
@@ -329,6 +330,10 @@ class PostingService
     private function applyLegs(StockDocument $document, array $legs, User $user, InventorySetting $settings, CarbonInterface $postedAt): void
     {
         foreach ($legs as $leg) {
+            if (! $leg->isReversal && $leg->to->holdsStock() && $leg->to->status !== RecordStatus::Active) {
+                throw new StockRuleException("{$leg->to->code} is deactivated. Choose an active location.", "lines.{$this->lineIndex($leg->line)}.to_location_id");
+            }
+
             $this->resolveLot($leg, $settings);
         }
 

@@ -55,6 +55,7 @@ class ReasonCodeController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $companyId = Company::current()->id;
+        $this->normaliseCode($request);
         $data = $request->validate($this->rules($companyId, null));
 
         $reason = DB::transaction(function () use ($request, $data, $companyId): ReasonCode {
@@ -78,6 +79,7 @@ class ReasonCodeController extends Controller
             $this->fail('reason_code', "{$reasonCode->code} is a system reason code and cannot be edited.");
         }
 
+        $this->normaliseCode($request);
         $data = $request->validate([
             ...$this->rules(Company::current()->id, $reasonCode),
             'status' => ['required', Rule::enum(RecordStatus::class)],
