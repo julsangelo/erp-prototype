@@ -1,0 +1,122 @@
+import { index as activity } from '@/routes/activity';
+import { edit as inventorySettings } from '@/routes/inventory/settings';
+import { index as roles } from '@/routes/roles';
+import { index as users } from '@/routes/users';
+import type { FeatureKey } from '@/types/inventory';
+
+export type NavGroup =
+    | 'Inventory'
+    | 'Manufacturing'
+    | 'Purchasing'
+    | 'Reports'
+    | 'Settings';
+
+export type NavIcon =
+    | 'overview'
+    | 'items'
+    | 'stock'
+    | 'documents'
+    | 'counts'
+    | 'bom'
+    | 'production'
+    | 'valuation'
+    | 'report'
+    | 'settings'
+    | 'users'
+    | 'roles'
+    | 'activity';
+
+export type NavItem = {
+    key: string;
+    label: string;
+    group: NavGroup;
+    href: () => string;
+    icon: NavIcon;
+    permission: string;
+    feature?: FeatureKey;
+};
+
+export const navGroups: NavGroup[] = [
+    'Inventory',
+    'Manufacturing',
+    'Purchasing',
+    'Reports',
+    'Settings',
+];
+
+// Later phases append entries here (Overview, Items, Stock on hand, Stock
+// documents, Stock counts, Bills of materials, Production orders, ...).
+export const navItems: NavItem[] = [
+    {
+        key: 'inventory-settings',
+        label: 'Inventory settings',
+        group: 'Settings',
+        href: () => inventorySettings().url,
+        icon: 'settings',
+        permission: 'inventory.settings.manage',
+    },
+    {
+        key: 'users',
+        label: 'Users',
+        group: 'Settings',
+        href: () => users().url,
+        icon: 'users',
+        permission: 'users.manage',
+    },
+    {
+        key: 'roles',
+        label: 'Roles & permissions',
+        group: 'Settings',
+        href: () => roles().url,
+        icon: 'roles',
+        permission: 'users.manage',
+    },
+    {
+        key: 'activity',
+        label: 'Activity log',
+        group: 'Settings',
+        href: () => activity().url,
+        icon: 'activity',
+        permission: 'inventory.audit.view',
+    },
+];
+
+export const navIconPaths: Record<NavIcon, string[]> = {
+    overview: [
+        'M4 3h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z',
+        'M15 3h5a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z',
+        'M15 12h5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z',
+        'M4 16h5a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z',
+    ],
+    items: ['m21 8-9-5-9 5 9 5 9-5Z', 'M3 8v8l9 5 9-5V8M12 13v8'],
+    stock: ['M3 21V9l9-6 9 6v12', 'M8 21v-7h8v7'],
+    documents: ['M7 7h11l-3-3M17 17H6l3 3'],
+    counts: [
+        'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z',
+        'm9 12 2 2 4-4',
+    ],
+    bom: [
+        'M10 3h4a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z',
+        'M4 16h4a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z',
+        'M16 16h4a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z',
+        'M12 8v4M6 16v-4h12v4',
+    ],
+    production: ['M3 21V10l6 4V10l6 4V6l6 4v11Z'],
+    valuation: ['M4 20V10M10 20V4M16 20v-7M22 20H2'],
+    report: ['M14 3H6v18h12V7l-4-4Z', 'M14 3v4h4M9 13h6M9 17h6'],
+    settings: [
+        'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0',
+        'M16 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z',
+        'M10 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z',
+        'M18 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z',
+    ],
+    roles: [
+        'M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6l-8-3Z',
+        'm9 12 2 2 4-4',
+    ],
+    activity: ['M3 12h4l3-8 4 16 3-8h4'],
+    users: [
+        'M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+        'M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',
+    ],
+};

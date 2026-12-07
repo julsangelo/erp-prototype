@@ -1,10 +1,24 @@
-import type { DirectoryFilters } from './directory';
-import UsersLayout from './layout';
+import AppLayout from '@/layouts/app-layout';
+import { index } from '@/routes/users';
+import type { DirectoryFilters, RoleOption } from './directory';
 import UserForm from './user-form';
 
-export default function CreateUser({ filters }: { filters: DirectoryFilters }) {
+export default function CreateUser({
+    filters,
+    roles,
+}: {
+    filters: DirectoryFilters;
+    roles: RoleOption[];
+}) {
     return (
-        <UsersLayout title="Create user" filters={filters}>
+        <AppLayout
+            title="Create user"
+            breadcrumbs={[
+                { label: 'Settings' },
+                { label: 'Users', href: index({ query: filters }).url },
+                { label: 'Create user' },
+            ]}
+        >
             <div className="grid gap-1">
                 <h1 className="text-2xl font-semibold tracking-tight">
                     Create user
@@ -13,7 +27,7 @@ export default function CreateUser({ filters }: { filters: DirectoryFilters }) {
                     Add a new account to your workspace.
                 </p>
             </div>
-            <UserForm filters={filters} />
-        </UsersLayout>
+            <UserForm filters={filters} roles={roles} />
+        </AppLayout>
     );
 }

@@ -1,4 +1,5 @@
 import type { Auth } from '@/types/auth';
+import type { InventoryShared } from '@/types/inventory';
 import type { UserActionFeedback } from '@/components/user-action-notice';
 
 declare module 'react' {
@@ -16,6 +17,8 @@ declare module '@inertiajs/core' {
         sharedPageProps: {
             name: string;
             auth: Auth;
+            features: Record<string, boolean>;
+            inventory: InventoryShared | null;
             sidebarOpen: boolean;
             [key: string]: unknown;
         };

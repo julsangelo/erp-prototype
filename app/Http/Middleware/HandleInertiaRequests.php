@@ -2,8 +2,11 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\InventorySetting;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
+use stdClass;
 
 class HandleInertiaRequests extends Middleware
 {
@@ -35,12 +38,50 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $user = $request->user();
+        $user = $user instanceof User ? $user : null;
+
         return [
             ...parent::share($request),
             'name' => config('app.name'),
-            'auth' => [
-                'user' => $request->user(),
-            ],
+            'auth' => fn () => $this->auth($user),
+            'features' => fn () => $this->features($user),
+            'inventory' => fn () => $this->inventory($user),
         ];
+    }
+
+    /** @return array{user: array{id: int, name: string, email: string}|null, permissions: list<string>} */
+    private function auth(?User $user): array
+    {
+        return [
+            'user' => $user === null ? null : [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+            ],
+            'permissions' => $user === null ? [] : $user->permissionKeys(),
+        ];
+    }
+
+    /**
+     * Feature flags of the current company; an empty object for guests.
+     *
+     * @return array<string, bool>|stdClass
+     */
+    private function features(?User $user): array|stdClass
+    {
+        return $user === null ? new stdClass : InventorySetting::current()->featureMap();
+    }
+
+    /** @return array{profile: string, profile_label: string}|null */
+    private function inventory(?User $user): ?array
+    {
+        if ($user === null) {
+            return null;
+        }
+
+        $profile = InventorySetting::current()->business_profile;
+
+        return ['profile' => $profile->value, 'profile_label' => $profile->label()];
     }
 }

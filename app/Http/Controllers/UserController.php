@@ -3,9 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\SaveUserRequest;
+use App\Models\Role;
 use App\Models\User;
 use App\Notifications\SetUpAccount;
-use App\UserRole;
+use App\Support\ActivityLogger;
 use App\UserStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -25,6 +26,8 @@ class UserController extends Controller
 {
     private const array PAGE_SIZES = [10, 20, 30, 40, 50];
 
+    private const string MANAGE_USERS = 'users.manage';
+
     public function index(Request $request): Response|RedirectResponse
     {
         Gate::authorize('viewAny', User::class);
@@ -32,12 +35,13 @@ class UserController extends Controller
         $filters = $this->filters($request);
         $pattern = '%'.$filters['search'].'%';
         $users = User::query()
+            ->with('role:id,name')
             ->when($filters['search'] !== '', fn (Builder $query) => $query->where(
                 fn (Builder $query) => $query->whereLike('name', $pattern)->orWhereLike('email', $pattern),
             ))
             ->latest()
             ->orderByDesc('id')
-            ->paginate($filters['per_page'], ['id', 'name', 'email', 'role', 'status', 'created_at'], 'page', $filters['page']);
+            ->paginate($filters['per_page'], ['id', 'name', 'email', 'role_id', 'status', 'created_at'], 'page', $filters['page']);
 
         if ($users->currentPage() > $users->lastPage()) {
             return to_route('users.index', [...$filters, 'page' => $users->lastPage()]);
@@ -47,6 +51,7 @@ class UserController extends Controller
             'filters' => $filters,
             'pageSizes' => self::PAGE_SIZES,
             'users' => $users->through($this->userDetails(...)),
+            'roles' => $this->roleOptions(),
         ]);
     }
 
@@ -54,7 +59,10 @@ class UserController extends Controller
     {
         Gate::authorize('create', User::class);
 
-        return Inertia::render('users/create', ['filters' => $this->filters($request)]);
+        return Inertia::render('users/create', [
+            'filters' => $this->filters($request),
+            'roles' => $this->roleOptions(),
+        ]);
     }
 
     public function store(SaveUserRequest $request): RedirectResponse
@@ -62,6 +70,9 @@ class UserController extends Controller
         $user = new User($request->validated());
         $user->forceFill(['password' => Str::random(64), 'setup_pending' => true]);
         $this->saveUser($user);
+        ActivityLogger::record('user.created', $user, "Created user {$user->email}.", [
+            'after' => $this->auditSnapshot($user),
+        ]);
 
         $status = $this->sendSetupLink($user);
         Inertia::flash('userAction', [
@@ -84,6 +95,7 @@ class UserController extends Controller
             'user' => $this->userDetails($user),
             'filters' => $this->filters($request),
             'setupPending' => $user->setup_pending,
+            'roles' => $this->roleOptions(),
         ]);
     }
 
@@ -94,6 +106,7 @@ class UserController extends Controller
         return Inertia::render('users/edit', [
             'user' => $this->userDetails($user),
             'filters' => $this->filters($request),
+            'roles' => $this->roleOptions(),
         ]);
     }
 
@@ -103,9 +116,10 @@ class UserController extends Controller
             $activeAdmins = $this->lockActiveAdministrators();
             $user = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $originalUser = clone $user;
+            $before = $this->auditSnapshot($user);
             $user->fill($request->validated());
 
-            if ($user->role !== UserRole::Admin || $user->status !== UserStatus::Active) {
+            if (! $this->roleManagesUsers($user->role_id) || $user->status !== UserStatus::Active) {
                 $this->ensureAdministratorRemains($activeAdmins, $user);
             }
 
@@ -119,6 +133,14 @@ class UserController extends Controller
             }
 
             $this->saveUser($user);
+            $after = $this->auditSnapshot($user);
+
+            if ($before !== $after) {
+                ActivityLogger::record('user.updated', $user, "Updated user {$user->email}.", [
+                    'before' => $before,
+                    'after' => $after,
+                ]);
+            }
 
             return $user;
         }, attempts: 3);
@@ -141,6 +163,9 @@ class UserController extends Controller
             $user = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $this->ensureAdministratorRemains($activeAdmins, $user);
 
+            ActivityLogger::record('user.deleted', $user, "Deleted user {$user->email}.", [
+                'before' => $this->auditSnapshot($user),
+            ]);
             Password::deleteToken($user);
             $user->delete();
         }, attempts: 3);
@@ -192,11 +217,20 @@ class UserController extends Controller
         }
     }
 
-    /** @return Collection<int, User> */
+    private function roleManagesUsers(int $roleId): bool
+    {
+        return in_array($roleId, Role::idsWithPermission(self::MANAGE_USERS), true);
+    }
+
+    /**
+     * Active, set-up users whose role can manage users.
+     *
+     * @return Collection<int, User>
+     */
     private function lockActiveAdministrators(): Collection
     {
         return User::query()
-            ->where('role', UserRole::Admin)
+            ->whereIn('role_id', Role::idsWithPermission(self::MANAGE_USERS))
             ->where('status', UserStatus::Active)
             ->where('setup_pending', false)
             ->orderBy('id')
@@ -230,14 +264,38 @@ class UserController extends Controller
         ];
     }
 
-    /** @return array{id: int, name: string, email: string, role: string, status: string, created_at: string|null} */
+    /** @return list<array{id: int, name: string}> */
+    private function roleOptions(): array
+    {
+        $options = [];
+
+        foreach (Role::query()->orderBy('id')->get(['id', 'name']) as $role) {
+            $options[] = ['id' => $role->id, 'name' => $role->name];
+        }
+
+        return $options;
+    }
+
+    /** @return array{name: string, email: string, role_id: int, status: string} */
+    private function auditSnapshot(User $user): array
+    {
+        return [
+            'name' => $user->name,
+            'email' => $user->email,
+            'role_id' => $user->role_id,
+            'status' => $user->status->value,
+        ];
+    }
+
+    /** @return array{id: int, name: string, email: string, role_id: int, role_name: string, status: string, created_at: string|null} */
     private function userDetails(User $user): array
     {
         return [
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
-            'role' => $user->role->value,
+            'role_id' => $user->role_id,
+            'role_name' => $user->role->name ?? '',
             'status' => $user->status->value,
             'created_at' => $user->created_at?->toDateString(),
         ];

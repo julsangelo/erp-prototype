@@ -3,16 +3,12 @@
 namespace App\Policies;
 
 use App\Models\User;
-use App\UserRole;
-use App\UserStatus;
 
 class UserPolicy
 {
     public function viewAny(User $actor): bool
     {
-        return $actor->role === UserRole::Admin
-            && $actor->status === UserStatus::Active
-            && ! $actor->setup_pending;
+        return $actor->hasPermission('users.manage');
     }
 
     public function view(User $actor, User $user): bool

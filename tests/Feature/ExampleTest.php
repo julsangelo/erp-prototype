@@ -11,6 +11,8 @@ class ExampleTest extends TestCase
 
     public function test_the_sign_in_landing_page_returns_a_successful_response(): void
     {
+        $this->withoutVite();
+
         $response = $this->get('/');
 
         $response->assertOk();

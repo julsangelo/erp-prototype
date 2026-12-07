@@ -1,6 +1,6 @@
 import { Link, router } from '@inertiajs/react';
 import type { SubmitEvent } from 'react';
-import { Badge } from '@/components/ui/badge';
+import StatusBadge from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,10 +26,10 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table';
+import AppLayout from '@/layouts/app-layout';
 import { create, index, show } from '@/routes/users';
-import { formatJoinedDate, roleLabels, statusLabels } from './directory';
+import { formatJoinedDate, statusLabels } from './directory';
 import type { DirectoryFilters, UserDetails } from './directory';
-import UsersLayout from './layout';
 
 type UserPage = {
     data: UserDetails[];
@@ -64,7 +64,10 @@ export default function UsersIndex({
     }
 
     return (
-        <UsersLayout title="Users" filters={filters}>
+        <AppLayout
+            title="Users"
+            breadcrumbs={[{ label: 'Settings' }, { label: 'Users' }]}
+        >
             <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="grid gap-1">
                     <h1 className="text-2xl font-semibold tracking-tight">
@@ -140,19 +143,17 @@ export default function UsersIndex({
                                     <TableCell className="text-muted-foreground">
                                         {user.email}
                                     </TableCell>
+                                    <TableCell>{user.role_name}</TableCell>
                                     <TableCell>
-                                        {roleLabels[user.role]}
-                                    </TableCell>
-                                    <TableCell>
-                                        <Badge
-                                            variant={
+                                        <StatusBadge
+                                            tone={
                                                 user.status === 'active'
-                                                    ? 'secondary'
-                                                    : 'outline'
+                                                    ? 'success'
+                                                    : 'muted'
                                             }
                                         >
                                             {statusLabels[user.status]}
-                                        </Badge>
+                                        </StatusBadge>
                                     </TableCell>
                                     <TableCell>
                                         {formatJoinedDate(user.created_at)}
@@ -248,7 +249,7 @@ export default function UsersIndex({
                     </div>
                 </div>
             </section>
-        </UsersLayout>
+        </AppLayout>
     );
 }
 

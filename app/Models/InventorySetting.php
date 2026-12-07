@@ -1,0 +1,114 @@
+<?php
+
+namespace App\Models;
+
+use App\Inventory\Enums\BusinessProfile;
+use App\Inventory\Enums\CostingMethod;
+use App\Inventory\Enums\Feature;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * @property int $id
+ * @property int $company_id
+ * @property BusinessProfile $business_profile
+ * @property array<string, bool> $features
+ * @property CostingMethod $default_costing_method
+ * @property CarbonInterface|null $stock_frozen_until
+ * @property string $over_receipt_tolerance_pct
+ * @property int $retention_years
+ * @property int|null $updated_by
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ * @property-read Company|null $company
+ * @property-read User|null $updatedBy
+ */
+#[Fillable([
+    'company_id', 'business_profile', 'features', 'default_costing_method', 'stock_frozen_until',
+    'over_receipt_tolerance_pct', 'retention_years',
+])]
+class InventorySetting extends Model
+{
+    public const array RETENTION_OPTIONS = [10, 5];
+
+    /**
+     * Settings of the current company, created with the Manufacturing preset on first use.
+     */
+    public static function current(): self
+    {
+        $profile = BusinessProfile::Manufacturing;
+
+        return self::query()->firstOrCreate(
+            ['company_id' => Company::current()->id],
+            [
+                'business_profile' => $profile,
+                'features' => Feature::map($profile->presetFeatures()),
+                'default_costing_method' => CostingMethod::MovingAverage,
+                'over_receipt_tolerance_pct' => 5,
+                'retention_years' => 10,
+            ],
+        );
+    }
+
+    public function enabled(Feature $feature): bool
+    {
+        return $this->featureMap()[$feature->value];
+    }
+
+    /** @return array<string, bool> */
+    public function featureMap(): array
+    {
+        $stored = $this->features;
+        $map = [];
+
+        foreach (Feature::cases() as $feature) {
+            $map[$feature->value] = ($stored[$feature->value] ?? false) === true;
+        }
+
+        return $map;
+    }
+
+    /**
+     * @return array{business_profile: string, features: array<string, bool>, default_costing_method: string, stock_frozen_until: string|null, over_receipt_tolerance_pct: float, retention_years: int}
+     */
+    public function toSettingsArray(): array
+    {
+        return [
+            'business_profile' => $this->business_profile->value,
+            'features' => $this->featureMap(),
+            'default_costing_method' => $this->default_costing_method->value,
+            'stock_frozen_until' => $this->stock_frozen_until?->toDateString(),
+            'over_receipt_tolerance_pct' => (float) $this->over_receipt_tolerance_pct,
+            'retention_years' => $this->retention_years,
+        ];
+    }
+
+    /** @return BelongsTo<Company, $this> */
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function updatedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'updated_by');
+    }
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return [
+            'company_id' => 'integer',
+            'business_profile' => BusinessProfile::class,
+            'features' => 'array',
+            'default_costing_method' => CostingMethod::class,
+            'stock_frozen_until' => 'date',
+            'over_receipt_tolerance_pct' => 'decimal:2',
+            'retention_years' => 'integer',
+            'updated_by' => 'integer',
+        ];
+    }
+}

@@ -10,7 +10,7 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
+import StatusBadge from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import {
     Card,
@@ -21,10 +21,10 @@ import {
 } from '@/components/ui/card';
 import { showUserActionToast } from '@/components/user-action-notice';
 import { userActionErrors } from '@/lib/user-action-errors';
-import { destroy, edit, resendSetup } from '@/routes/users';
-import { formatJoinedDate, roleLabels, statusLabels } from './directory';
+import AppLayout from '@/layouts/app-layout';
+import { destroy, edit, index, resendSetup } from '@/routes/users';
+import { formatJoinedDate, statusLabels } from './directory';
 import type { DirectoryFilters, UserDetails } from './directory';
-import UsersLayout from './layout';
 
 export default function ViewUser({
     user,
@@ -42,22 +42,29 @@ export default function ViewUser({
     const details = [
         ['Full name', user.name],
         ['Email', user.email],
-        ['Role', roleLabels[user.role]],
+        ['Role', user.role_name],
         [
             'Status',
-            <Badge
+            <StatusBadge
                 key="status"
-                variant={user.status === 'active' ? 'secondary' : 'outline'}
+                tone={user.status === 'active' ? 'success' : 'muted'}
             >
                 {statusLabels[user.status]}
-            </Badge>,
+            </StatusBadge>,
         ],
         ['Joined', formatJoinedDate(user.created_at)],
         ['User ID', user.id],
     ] as const;
 
     return (
-        <UsersLayout title={user.name} filters={filters}>
+        <AppLayout
+            title={user.name}
+            breadcrumbs={[
+                { label: 'Settings' },
+                { label: 'Users', href: index(query).url },
+                { label: user.name },
+            ]}
+        >
             <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="grid gap-1">
                     <h1 className="text-2xl font-semibold tracking-tight">
@@ -201,6 +208,6 @@ export default function ViewUser({
                     </CardContent>
                 </Card>
             </div>
-        </UsersLayout>
+        </AppLayout>
     );
 }
