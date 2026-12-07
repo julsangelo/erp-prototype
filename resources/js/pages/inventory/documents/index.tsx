@@ -82,7 +82,7 @@ export default function DocumentsIndex({
         >
             <PageHeader
                 title="Stock documents"
-                subtitle="Receipts, deliveries, transfers, adjustments and scrap."
+                subtitle="Receipts, deliveries, transfers, adjustments, scrap and vendor returns."
                 actions={
                     can('inventory.documents.create') && (
                         <Button asChild size="sm">

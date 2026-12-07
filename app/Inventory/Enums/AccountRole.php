@@ -16,6 +16,7 @@ enum AccountRole: string
     case OpeningBalance = 'opening_balance';
     case WriteDown = 'write_down';
     case Freight = 'freight';
+    case Ppv = 'ppv';
 
     /** Column on item_categories that overrides this role, if any. */
     public function categoryColumn(): ?string
@@ -43,6 +44,7 @@ enum AccountRole: string
             self::OpeningBalance => '3900',
             self::WriteDown => '5195',
             self::Freight => '2120',
+            self::Ppv => '5180',
         };
     }
 

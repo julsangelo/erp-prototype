@@ -8,10 +8,15 @@ use App\Models\StockDocument;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Rules\In;
 
 /**
  * Header + lines of a draft. Rules that need the database (locations, lots, unit conversion) run in DocumentService.
+ *
+ * documentData() builds the service input from validated() with an explicit key whitelist. The Purchasing link
+ * `purchase_order_line_id` is deliberately NOT accepted from the client: on update it is carried over from the
+ * existing line named by `lines.*.id`, which must belong to the document being edited.
  *
  * @phpstan-import-type DocumentInput from DocumentService
  * @phpstan-import-type LineInput from DocumentService
@@ -27,10 +32,11 @@ class SaveStockDocumentRequest extends FormRequest
             : Gate::allows('create', StockDocument::class);
     }
 
-    /** @return array<string, list<string|In>> */
+    /** @return array<string, list<string|In|Exists>> */
     public function rules(): array
     {
-        $creating = ! $this->route('document') instanceof StockDocument;
+        $document = $this->route('document');
+        $creating = ! $document instanceof StockDocument;
 
         return [
             'doc_type' => $creating
@@ -45,7 +51,9 @@ class SaveStockDocumentRequest extends FormRequest
             'notes' => ['nullable', 'string', 'max:2000'],
             'lines' => ['required', 'array', 'min:1', 'max:200'],
             'lines.*' => ['array'],
-            'lines.*.id' => ['nullable', 'integer'],
+            'lines.*.id' => $creating
+                ? ['nullable', 'integer']
+                : ['nullable', 'integer', Rule::exists('stock_document_lines', 'id')->where('document_id', $document->id)],
             'lines.*.item_id' => ['required', 'integer'],
             'lines.*.qty' => ['required', 'numeric', 'gt:0', 'max:99999999999999', 'decimal:0,4'],
             'lines.*.uom_id' => ['required', 'integer'],
@@ -67,6 +75,7 @@ class SaveStockDocumentRequest extends FormRequest
         return [
             'lines.required' => 'Add at least one line.',
             'lines.min' => 'Add at least one line.',
+            'lines.*.id.exists' => 'This line is not part of the document any more. Reload the page and try again.',
             'lines.*.item_id.required' => 'Select an item.',
             'lines.*.qty.required' => 'Enter a quantity.',
             'lines.*.qty.gt' => 'The quantity must be more than zero.',
@@ -86,8 +95,10 @@ class SaveStockDocumentRequest extends FormRequest
     /** @return DocumentInput */
     public function documentData(): array
     {
+        // Only whitelisted keys reach the service: validated() still carries unknown keys inside each `lines.*` array.
+        $validated = $this->validated();
         $lines = [];
-        $input = $this->input('lines');
+        $input = $validated['lines'] ?? [];
 
         foreach (is_array($input) ? array_values($input) : [] as $line) {
             $line = is_array($line) ? $line : [];
@@ -109,13 +120,13 @@ class SaveStockDocumentRequest extends FormRequest
         }
 
         return [
-            'posting_date' => $this->string('posting_date')->value(),
-            'reference' => $this->nullableString($this->input('reference')),
-            'partner_name' => $this->nullableString($this->input('partner_name')),
-            'reason_code_id' => $this->nullableInt($this->input('reason_code_id')),
-            'from_location_id' => $this->nullableInt($this->input('from_location_id')),
-            'to_location_id' => $this->nullableInt($this->input('to_location_id')),
-            'notes' => $this->nullableString($this->input('notes')),
+            'posting_date' => (string) $this->scalar($validated['posting_date'] ?? null),
+            'reference' => $this->nullableString($validated['reference'] ?? null),
+            'partner_name' => $this->nullableString($validated['partner_name'] ?? null),
+            'reason_code_id' => $this->nullableInt($validated['reason_code_id'] ?? null),
+            'from_location_id' => $this->nullableInt($validated['from_location_id'] ?? null),
+            'to_location_id' => $this->nullableInt($validated['to_location_id'] ?? null),
+            'notes' => $this->nullableString($validated['notes'] ?? null),
             'lines' => $lines,
         ];
     }
