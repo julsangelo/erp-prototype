@@ -40,13 +40,16 @@ function NavIcon({ icon }: { icon: NavItem['icon'] }) {
 function Sidebar() {
     const {
         url,
-        props: { inventory },
+        props: { inventory, navBadges },
     } = usePage();
     const can = useCan();
     const hasFeature = useFeature();
     const visible = navItems.filter(
         (item) =>
-            can(item.permission) && (!item.feature || hasFeature(item.feature)),
+            can(item.permission) &&
+            (!item.feature || hasFeature(item.feature)) &&
+            (!item.anyFeature ||
+                item.anyFeature.some((key) => hasFeature(key))),
     );
 
     const [open, setOpen] = useState<Partial<Record<NavGroup, boolean>>>({});
@@ -138,6 +141,17 @@ function Sidebar() {
                                             >
                                                 <NavIcon icon={item.icon} />
                                                 {item.label}
+                                                {item.badge &&
+                                                    (navBadges?.[item.badge] ??
+                                                        0) > 0 && (
+                                                        <span className="ml-auto rounded-full bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground tabular-nums">
+                                                            {
+                                                                navBadges?.[
+                                                                    item.badge
+                                                                ]
+                                                            }
+                                                        </span>
+                                                    )}
                                             </Link>
                                         </Button>
                                     );

@@ -3,11 +3,17 @@
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordSetupController;
+use App\Http\Controllers\Inventory\ApprovalController;
 use App\Http\Controllers\Inventory\InventorySettingsController;
 use App\Http\Controllers\Inventory\ItemController;
+use App\Http\Controllers\Inventory\LotController;
 use App\Http\Controllers\Inventory\MovementController;
 use App\Http\Controllers\Inventory\OverviewController;
+use App\Http\Controllers\Inventory\QualityHoldController;
+use App\Http\Controllers\Inventory\ReplenishmentController;
+use App\Http\Controllers\Inventory\ReportController;
 use App\Http\Controllers\Inventory\StockController;
+use App\Http\Controllers\Inventory\StockCountController;
 use App\Http\Controllers\Inventory\StockDocumentController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
@@ -63,6 +69,37 @@ Route::middleware('auth')->group(function (): void {
     foreach (['submit', 'approve', 'post', 'cancel', 'reverse', 'receive'] as $action) {
         Route::post("inventory/documents/{document}/{$action}", [StockDocumentController::class, $action])->name("inventory.documents.{$action}");
     }
+
+    Route::get('inventory/counts', [StockCountController::class, 'index'])->name('inventory.counts.index');
+    Route::get('inventory/counts/create', [StockCountController::class, 'create'])->name('inventory.counts.create');
+    Route::post('inventory/counts', [StockCountController::class, 'store'])->name('inventory.counts.store');
+    Route::get('inventory/counts/{count}', [StockCountController::class, 'show'])->name('inventory.counts.show');
+
+    foreach (['start', 'save', 'submit', 'approve', 'reject', 'cancel'] as $action) {
+        Route::post("inventory/counts/{count}/{$action}", [StockCountController::class, $action])->name("inventory.counts.{$action}");
+    }
+
+    Route::get('inventory/approvals', [ApprovalController::class, 'index'])->name('inventory.approvals.index');
+    Route::post('inventory/approvals/{document}/approve', [ApprovalController::class, 'approve'])->name('inventory.approvals.approve');
+    Route::post('inventory/approvals/{document}/reject', [ApprovalController::class, 'reject'])->name('inventory.approvals.reject');
+
+    Route::get('inventory/lots', [LotController::class, 'index'])->name('inventory.lots.index');
+    Route::get('inventory/lots/{lot}/trace', [LotController::class, 'trace'])->name('inventory.lots.trace');
+    Route::post('inventory/lots/{lot}/recall', [LotController::class, 'recall'])->name('inventory.lots.recall');
+
+    Route::get('inventory/quality-hold', [QualityHoldController::class, 'index'])->name('inventory.qc.index');
+    Route::put('inventory/quality-hold/{lot}/tests', [QualityHoldController::class, 'tests'])->name('inventory.qc.tests');
+    Route::post('inventory/quality-hold/{lot}/release', [QualityHoldController::class, 'release'])->name('inventory.qc.release');
+
+    Route::get('inventory/replenishment', [ReplenishmentController::class, 'index'])->name('inventory.replenishment.index');
+    Route::post('inventory/replenishment/purchase-request', [ReplenishmentController::class, 'purchaseRequest'])->name('inventory.replenishment.purchase-request');
+
+    Route::get('reports/stock-valuation', [ReportController::class, 'valuation'])->name('inventory.reports.valuation');
+    Route::post('reports/stock-valuation/write-down', [ReportController::class, 'writeDown'])->name('inventory.reports.write-down');
+    Route::get('reports/bir-inventory-list', [ReportController::class, 'bir'])->name('inventory.reports.bir');
+    Route::get('reports/bir-inventory-list/export', [ReportController::class, 'birExport'])->name('inventory.reports.bir-export');
+    Route::get('reports/inventory-book', [ReportController::class, 'book'])->name('inventory.reports.book');
+    Route::get('reports/inventory-book/export', [ReportController::class, 'bookExport'])->name('inventory.reports.book-export');
 
     Route::middleware('can:inventory.settings.manage')->group(function (): void {
         Route::get('settings/inventory', [InventorySettingsController::class, 'edit'])->name('inventory.settings.edit');

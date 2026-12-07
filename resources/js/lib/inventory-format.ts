@@ -51,3 +51,19 @@ export const documentStatusTones: Record<string, StatusTone> = {
     posted: 'success',
     cancelled: 'muted',
 };
+
+export const countStatusLabels: Record<string, string> = {
+    draft: 'Draft',
+    counting: 'Counting',
+    for_approval: 'For approval',
+    posted: 'Posted',
+    cancelled: 'Cancelled',
+};
+
+export const countStatusTones: Record<string, StatusTone> = {
+    draft: 'draft',
+    counting: 'info',
+    for_approval: 'warning',
+    posted: 'success',
+    cancelled: 'muted',
+};

@@ -6,11 +6,14 @@ use App\Auth\PermissionCatalogue;
 use App\Inventory\DocumentService;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\InventoryBootstrapper;
+use App\Inventory\StockCountService;
 use App\Models\Company;
 use App\Models\Item;
 use App\Models\Location;
+use App\Models\Lot;
 use App\Models\Permission;
 use App\Models\Role;
+use App\Models\StockCount;
 use App\Models\StockDocument;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -65,6 +68,33 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.reverse' => ['post', 'inventory.documents.post'],
             'inventory.documents.receive' => ['post', 'inventory.documents.post'],
             'inventory.documents.approve' => ['post', 'inventory.adjustments.approve'],
+            'inventory.counts.index' => ['get', 'inventory.items.view'],
+            'inventory.counts.show' => ['get', 'inventory.items.view'],
+            'inventory.counts.create' => ['get', 'inventory.documents.create'],
+            'inventory.counts.store' => ['post', 'inventory.documents.create'],
+            'inventory.counts.start' => ['post', 'inventory.documents.create'],
+            'inventory.counts.save' => ['post', 'inventory.documents.create'],
+            'inventory.counts.submit' => ['post', 'inventory.documents.create'],
+            'inventory.counts.cancel' => ['post', 'inventory.documents.create'],
+            'inventory.counts.approve' => ['post', 'inventory.counts.approve'],
+            'inventory.counts.reject' => ['post', 'inventory.counts.approve'],
+            'inventory.approvals.index' => ['get', 'inventory.items.view'],
+            'inventory.approvals.approve' => ['post', 'inventory.adjustments.approve'],
+            'inventory.approvals.reject' => ['post', 'inventory.adjustments.approve'],
+            'inventory.lots.index' => ['get', 'inventory.items.view'],
+            'inventory.lots.trace' => ['get', 'inventory.items.view'],
+            'inventory.lots.recall' => ['post', 'inventory.qc.release'],
+            'inventory.qc.index' => ['get', 'inventory.items.view'],
+            'inventory.qc.tests' => ['put', 'inventory.qc.release'],
+            'inventory.qc.release' => ['post', 'inventory.qc.release'],
+            'inventory.replenishment.index' => ['get', 'inventory.items.view'],
+            'inventory.replenishment.purchase-request' => ['post', 'purchasing.requests.manage'],
+            'inventory.reports.valuation' => ['get', 'inventory.reports.view'],
+            'inventory.reports.write-down' => ['post', 'accounting.journals.post'],
+            'inventory.reports.bir' => ['get', 'inventory.reports.view'],
+            'inventory.reports.bir-export' => ['get', 'inventory.reports.view'],
+            'inventory.reports.book' => ['get', 'inventory.reports.view'],
+            'inventory.reports.book-export' => ['get', 'inventory.reports.view'],
             'activity.index' => ['get', 'inventory.audit.view'],
             'activity.export' => ['get', 'inventory.audit.view'],
         ];
@@ -130,7 +160,7 @@ class RoutePermissionMatrixTest extends TestCase
 
         $response = $this->call(strtoupper($method), $this->url($name, $user), $this->payload($name));
 
-        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.')) {
+        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || $this->isPhaseTwo($name)) {
             // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
             $this->assertNotSame(403, $response->getStatusCode());
             $method === 'get' && $response->assertOk();
@@ -181,6 +211,17 @@ class RoutePermissionMatrixTest extends TestCase
             return route($name, $this->inventoryDraft($creator));
         }
 
+        if ($this->isPhaseTwo($name)) {
+            $parameter = match (true) {
+                str_starts_with($name, 'inventory.counts.') && ! in_array($name, ['inventory.counts.index', 'inventory.counts.create', 'inventory.counts.store'], true) => $this->inventoryCount(),
+                in_array($name, ['inventory.approvals.approve', 'inventory.approvals.reject'], true) => $this->inventoryDraft($this->inventoryFixtures()['clerk']),
+                in_array($name, ['inventory.lots.trace', 'inventory.lots.recall', 'inventory.qc.tests', 'inventory.qc.release'], true) => $this->inventoryLot(),
+                default => null,
+            };
+
+            return $parameter === null ? route($name) : route($name, $parameter);
+        }
+
         return match (true) {
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
@@ -205,6 +246,14 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
             'inventory.documents.update' => $this->documentPayload(),
             'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
+            'inventory.counts.store' => ['name' => 'Matrix count', 'count_type' => 'cycle', 'warehouse_id' => $this->inventoryFixtures()['location']->warehouse_id],
+            'inventory.counts.save', 'inventory.counts.submit' => ['lines' => []],
+            'inventory.counts.approve' => ['idempotency_key' => 'matrix-count-key'],
+            'inventory.approvals.approve' => ['idempotency_key' => 'matrix-approval-key'],
+            'inventory.approvals.reject', 'inventory.counts.reject' => ['comment' => 'Recount please'],
+            'inventory.qc.tests' => ['tests' => [['test' => 'pH', 'spec' => '3.6-3.9', 'result' => '3.7', 'status' => 'pass']]],
+            'inventory.qc.release' => ['decision' => 'release_all', 'to_location_id' => $this->inventoryFixtures()['location']->id, 'idempotency_key' => 'matrix-qc-key'],
+            'inventory.reports.write-down' => ['nrv' => []],
             'inventory.settings.update' => [
                 'business_profile' => 'manufacturing',
                 'features' => ['lots'],
@@ -253,6 +302,33 @@ class RoutePermissionMatrixTest extends TestCase
             'posting_date' => now()->toDateString(),
             'lines' => [['item_id' => $fixtures['item']->id, 'qty' => '1', 'uom_id' => $fixtures['item']->base_uom_id, 'direction' => 'gain', 'to_location_id' => $fixtures['location']->id]],
         ];
+    }
+
+    private function isPhaseTwo(string $name): bool
+    {
+        foreach (['inventory.counts.', 'inventory.approvals.', 'inventory.lots.', 'inventory.qc.', 'inventory.replenishment.', 'inventory.reports.'] as $prefix) {
+            if (str_starts_with($name, $prefix)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function inventoryCount(): StockCount
+    {
+        return app(StockCountService::class)->create($this->inventoryFixtures()['clerk'], [
+            'name' => 'Matrix count',
+            'count_type' => 'cycle',
+            'warehouse_id' => (int) $this->inventoryFixtures()['location']->warehouse_id,
+        ]);
+    }
+
+    private function inventoryLot(): Lot
+    {
+        $item = Item::factory()->lotTracked()->create();
+
+        return Lot::query()->create(['company_id' => $item->company_id, 'item_id' => $item->id, 'lot_no' => 'MATRIX-LOT', 'qc_status' => 'quarantine']);
     }
 
     private function inventoryDraft(User $creator): StockDocument

@@ -1,7 +1,13 @@
 import { index as activity } from '@/routes/activity';
 import { overview } from '@/routes/inventory';
+import { index as approvals } from '@/routes/inventory/approvals';
+import { index as counts } from '@/routes/inventory/counts';
 import { index as documents } from '@/routes/inventory/documents';
 import { index as items } from '@/routes/inventory/items';
+import { index as lots } from '@/routes/inventory/lots';
+import { index as qualityHold } from '@/routes/inventory/qc';
+import { index as replenishment } from '@/routes/inventory/replenishment';
+import { bir, book, valuation } from '@/routes/inventory/reports';
 import { edit as inventorySettings } from '@/routes/inventory/settings';
 import { index as stock } from '@/routes/inventory/stock';
 import { index as roles } from '@/routes/roles';
@@ -21,6 +27,10 @@ export type NavIcon =
     | 'stock'
     | 'documents'
     | 'counts'
+    | 'lots'
+    | 'quality'
+    | 'replenish'
+    | 'approvals'
     | 'bom'
     | 'production'
     | 'valuation'
@@ -38,7 +48,12 @@ export type NavItem = {
     icon: NavIcon;
     permission: string;
     feature?: FeatureKey;
+    /** Shown when any of these features is on. */
+    anyFeature?: FeatureKey[];
+    badge?: NavBadgeKey;
 };
+
+export type NavBadgeKey = 'approvals' | 'qc' | 'replen';
 
 export const navGroups: NavGroup[] = [
     'Inventory',
@@ -82,6 +97,75 @@ export const navItems: NavItem[] = [
         href: () => documents().url,
         icon: 'documents',
         permission: 'inventory.items.view',
+    },
+    {
+        key: 'inventory-counts',
+        label: 'Stock counts',
+        group: 'Inventory',
+        href: () => counts().url,
+        icon: 'counts',
+        permission: 'inventory.items.view',
+    },
+    {
+        key: 'inventory-lots',
+        label: 'Lots & serials',
+        group: 'Inventory',
+        href: () => lots().url,
+        icon: 'lots',
+        permission: 'inventory.items.view',
+        anyFeature: ['lots', 'serials'],
+    },
+    {
+        key: 'inventory-qc',
+        label: 'Quality hold',
+        group: 'Inventory',
+        href: () => qualityHold().url,
+        icon: 'quality',
+        permission: 'inventory.items.view',
+        feature: 'quality_hold',
+        badge: 'qc',
+    },
+    {
+        key: 'inventory-replenishment',
+        label: 'Replenishment',
+        group: 'Inventory',
+        href: () => replenishment().url,
+        icon: 'replenish',
+        permission: 'inventory.items.view',
+        badge: 'replen',
+    },
+    {
+        key: 'inventory-approvals',
+        label: 'Approvals',
+        group: 'Inventory',
+        href: () => approvals().url,
+        icon: 'approvals',
+        permission: 'inventory.items.view',
+        badge: 'approvals',
+    },
+    {
+        key: 'reports-valuation',
+        label: 'Stock valuation',
+        group: 'Reports',
+        href: () => valuation().url,
+        icon: 'valuation',
+        permission: 'inventory.reports.view',
+    },
+    {
+        key: 'reports-bir',
+        label: 'BIR inventory list',
+        group: 'Reports',
+        href: () => bir().url,
+        icon: 'report',
+        permission: 'inventory.reports.view',
+    },
+    {
+        key: 'reports-book',
+        label: 'Inventory book',
+        group: 'Reports',
+        href: () => book().url,
+        icon: 'report',
+        permission: 'inventory.reports.view',
     },
     {
         key: 'inventory-settings',
@@ -131,6 +215,18 @@ export const navIconPaths: Record<NavIcon, string[]> = {
         'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z',
         'm9 12 2 2 4-4',
     ],
+    lots: ['M4 7h16M4 12h16M4 17h10', 'M18 15v6M15 18h6'],
+    quality: [
+        'M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6l-8-3Z',
+        'M12 8v5M12 16h0',
+    ],
+    replenish: [
+        'M4 12a8 8 0 0 1 14-5.3L20 9',
+        'M20 4v5h-5',
+        'M20 12a8 8 0 0 1-14 5.3L4 15',
+        'M4 20v-5h5',
+    ],
+    approvals: ['M4 4h16v12H8l-4 4V4Z', 'm9 10 2 2 4-4'],
     bom: [
         'M10 3h4a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z',
         'M4 16h4a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z',

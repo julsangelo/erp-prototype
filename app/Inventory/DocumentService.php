@@ -145,6 +145,37 @@ class DocumentService
         }
     }
 
+    /**
+     * Send a document waiting for approval back to draft. The comment is required and logged.
+     *
+     * @throws AuthorizationException
+     */
+    public function reject(StockDocument $document, User $user, string $comment): StockDocument
+    {
+        $this->assertCanApprove($document, $user);
+
+        if (trim($comment) === '') {
+            throw new DocumentStateException('Write a comment to reject the document.', 'comment');
+        }
+
+        return DB::transaction(function () use ($document, $comment): StockDocument {
+            $document = StockDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+
+            if ($document->status !== DocumentStatus::ForApproval) {
+                throw new DocumentStateException("{$document->number} is {$document->status->label()} and cannot be rejected.");
+            }
+
+            $document->status = DocumentStatus::Draft;
+            $document->submitted_by = null;
+            $document->submitted_at = null;
+            $document->save();
+
+            ActivityLogger::record('stock_document.rejected', $document, "Rejected {$document->number}: {$comment}", ['comment' => trim($comment)]);
+
+            return $document;
+        }, attempts: 3);
+    }
+
     public function cancel(StockDocument $document, User $user): StockDocument
     {
         return DB::transaction(function () use ($document, $user): StockDocument {

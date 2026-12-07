@@ -2,6 +2,11 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\Inventory\ApprovalController;
+use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\Feature;
+use App\Inventory\QualityHoldService;
+use App\Inventory\ReplenishmentService;
 use App\Models\InventorySetting;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -47,6 +52,7 @@ class HandleInertiaRequests extends Middleware
             'auth' => fn () => $this->auth($user),
             'features' => fn () => $this->features($user),
             'inventory' => fn () => $this->inventory($user),
+            'navBadges' => fn () => $this->badges($user),
         ];
     }
 
@@ -83,5 +89,34 @@ class HandleInertiaRequests extends Middleware
         $profile = InventorySetting::current()->business_profile;
 
         return ['profile' => $profile->value, 'profile_label' => $profile->label()];
+    }
+
+    /**
+     * Sidebar badge counts, only for signed-in users and only for what they can see.
+     *
+     * @return array{approvals: int, qc: int, replen: int}
+     */
+    private function badges(?User $user): array
+    {
+        $badges = ['approvals' => 0, 'qc' => 0, 'replen' => 0];
+
+        if ($user === null || ! $user->hasPermission('inventory.items.view')) {
+            return $badges;
+        }
+
+        $approver = $user->hasPermission('inventory.counts.approve')
+            || array_filter(ApprovalController::TYPES, fn (DocumentType $type): bool => $user->hasPermission($type->approvalPermission())) !== [];
+
+        if ($approver) {
+            $badges['approvals'] = ApprovalController::waitingDocuments($user)->count() + ApprovalController::waitingCounts($user)->count();
+        }
+
+        if (InventorySetting::current()->enabled(Feature::QualityHold)) {
+            $badges['qc'] = app(QualityHoldService::class)->heldLots()->count();
+        }
+
+        $badges['replen'] = app(ReplenishmentService::class)->countBelowMin();
+
+        return $badges;
     }
 }

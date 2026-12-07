@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * @property int $id
  * @property int $company_id
- * @property int $stock_document_id
+ * @property int|null $stock_document_id
  * @property int|null $stock_move_id
  * @property CarbonInterface $entry_date
  * @property string $debit_account

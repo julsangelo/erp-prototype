@@ -1,0 +1,403 @@
+<?php
+
+namespace App\Inventory;
+
+use App\Inventory\Enums\AccountRole;
+use App\Inventory\Enums\ItemClass;
+use App\Inventory\Enums\JournalStatus;
+use App\Inventory\Enums\LocationType;
+use App\Inventory\Exceptions\StockRuleException;
+use App\Models\Company;
+use App\Models\InventoryJournalEntry;
+use App\Models\InventorySetting;
+use App\Models\Item;
+use App\Models\ItemNrvEstimate;
+use App\Models\StockMove;
+use App\Models\User;
+use App\Support\ActivityLogger;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Read models of the inventory reports, all built from posted stock moves (never from balances), so any
+ * past date can be reported: stock valuation as of a date, the BIR inventory list and the inventory book.
+ */
+class InventoryReportService
+{
+    /** Contra-inventory account credited by NRV write-downs. */
+    public const string ALLOWANCE_ACCOUNT = '1149';
+
+    /** Inventory GL accounts reconciled on the valuation report. */
+    public const array INVENTORY_ACCOUNTS = ['1140', '1150', '1160'];
+
+    /** @var list<string> */
+    private const array HOLDING = [LocationType::Internal->value, LocationType::Transit->value];
+
+    /**
+     * Quantity and value per item as of the end of $asOf (moves posted up to and including that date).
+     *
+     * @return array<int, array{qty: BigDecimal, value: BigDecimal}>
+     */
+    public function stockAsOf(string $asOf, ?int $warehouseId = null): array
+    {
+        $result = [];
+
+        foreach (['to_location_id' => 1, 'from_location_id' => -1] as $column => $sign) {
+            $rows = DB::table('stock_moves')
+                ->join('locations', 'locations.id', '=', "stock_moves.{$column}")
+                ->where('stock_moves.company_id', Company::current()->id)
+                ->whereDate('stock_moves.posted_at', '<=', $asOf)
+                ->whereIn('locations.type', self::HOLDING)
+                ->when($warehouseId !== null, fn (QueryBuilder $query) => $query->where('locations.warehouse_id', $warehouseId))
+                ->groupBy('stock_moves.item_id')
+                ->selectRaw('stock_moves.item_id, SUM(stock_moves.qty_base) as qty, SUM(stock_moves.total_cost) as value')
+                ->get();
+
+            foreach ($rows as $row) {
+                $itemId = (int) $row->item_id;
+                $current = $result[$itemId] ?? ['qty' => BigDecimal::zero(), 'value' => BigDecimal::zero()];
+                $qty = BigDecimal::of((string) $row->qty);
+                $value = BigDecimal::of((string) $row->value);
+                $result[$itemId] = [
+                    'qty' => $sign > 0 ? $current['qty']->plus($qty) : $current['qty']->minus($qty),
+                    'value' => $sign > 0 ? $current['value']->plus($value) : $current['value']->minus($value),
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array{
+     *     total: BigDecimal,
+     *     item_count: int,
+     *     groups: list<array{label: string, costing: string, items: int, value: BigDecimal}>,
+     *     gl_balance: BigDecimal,
+     *     pending_entries: int,
+     *     allowance: BigDecimal,
+     *     nrv_rows: list<array{item: Item, qty: BigDecimal, unit_cost: BigDecimal, nrv: BigDecimal|null, write_down: BigDecimal}>,
+     *     write_down_needed: BigDecimal,
+     *     slow_value: BigDecimal,
+     *     slow_count: int
+     * }
+     */
+    public function valuation(string $asOf, ?int $warehouseId, string $groupBy): array
+    {
+        $stock = array_filter($this->stockAsOf($asOf, $warehouseId), fn (array $row): bool => ! $row['qty']->isZero() || ! $row['value']->isZero());
+        $items = Item::query()->with(['category', 'baseUom'])->whereIn('id', array_keys($stock))->orderBy('sku')->get()->keyBy('id');
+        $estimates = ItemNrvEstimate::query()->whereIn('item_id', array_keys($stock))->pluck('nrv_per_unit', 'item_id');
+        $total = BigDecimal::zero();
+        $groups = [];
+        $nrvRows = [];
+        $required = BigDecimal::zero();
+
+        foreach ($stock as $itemId => $row) {
+            $item = $items->get($itemId);
+
+            if ($item === null) {
+                continue;
+            }
+
+            $total = $total->plus($row['value']);
+            $label = $groupBy === 'class' ? $item->item_class->label() : ($item->category->name ?? 'Uncategorised');
+            $groups[$label] ??= ['label' => $label, 'costing' => $item->costing_method->label(), 'items' => 0, 'value' => BigDecimal::zero()];
+            $groups[$label]['items']++;
+            $groups[$label]['value'] = $groups[$label]['value']->plus($row['value']);
+
+            if ($row['qty']->isPositive()) {
+                $unit = $row['value']->dividedBy($row['qty'], 6, RoundingMode::HalfUp);
+                $estimate = $estimates->get($itemId);
+                $nrv = $estimate === null ? null : BigDecimal::of((string) $estimate);
+                $writeDown = $nrv !== null && $nrv->isLessThan($unit) ? $unit->minus($nrv)->multipliedBy($row['qty'])->toScale(2, RoundingMode::HalfUp) : BigDecimal::zero();
+                $required = $required->plus($writeDown);
+                $nrvRows[] = ['item' => $item, 'qty' => $row['qty'], 'unit_cost' => $unit, 'nrv' => $nrv, 'write_down' => $writeDown];
+            }
+        }
+
+        usort($nrvRows, fn (array $a, array $b): int => $b['write_down']->compareTo($a['write_down']) ?: strcmp($a['item']->sku, $b['item']->sku));
+        $allowance = $this->accountBalance([self::ALLOWANCE_ACCOUNT], $asOf)->negated();
+        [$slowValue, $slowCount] = $this->slowMoving($stock, $asOf);
+        $needed = $required->minus($allowance);
+
+        return [
+            'total' => $total,
+            'item_count' => count($stock),
+            'groups' => array_values($groups),
+            'gl_balance' => $this->accountBalance($this->inventoryAccounts(), $asOf),
+            'pending_entries' => InventoryJournalEntry::query()
+                ->where('company_id', Company::current()->id)
+                ->where('status', JournalStatus::Pending)
+                ->whereDate('entry_date', '<=', $asOf)
+                ->where(fn (Builder $query) => $query->whereIn('debit_account', $this->inventoryAccounts())->orWhereIn('credit_account', $this->inventoryAccounts()))
+                ->count(),
+            'allowance' => $allowance,
+            'nrv_rows' => $nrvRows,
+            'write_down_needed' => $needed->isNegative() ? BigDecimal::zero() : $needed,
+            'slow_value' => $slowValue,
+            'slow_count' => $slowCount,
+        ];
+    }
+
+    /**
+     * Save NRV estimates and post the write-down still needed today: Dr write-down (5195) / Cr allowance (1149).
+     *
+     * @param  array<int, string|null>  $nrv  item id => NRV per base unit (null clears the estimate)
+     */
+    public function postWriteDown(User $user, array $nrv): InventoryJournalEntry
+    {
+        return DB::transaction(function () use ($user, $nrv): InventoryJournalEntry {
+            $companyId = Company::current()->id;
+
+            foreach ($nrv as $itemId => $value) {
+                if ($value === null || trim($value) === '') {
+                    ItemNrvEstimate::query()->where('item_id', $itemId)->delete();
+
+                    continue;
+                }
+
+                ItemNrvEstimate::query()->updateOrCreate(['item_id' => $itemId], [
+                    'company_id' => $companyId,
+                    'nrv_per_unit' => (string) BigDecimal::of($value)->toScale(6, RoundingMode::HalfUp),
+                    'updated_by' => $user->id,
+                ]);
+            }
+
+            $today = CarbonImmutable::today()->toDateString();
+            $needed = $this->valuation($today, null, 'category')['write_down_needed'];
+
+            if (! $needed->isPositive()) {
+                throw new StockRuleException('Nothing to write down: the allowance already covers cost above NRV.', 'nrv');
+            }
+
+            $entry = InventoryJournalEntry::query()->create([
+                'company_id' => $companyId,
+                'stock_document_id' => null,
+                'stock_move_id' => null,
+                'entry_date' => $today,
+                'debit_account' => InventorySetting::current()->defaultAccounts()[AccountRole::WriteDown->value],
+                'credit_account' => self::ALLOWANCE_ACCOUNT,
+                'amount' => (string) $needed->toScale(4),
+                'memo' => "NRV write-down as of {$today}",
+                'status' => JournalStatus::Pending,
+            ]);
+
+            ActivityLogger::record('inventory.write_down_posted', $entry, 'Posted an NRV write-down of '.Format::money($needed).'.');
+
+            return $entry;
+        });
+    }
+
+    /**
+     * BIR inventory list for a calendar year: one row per item with opening, in, out, closing, unit cost, total.
+     *
+     * @return array<string, list<array{item: Item, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>>
+     */
+    public function birList(int $year, ?int $warehouseId = null): array
+    {
+        $start = sprintf('%04d-01-01', $year);
+        $end = sprintf('%04d-12-31', $year);
+        $opening = $this->stockAsOf(sprintf('%04d-12-31', $year - 1), $warehouseId);
+        $closing = $this->stockAsOf($end, $warehouseId);
+        $inbound = $this->boundaryTotals($start, $end, $warehouseId, true);
+        $outbound = $this->boundaryTotals($start, $end, $warehouseId, false);
+        $ids = array_unique([...array_keys($opening), ...array_keys($closing), ...array_keys($inbound), ...array_keys($outbound)]);
+        $items = Item::query()->with('baseUom')->whereIn('id', $ids)->orderBy('sku')->get();
+        $tabs = ['rm' => [], 'wip' => [], 'fg' => [], 'supplies' => []];
+
+        foreach ($items as $item) {
+            $open = $opening[$item->id]['qty'] ?? BigDecimal::zero();
+            $in = $inbound[$item->id] ?? BigDecimal::zero();
+            $out = $outbound[$item->id] ?? BigDecimal::zero();
+            $close = $closing[$item->id]['qty'] ?? BigDecimal::zero();
+            $value = $closing[$item->id]['value'] ?? BigDecimal::zero();
+
+            if ($open->isZero() && $in->isZero() && $out->isZero() && $close->isZero()) {
+                continue;
+            }
+
+            $unit = $close->isPositive() ? $value->dividedBy($close, 4, RoundingMode::HalfUp) : BigDecimal::of($item->average_cost)->toScale(4, RoundingMode::HalfUp);
+            $tabs[self::birClass($item->item_class)][] = [
+                'item' => $item,
+                'opening' => $open,
+                'in' => $in,
+                'out' => $out,
+                'closing' => $close,
+                'unit_cost' => $unit,
+                'total' => $value->toScale(2, RoundingMode::HalfUp),
+            ];
+        }
+
+        return $tabs;
+    }
+
+    /**
+     * BIR class of an item class. WIP holds open production orders (filled once manufacturing exists);
+     * semi-finished stock goes to FG until the accountant confirms otherwise.
+     */
+    public static function birClass(ItemClass $class): string
+    {
+        return match ($class) {
+            ItemClass::RawMaterial => 'rm',
+            ItemClass::FinishedGood, ItemClass::SemiFinished, ItemClass::ByProduct, ItemClass::Merchandise => 'fg',
+            ItemClass::Packaging, ItemClass::SparePart => 'supplies',
+        };
+    }
+
+    /**
+     * Posted moves that cross the company boundary (in or out of stock) in a period: the inventory book.
+     *
+     * @return Builder<StockMove>
+     */
+    public function bookQuery(string $from, string $to, ?int $itemId, ?int $warehouseId): Builder
+    {
+        return StockMove::query()
+            ->with(['item.baseUom', 'lot:id,lot_no', 'fromLocation', 'toLocation', 'document.reversalOf:id,number'])
+            ->select('stock_moves.*')
+            ->join('locations as fl', 'fl.id', '=', 'stock_moves.from_location_id')
+            ->join('locations as tl', 'tl.id', '=', 'stock_moves.to_location_id')
+            ->where('stock_moves.company_id', Company::current()->id)
+            ->whereDate('stock_moves.posted_at', '>=', $from)
+            ->whereDate('stock_moves.posted_at', '<=', $to)
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $out) => $out->whereIn('fl.type', self::HOLDING)->whereNotIn('tl.type', self::HOLDING))
+                ->orWhere(fn (Builder $in) => $in->whereNotIn('fl.type', self::HOLDING)->whereIn('tl.type', self::HOLDING)))
+            ->when($itemId !== null, fn (Builder $query) => $query->where('stock_moves.item_id', $itemId))
+            ->when($warehouseId !== null, fn (Builder $query) => $query->where(fn (Builder $query) => $query->where('fl.warehouse_id', $warehouseId)->orWhere('tl.warehouse_id', $warehouseId)))
+            ->orderBy('stock_moves.posted_at')
+            ->orderBy('stock_moves.id');
+    }
+
+    /**
+     * One inventory book line.
+     *
+     * @return array{date: string, reference: string, item_code: string, item_name: string, description: string, unit: string, qty_in: string|null, qty_out: string|null, unit_price: string, amount: string, is_reversal: bool}
+     */
+    public function bookLine(StockMove $move): array
+    {
+        $inbound = $move->toLocation?->holdsStock() === true;
+        $precision = $move->item->baseUom->rounding_precision ?? 4;
+        $document = $move->document;
+        $qty = Format::qty($move->qty_base, $precision);
+        $description = $document === null ? '' : ($document->reversalOf !== null
+            ? "Reversal of {$document->reversalOf->number}"
+            : $document->doc_type->label()
+                .($document->partner_name !== null ? " · {$document->partner_name}" : '')
+                .($move->lot !== null ? " · lot {$move->lot->lot_no}" : ''));
+
+        return [
+            'date' => $move->posted_at->toDateString(),
+            'reference' => $document->number ?? '',
+            'item_code' => $move->item->sku ?? '',
+            'item_name' => $move->item->name ?? '',
+            'description' => $description,
+            'unit' => $move->item->baseUom->symbol ?? '',
+            'qty_in' => $inbound ? $qty : null,
+            'qty_out' => $inbound ? null : $qty,
+            'unit_price' => Format::cost($move->unit_cost),
+            'amount' => Format::money($move->total_cost),
+            'is_reversal' => $move->reversal_of_id !== null,
+        ];
+    }
+
+    /** @return array{taxpayer: string, tin: string, branch: string, address: string, software: string, printed_by: string, printed_at: string} */
+    public function taxpayerHeader(?User $user): array
+    {
+        $company = Company::current();
+        $name = config('app.name');
+        $version = config('app.version', '0.1.0');
+
+        return [
+            'taxpayer' => $company->name,
+            'tin' => $company->tin ?? '—',
+            'branch' => $company->branch_code ?? 'Head office',
+            'address' => $company->address ?? '—',
+            'software' => (is_string($name) ? $name : 'ERP').' v'.(is_string($version) ? $version : '0.1.0'),
+            'printed_by' => $user->name ?? '—',
+            'printed_at' => now()->format('d M Y H:i'),
+        ];
+    }
+
+    /** @return list<string> */
+    private function inventoryAccounts(): array
+    {
+        $defaults = InventorySetting::current()->defaultAccounts();
+
+        return array_values(array_unique([...self::INVENTORY_ACCOUNTS, $defaults[AccountRole::Inventory->value], $defaults[AccountRole::Wip->value]]));
+    }
+
+    /**
+     * Debit minus credit of the accounts up to a date.
+     *
+     * @param  list<string>  $accounts
+     */
+    private function accountBalance(array $accounts, string $asOf): BigDecimal
+    {
+        $base = fn (string $side) => (string) InventoryJournalEntry::query()
+            ->where('company_id', Company::current()->id)
+            ->whereDate('entry_date', '<=', $asOf)
+            ->whereIn($side, $accounts)
+            ->sum('amount');
+
+        return BigDecimal::of($base('debit_account'))->minus(BigDecimal::of($base('credit_account')));
+    }
+
+    /**
+     * Items with stock and no move in the 180 days up to the date.
+     *
+     * @param  array<int, array{qty: BigDecimal, value: BigDecimal}>  $stock
+     * @return array{0: BigDecimal, 1: int}
+     */
+    private function slowMoving(array $stock, string $asOf): array
+    {
+        $cutoff = CarbonImmutable::parse($asOf)->subDays(180)->toDateString();
+        $recent = StockMove::query()
+            ->whereIn('item_id', array_keys($stock))
+            ->whereDate('posted_at', '>', $cutoff)
+            ->whereDate('posted_at', '<=', $asOf)
+            ->distinct()
+            ->pluck('item_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+        $value = BigDecimal::zero();
+        $count = 0;
+
+        foreach ($stock as $itemId => $row) {
+            if ($row['qty']->isPositive() && ! in_array($itemId, $recent, true)) {
+                $value = $value->plus($row['value']);
+                $count++;
+            }
+        }
+
+        return [$value, $count];
+    }
+
+    /** @return array<int, BigDecimal> item id => qty that entered (or left) stock in the period */
+    private function boundaryTotals(string $from, string $to, ?int $warehouseId, bool $inbound): array
+    {
+        $rows = DB::table('stock_moves')
+            ->join('locations as fl', 'fl.id', '=', 'stock_moves.from_location_id')
+            ->join('locations as tl', 'tl.id', '=', 'stock_moves.to_location_id')
+            ->where('stock_moves.company_id', Company::current()->id)
+            ->whereDate('stock_moves.posted_at', '>=', $from)
+            ->whereDate('stock_moves.posted_at', '<=', $to)
+            ->when($inbound, fn (QueryBuilder $query) => $query->whereNotIn('fl.type', self::HOLDING)->whereIn('tl.type', self::HOLDING)
+                ->when($warehouseId !== null, fn (QueryBuilder $query) => $query->where('tl.warehouse_id', $warehouseId)))
+            ->when(! $inbound, fn (QueryBuilder $query) => $query->whereIn('fl.type', self::HOLDING)->whereNotIn('tl.type', self::HOLDING)
+                ->when($warehouseId !== null, fn (QueryBuilder $query) => $query->where('fl.warehouse_id', $warehouseId)))
+            ->groupBy('stock_moves.item_id')
+            ->selectRaw('stock_moves.item_id, SUM(stock_moves.qty_base) as qty')
+            ->get();
+        $totals = [];
+
+        foreach ($rows as $row) {
+            $totals[(int) $row->item_id] = BigDecimal::of((string) $row->qty);
+        }
+
+        return $totals;
+    }
+}

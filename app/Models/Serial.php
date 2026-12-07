@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  * @property-read Item|null $item
+ * @property-read Lot|null $lot
  */
 #[Fillable(['company_id', 'item_id', 'serial_no', 'lot_id', 'status'])]
 class Serial extends Model
@@ -33,6 +34,12 @@ class Serial extends Model
     public function item(): BelongsTo
     {
         return $this->belongsTo(Item::class);
+    }
+
+    /** @return BelongsTo<Lot, $this> */
+    public function lot(): BelongsTo
+    {
+        return $this->belongsTo(Lot::class);
     }
 
     /** @return array<string, string> */

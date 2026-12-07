@@ -19,6 +19,7 @@ declare module '@inertiajs/core' {
             auth: Auth;
             features: Record<string, boolean>;
             inventory: InventoryShared | null;
+            navBadges: Record<'approvals' | 'qc' | 'replen', number>;
             sidebarOpen: boolean;
             [key: string]: unknown;
         };
