@@ -112,6 +112,7 @@ class PurchaseOrderPresenter
                     'zero_rated_exempt' => $this->money(BigDecimal::of($order->zero_rated_amount)->plus($order->exempt_amount), $prices),
                     'vat' => $this->money($order->vat_amount, $prices),
                     'total' => $this->money($order->total, $prices),
+                    'total_php' => $order->currency === 'PHP' ? null : $this->money(BigDecimal::of($order->total)->multipliedBy($order->fx_rate)->toScale(4, RoundingMode::HalfUp), $prices),
                     'ewt' => $this->money($order->ewt_amount, $prices),
                     'net_payable' => $this->money($order->net_payable, $prices),
                     'ewt_note' => $this->ewtNote($order),
@@ -131,6 +132,7 @@ class PurchaseOrderPresenter
             'receiving' => $this->receiving->forOrder($order),
             'billing' => $this->billing($order, $prices),
             'returns' => $this->vendorReturns->forOrder($order),
+            'landedCosts' => app(LandedCostPresenter::class)->forOrder($order),
             'can' => [...$this->abilities($order, $received), 'view_prices' => $prices],
         ];
     }

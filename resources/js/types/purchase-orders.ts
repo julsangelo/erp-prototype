@@ -3,6 +3,7 @@ import type {
     DebitMemoStatus,
     SupplierInvoiceStatus,
 } from '@/types/supplier-invoices';
+import type { OrderLandedCosts } from '@/types/landed-costs';
 import type { OrderReturns } from '@/types/vendor-returns';
 
 export type PurchaseOrderStatus =
@@ -132,6 +133,7 @@ export type PurchaseOrderShowProps = {
             zero_rated_exempt: string | null;
             vat: string | null;
             total: string | null;
+            total_php: string | null;
             ewt: string | null;
             net_payable: string | null;
             ewt_note: string | null;
@@ -199,6 +201,7 @@ export type PurchaseOrderShowProps = {
     };
     receiving: PurchaseOrderReceiving;
     returns: OrderReturns;
+    landedCosts: OrderLandedCosts;
     can: {
         update: boolean;
         submit: boolean;

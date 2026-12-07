@@ -10,10 +10,12 @@ use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Department;
 use App\Models\Item;
+use App\Models\LandedCost;
 use App\Models\Location;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
+use App\Models\PurchasingSetting;
 use App\Models\Role;
 use App\Models\StockDocumentLine;
 use App\Models\Supplier;
@@ -25,6 +27,7 @@ use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\VendorReturnStatus;
+use App\Purchasing\LandedCostService;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseRequestService;
 use App\Purchasing\ReceivingService;
@@ -111,6 +114,14 @@ final class PurchasingRouteFixtures
             'purchasing.returns.ship' => ['post', 'purchasing.returns.manage'],
             'purchasing.returns.cancel' => ['post', 'purchasing.returns.manage'],
             'purchasing.returns.refunded' => ['post', 'purchasing.returns.manage'],
+            'purchasing.landed-costs.index' => ['get', ['purchasing.orders.view', 'inventory.costs.view']],
+            'purchasing.landed-costs.create' => ['get', 'purchasing.orders.create'],
+            'purchasing.landed-costs.store' => ['post', 'purchasing.orders.create'],
+            'purchasing.landed-costs.show' => ['get', ['purchasing.orders.view', 'inventory.costs.view']],
+            'purchasing.landed-costs.edit' => ['get', 'purchasing.orders.create'],
+            'purchasing.landed-costs.update' => ['put', 'purchasing.orders.create'],
+            'purchasing.landed-costs.post' => ['post', 'accounting.journals.post'],
+            'purchasing.landed-costs.cancel' => ['post', 'purchasing.orders.create'],
         ];
     }
 
@@ -137,6 +148,8 @@ final class PurchasingRouteFixtures
             'purchasing.returns.show', 'purchasing.returns.submit', 'purchasing.returns.cancel' => route($name, self::vendorReturn(VendorReturnStatus::Draft)),
             'purchasing.returns.ship' => route($name, self::vendorReturn(VendorReturnStatus::Approved)),
             'purchasing.returns.refunded' => route($name, self::vendorReturn(VendorReturnStatus::Shipped)),
+            'purchasing.landed-costs.show', 'purchasing.landed-costs.edit', 'purchasing.landed-costs.update', 'purchasing.landed-costs.post', 'purchasing.landed-costs.cancel' => route($name, self::landedCost()),
+            'purchasing.landed-costs.create', 'purchasing.landed-costs.store', 'purchasing.landed-costs.index' => self::landedCostsOn(route($name)),
             default => route($name),
         };
     }
@@ -182,6 +195,9 @@ final class PurchasingRouteFixtures
                 'lines' => [['stock_document_line_id' => StockDocumentLine::query()->where('purchase_order_line_id', self::$returnOrder?->lines()->value('id'))->value('id'), 'qty' => '2']],
             ],
             'purchasing.returns.cancel' => ['reason' => 'Supplier took it back.'],
+            'purchasing.landed-costs.cancel' => ['reason' => 'Wrong shipment.'],
+            'purchasing.landed-costs.store' => ['kind' => 'import', ...self::landedCostPayload()],
+            'purchasing.landed-costs.update' => self::landedCostPayload(),
             'purchasing.orders.close' => ['reason' => 'Rest is not coming.'],
             'purchasing.orders.receive.store' => [
                 'posting_date' => now()->toDateString(),
@@ -309,6 +325,37 @@ final class PurchasingRouteFixtures
         $order->save();
 
         return self::$receivingOrder = $order;
+    }
+
+    /** Imports and landed cost switched on (it is an optional feature), for the URL given. */
+    private static function landedCostsOn(string $url): string
+    {
+        $settings = PurchasingSetting::current();
+        $settings->features = [...$settings->featureMap(), 'imports_landed_cost' => true];
+        $settings->save();
+
+        return $url;
+    }
+
+    /** @return array<string, mixed> */
+    private static function landedCostPayload(): array
+    {
+        $line = StockDocumentLine::query()->where('purchase_order_line_id', self::returnOrder()->lines()->value('id'))->firstOrFail();
+
+        return [
+            'split_method' => 'value',
+            'posting_date' => now()->toDateString(),
+            'lines' => [['stock_document_line_id' => $line->id]],
+            'charges' => [['charge_type' => 'freight', 'amount' => '500']],
+        ];
+    }
+
+    /** A draft import shipment raised by a buyer on a fresh received order. */
+    private static function landedCost(): LandedCost
+    {
+        self::landedCostsOn('');
+
+        return app(LandedCostService::class)->save(null, User::factory()->withRole('buyer')->create(), ['kind' => 'import', ...self::landedCostPayload()]);
     }
 
     private static ?PurchaseOrder $returnOrder = null;

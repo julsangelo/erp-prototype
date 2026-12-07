@@ -35,12 +35,14 @@ import {
 import AppLayout from '@/layouts/app-layout';
 import { documentStatusTones } from '@/lib/inventory-format';
 import { useCan } from '@/lib/permissions';
+import { landedCostTones } from '@/lib/landed-costs';
 import { returnTones } from '@/lib/vendor-returns';
 import { cn } from '@/lib/utils';
 import { show as documentShow } from '@/routes/inventory/documents';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
 import { debitMemoTones, invoiceStatusTones } from '@/lib/supplier-invoices';
 import { show as debitMemoShow } from '@/routes/purchasing/debit-memos';
+import { show as landedCostShow } from '@/routes/purchasing/landed-costs';
 import {
     create as createInvoice,
     show as invoiceShow,
@@ -81,6 +83,7 @@ export default function PurchaseOrderShow({
     receiving,
     billing,
     returns,
+    landedCosts,
     can,
 }: PurchaseOrderShowProps) {
     const { purchasing } = usePage().props;
@@ -88,6 +91,7 @@ export default function PurchaseOrderShow({
     const [busy, setBusy] = useState(false);
     const allowed = useCan();
     const errors = usePage().props.errors as Record<string, string | undefined>;
+    const symbol = order.currency === 'PHP' ? '₱' : order.currency + ' ';
     const hasStock = order.lines.some((line) => line.line_type === 'stock');
     const receiveActions =
         receiving.can.receive ||
@@ -624,6 +628,43 @@ export default function PurchaseOrderShow({
                 </div>
             </section>
 
+            {landedCosts.items.length > 0 && (
+                <section
+                    aria-labelledby="po-landed-costs"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2
+                        id="po-landed-costs"
+                        className="text-[15px] font-semibold"
+                    >
+                        Import shipments and landed costs
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {landedCosts.items.map((item) => (
+                            <li
+                                key={item.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={landedCostShow(item.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {item.number}
+                                </Link>
+                                <StatusBadge
+                                    tone={landedCostTones[item.status]}
+                                >
+                                    {item.status_label}
+                                </StatusBadge>
+                                <span className="text-muted-foreground">
+                                    {item.kind_label}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
             {returns.items.length > 0 && (
                 <section
                     aria-labelledby="po-returns"
@@ -857,14 +898,16 @@ export default function PurchaseOrderShow({
                         Totals
                     </h2>
                     <dl className="grid gap-1.5 text-sm">
-                        <Total label="Vatable sales">
+                        <Total label="Vatable sales" symbol={symbol}>
                             {order.totals.vatable}
                         </Total>
-                        <Total label="Zero-rated / exempt">
+                        <Total label="Zero-rated / exempt" symbol={symbol}>
                             {order.totals.zero_rated_exempt}
                         </Total>
-                        <Total label="VAT 12%">{order.totals.vat}</Total>
-                        <Total label="Total" strong>
+                        <Total label="VAT 12%" symbol={symbol}>
+                            {order.totals.vat}
+                        </Total>
+                        <Total label="Total" symbol={symbol} strong>
                             {order.totals.total}
                         </Total>
                         {order.totals.ewt_enabled && (
@@ -876,13 +919,19 @@ export default function PurchaseOrderShow({
                                         : '')
                                 }
                                 minus
+                                symbol={symbol}
                             >
                                 {order.totals.ewt}
                             </Total>
                         )}
-                        <Total label="Net payable" strong>
+                        <Total label="Net payable" symbol={symbol} strong>
                             {order.totals.net_payable}
                         </Total>
+                        {order.totals.total_php !== null && (
+                            <Total label={'Total in pesos @ ' + order.fx_rate}>
+                                {order.totals.total_php}
+                            </Total>
+                        )}
                     </dl>
                     <p className="text-xs text-muted-foreground">
                         {order.totals.prices_include_vat
@@ -1199,11 +1248,13 @@ function Total({
     label,
     strong,
     minus,
+    symbol = '₱',
     children,
 }: {
     label: string;
     strong?: boolean;
     minus?: boolean;
+    symbol?: string;
     /** Null when the user may not see prices: shown as a dash. */
     children: string | null;
 }) {
@@ -1216,7 +1267,9 @@ function Total({
         >
             <dt className={strong ? '' : 'text-muted-foreground'}>{label}</dt>
             <dd className="whitespace-nowrap tabular-nums">
-                {children === null ? '—' : (minus ? '−₱' : '₱') + children}
+                {children === null
+                    ? '—'
+                    : (minus ? '−' : '') + symbol + children}
             </dd>
         </div>
     );

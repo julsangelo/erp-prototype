@@ -3,6 +3,7 @@ import { index as approvals } from '@/routes/purchasing/approvals';
 import { index as debitMemos } from '@/routes/purchasing/debit-memos';
 import { index as exceptions } from '@/routes/purchasing/exceptions';
 import { index as invoices } from '@/routes/purchasing/invoices';
+import { index as landedCosts } from '@/routes/purchasing/landed-costs';
 import { index as orders } from '@/routes/purchasing/orders';
 import { index as requests } from '@/routes/purchasing/requests';
 import { index as returns } from '@/routes/purchasing/returns';
@@ -17,7 +18,8 @@ export type PurchasingNavIcon =
     | 'invoices'
     | 'exceptions'
     | 'memos'
-    | 'returns';
+    | 'returns'
+    | 'shipments';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -78,6 +80,15 @@ export const purchasingNavItems: NavItem[] = [
         purchasingFeature: 'vendor_returns',
     },
     {
+        key: 'purchasing-landed-costs',
+        label: 'Import shipments',
+        group: 'Purchasing',
+        href: () => landedCosts().url,
+        icon: 'shipments',
+        permission: ['purchasing.orders.view', 'inventory.costs.view'],
+        purchasingFeature: 'imports_landed_cost',
+    },
+    {
         key: 'purchasing-approvals',
         label: 'Approvals',
         group: 'Purchasing',
@@ -112,4 +123,10 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
     exceptions: ['M12 3 2 20h20Z', 'M12 10v4M12 17h.01'],
     memos: ['M5 3h14v18H5Z', 'M9 8h6M9 12h6', 'M9 16h3'],
     returns: ['M9 14 4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
+    shipments: [
+        'M2 7h11v9H2Z',
+        'M13 10h4l3 3v3h-7',
+        'M6 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
+        'M16 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
+    ],
 };

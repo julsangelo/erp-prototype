@@ -4,6 +4,7 @@ use App\Http\Controllers\Purchasing\ApprovalController;
 use App\Http\Controllers\Purchasing\ApprovalRuleController;
 use App\Http\Controllers\Purchasing\DebitMemoController;
 use App\Http\Controllers\Purchasing\DepartmentController;
+use App\Http\Controllers\Purchasing\LandedCostController;
 use App\Http\Controllers\Purchasing\MatchingExceptionController;
 use App\Http\Controllers\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Purchasing\PurchaseRequestController;
@@ -87,3 +88,10 @@ Route::post('purchasing/returns/{vendorReturn}/submit', [VendorReturnController:
 Route::post('purchasing/returns/{vendorReturn}/ship', [VendorReturnController::class, 'ship'])->name('purchasing.returns.ship');
 Route::post('purchasing/returns/{vendorReturn}/cancel', [VendorReturnController::class, 'cancel'])->name('purchasing.returns.cancel');
 Route::post('purchasing/returns/{vendorReturn}/refunded', [VendorReturnController::class, 'refunded'])->name('purchasing.returns.refunded');
+
+Route::post('purchasing/landed-costs/{landedCost}/post', [LandedCostController::class, 'post'])->name('purchasing.landed-costs.post');
+Route::post('purchasing/landed-costs/{landedCost}/cancel', [LandedCostController::class, 'cancel'])->name('purchasing.landed-costs.cancel');
+Route::resource('purchasing/landed-costs', LandedCostController::class)
+    ->except('destroy')
+    ->names('purchasing.landed-costs')
+    ->parameters(['landed-costs' => 'landedCost']);
