@@ -4,6 +4,7 @@ namespace App\Inventory;
 
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\LotStatus;
+use App\Manufacturing\ReservationService;
 use App\Models\Lot;
 use App\Models\StockBalance;
 use App\Models\StockDocument;
@@ -141,6 +142,9 @@ class LotTraceService
                 $affected->save();
             }
 
+            // Blocked stock cannot stay promised to production orders.
+            app(ReservationService::class)->releaseForLots($ids);
+
             $customers = $this->customers($ids);
             $numbers = array_values($lots->map(fn (Lot $affected): string => $affected->lot_no)->all());
 
@@ -189,6 +193,8 @@ class LotTraceService
 
             $numbers[] = $lot->lot_no;
         }
+
+        app(ReservationService::class)->releaseForLots(array_values(array_map('intval', $lotIds)));
 
         return $numbers;
     }

@@ -6,6 +6,8 @@ use App\Inventory\Enums\LotStatus;
 use App\Manufacturing\Enums\ReservationStatus;
 use App\Models\Location;
 use App\Models\Lot;
+use App\Models\ProductionOrder;
+use App\Models\ProductionOrderMaterial;
 use App\Models\Reservation;
 use App\Models\StockBalance;
 use Brick\Math\BigDecimal;
@@ -119,6 +121,68 @@ class ReservationService
 
                 $reservation->status = ReservationStatus::Released;
                 $reservation->save();
+            }
+        });
+    }
+
+    /**
+     * Release the open reservations held on the given lots (recall / quality block) and refresh the
+     * reserved quantity shown on the production order materials they belonged to.
+     *
+     * @param  list<int>  $lotIds
+     */
+    public function releaseForLots(array $lotIds): void
+    {
+        if ($lotIds === []) {
+            return;
+        }
+
+        DB::transaction(function () use ($lotIds): void {
+            $reservations = Reservation::query()
+                ->whereIn('lot_id', $lotIds)
+                ->where('status', ReservationStatus::Open)
+                ->orderBy('item_id')
+                ->orderBy('location_id')
+                ->orderBy('lot_key')
+                ->lockForUpdate()
+                ->get();
+            $orders = [];
+
+            foreach ($reservations as $reservation) {
+                $balance = StockBalance::query()
+                    ->where('item_id', $reservation->item_id)
+                    ->where('location_id', $reservation->location_id)
+                    ->where('lot_key', $reservation->lot_key)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($balance !== null) {
+                    $left = BigDecimal::of($balance->qty_reserved)->minus($reservation->qty);
+                    $balance->qty_reserved = (string) ($left->isNegative() ? BigDecimal::zero() : $left)->toScale(4);
+                    $balance->save();
+                }
+
+                $reservation->status = ReservationStatus::Released;
+                $reservation->save();
+
+                if ($reservation->source_type === (new ProductionOrder)->getMorphClass()) {
+                    $orders[$reservation->source_id][$reservation->item_id] = true;
+                }
+            }
+
+            foreach ($orders as $orderId => $items) {
+                foreach (array_keys($items) as $itemId) {
+                    $open = Reservation::query()
+                        ->where('source_type', (new ProductionOrder)->getMorphClass())
+                        ->where('source_id', $orderId)
+                        ->where('item_id', $itemId)
+                        ->where('status', ReservationStatus::Open)
+                        ->sum('qty');
+                    ProductionOrderMaterial::query()
+                        ->where('production_order_id', $orderId)
+                        ->where('item_id', $itemId)
+                        ->update(['reserved_qty' => (string) BigDecimal::of((string) $open)->toScale(4)]);
+                }
             }
         });
     }

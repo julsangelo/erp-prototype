@@ -145,7 +145,7 @@ class StockCountController extends Controller
             ];
         })->values()->all();
 
-        $canApprove = $user->hasPermission('inventory.counts.approve') && $count->created_by !== $user->id;
+        $canApprove = $this->counts->approvalBlock($count, $user) === null;
         $canWork = $user->hasPermission('inventory.documents.create');
 
         return Inertia::render('inventory/counts/show', [
@@ -177,8 +177,8 @@ class StockCountController extends Controller
                 'reject' => $canApprove && $count->status === CountStatus::ForApproval,
                 'cancel' => $canWork && in_array($count->status, [CountStatus::Draft, CountStatus::Counting, CountStatus::ForApproval], true),
             ],
-            'sodNotice' => $count->status === CountStatus::ForApproval && $count->created_by === $user->id
-                ? 'You created this count, so another approver must approve it.'
+            'sodNotice' => $count->status === CountStatus::ForApproval && $user->hasPermission('inventory.counts.approve') && ! $canApprove
+                ? 'You created, counted or submitted this count, so another approver must approve it.'
                 : null,
             'idempotencyKey' => (string) Str::uuid(),
         ]);

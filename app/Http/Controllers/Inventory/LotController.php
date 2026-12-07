@@ -13,6 +13,7 @@ use App\Models\InventorySetting;
 use App\Models\Lot;
 use App\Models\Serial;
 use App\Models\User;
+use App\Support\CsvCell;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -125,7 +126,7 @@ class LotController extends Controller
             }
 
             foreach ($rows as $row) {
-                fputcsv($out, $row, escape: '');
+                fputcsv($out, array_map(CsvCell::safe(...), $row), escape: '');
             }
 
             fclose($out);

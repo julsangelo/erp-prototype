@@ -20,6 +20,7 @@ use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
@@ -381,10 +382,9 @@ class InventoryReportService
             ->whereDate('stock_moves.posted_at', '>=', $from)
             ->whereDate('stock_moves.posted_at', '<=', $to)
             ->where(fn (Builder $query) => $query
-                ->where(fn (Builder $out) => $out->whereIn('fl.type', self::HOLDING)->whereNotIn('tl.type', self::HOLDING))
-                ->orWhere(fn (Builder $in) => $in->whereNotIn('fl.type', self::HOLDING)->whereIn('tl.type', self::HOLDING)))
+                ->where(fn (Builder $out) => $out->where($this->inScope('fl', $warehouseId))->where($this->outOfScope('tl', $warehouseId)))
+                ->orWhere(fn (Builder $in) => $in->where($this->outOfScope('fl', $warehouseId))->where($this->inScope('tl', $warehouseId))))
             ->when($itemId !== null, fn (Builder $query) => $query->where('stock_moves.item_id', $itemId))
-            ->when($warehouseId !== null, fn (Builder $query) => $query->where(fn (Builder $query) => $query->where('fl.warehouse_id', $warehouseId)->orWhere('tl.warehouse_id', $warehouseId)))
             ->orderBy('stock_moves.posted_at')
             ->orderBy('stock_moves.id');
     }
@@ -516,10 +516,9 @@ class InventoryReportService
             ->where('stock_moves.company_id', Company::current()->id)
             ->whereDate('stock_moves.posted_at', '>=', $from)
             ->whereDate('stock_moves.posted_at', '<=', $to)
-            ->when($inbound, fn (QueryBuilder $query) => $query->whereNotIn('fl.type', self::HOLDING)->whereIn('tl.type', self::HOLDING)
-                ->when($warehouseId !== null, fn (QueryBuilder $query) => $query->where('tl.warehouse_id', $warehouseId)))
-            ->when(! $inbound, fn (QueryBuilder $query) => $query->whereIn('fl.type', self::HOLDING)->whereNotIn('tl.type', self::HOLDING)
-                ->when($warehouseId !== null, fn (QueryBuilder $query) => $query->where('fl.warehouse_id', $warehouseId)))
+            ->where(fn (QueryBuilder $query) => $inbound
+                ? $query->where($this->outOfScope('fl', $warehouseId))->where($this->inScope('tl', $warehouseId))
+                : $query->where($this->inScope('fl', $warehouseId))->where($this->outOfScope('tl', $warehouseId)))
             ->groupBy('stock_moves.item_id')
             ->selectRaw('stock_moves.item_id, SUM(stock_moves.qty_base) as qty')
             ->get();
@@ -530,5 +529,25 @@ class InventoryReportService
         }
 
         return $totals;
+    }
+
+    /**
+     * The location (alias) holds owned stock inside the reported scope: an internal/transit location, and with a
+     * warehouse filter only that warehouse's locations. A move crosses the scope boundary when exactly one end is in.
+     */
+    private function inScope(string $alias, ?int $warehouseId): Closure
+    {
+        return function ($query) use ($alias, $warehouseId): void {
+            $query->whereIn("{$alias}.type", self::HOLDING)
+                ->when($warehouseId !== null, fn ($inside) => $inside->where("{$alias}.warehouse_id", $warehouseId));
+        };
+    }
+
+    private function outOfScope(string $alias, ?int $warehouseId): Closure
+    {
+        return function ($query) use ($alias, $warehouseId): void {
+            $query->where(fn ($outside) => $outside->whereNotIn("{$alias}.type", self::HOLDING)
+                ->when($warehouseId !== null, fn ($other) => $other->orWhereNull("{$alias}.warehouse_id")->orWhere("{$alias}.warehouse_id", '!=', $warehouseId)));
+        };
     }
 }

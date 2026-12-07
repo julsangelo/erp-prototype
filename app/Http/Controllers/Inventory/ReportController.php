@@ -12,6 +12,7 @@ use App\Models\Item;
 use App\Models\StockMove;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\CsvCell;
 use App\Support\SimpleXlsxWriter;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -232,14 +233,14 @@ class ReportController extends Controller
                 return;
             }
 
-            fputcsv($out, ['Taxpayer', $header['taxpayer'], 'TIN', $header['tin'], 'Software', $header['software']], escape: '');
+            fputcsv($out, ['Taxpayer', CsvCell::safe($header['taxpayer']), 'TIN', CsvCell::safe($header['tin']), 'Software', $header['software']], escape: '');
             fputcsv($out, ['Date', 'Reference', 'Item code', 'Item name', 'Description', 'Unit', 'Qty in', 'Qty out', 'Unit price', 'Amount'], escape: '');
 
             $query->chunk(500, function ($moves) use ($out, $costs): void {
                 foreach ($moves as $move) {
                     $line = $this->reports->bookLine($move);
                     fputcsv($out, [
-                        $line['date'], $line['reference'], $line['item_code'], $line['item_name'], $line['description'], $line['unit'],
+                        $line['date'], CsvCell::safe($line['reference']), CsvCell::safe($line['item_code']), CsvCell::safe($line['item_name']), CsvCell::safe($line['description']), CsvCell::safe($line['unit']),
                         $line['qty_in'] ?? '', $line['qty_out'] ?? '', $costs ? $line['unit_price'] : '', $costs ? $line['amount'] : '',
                     ], escape: '');
                 }

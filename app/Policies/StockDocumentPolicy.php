@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Inventory\Enums\DocumentType;
 use App\Models\StockDocument;
 use App\Models\User;
 use Illuminate\Auth\Access\Response;
@@ -47,8 +48,13 @@ class StockDocumentPolicy
         return $this->post($actor, $document);
     }
 
+    /** Production documents are corrected on the production order (return, re-issue), never reversed on their own. */
     public function reverse(User $actor, StockDocument $document): bool
     {
+        if (in_array($document->doc_type, [DocumentType::ProductionIssue, DocumentType::ProductionReturn, DocumentType::ProductionOutput], true)) {
+            return false;
+        }
+
         return $this->post($actor, $document);
     }
 

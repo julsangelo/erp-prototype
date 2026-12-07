@@ -132,7 +132,9 @@ class ApprovalController extends Controller
             ->where('company_id', Company::current()->id)
             ->where('status', CountStatus::ForApproval)
             ->when(! $user->hasPermission('inventory.counts.approve'), fn (Builder $query) => $query->whereRaw('1 = 0'))
-            ->where(fn (Builder $query) => $query->whereNull('created_by')->orWhere('created_by', '!=', $user->id));
+            ->where(fn (Builder $query) => $query->whereNull('created_by')->orWhere('created_by', '!=', $user->id))
+            ->where(fn (Builder $query) => $query->whereNull('submitted_by')->orWhere('submitted_by', '!=', $user->id))
+            ->whereDoesntHave('lines', fn (Builder $lines) => $lines->where('counted_by', $user->id));
     }
 
     /** Signed value of a document at current costs (gains/receipts positive, losses negative). */

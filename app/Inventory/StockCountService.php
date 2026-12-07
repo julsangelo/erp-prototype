@@ -217,13 +217,23 @@ class StockCountService
     /** @throws AuthorizationException */
     public function assertCanApprove(StockCount $count, User $user): void
     {
-        if (! $user->hasPermission('inventory.counts.approve')) {
-            throw new AuthorizationException('You do not have permission to approve stock counts.');
-        }
+        $reason = $this->approvalBlock($count, $user);
 
-        if ($count->created_by === $user->id) {
-            throw new AuthorizationException('The person who created this count cannot approve it.');
+        if ($reason !== null) {
+            throw new AuthorizationException($reason);
         }
+    }
+
+    /** Segregation of duties: the creator, the submitter and anyone who entered counts cannot approve. */
+    public function approvalBlock(StockCount $count, User $user): ?string
+    {
+        return match (true) {
+            ! $user->hasPermission('inventory.counts.approve') => 'You do not have permission to approve stock counts.',
+            $count->created_by === $user->id => 'The person who created this count cannot approve it.',
+            $count->submitted_by === $user->id => 'The person who submitted this count cannot approve it.',
+            $count->lines()->where('counted_by', $user->id)->exists() => 'A person who entered counts on this stock count cannot approve it.',
+            default => null,
+        };
     }
 
     /**
@@ -238,6 +248,12 @@ class StockCountService
 
         return DB::transaction(function () use ($count, $user, $idempotencyKey): StockCount {
             $count = $this->lock($count);
+            $this->assertCanApprove($count, $user);
+
+            // A double click: the same approver re-sending an approval that already went through.
+            if ($count->status === CountStatus::Posted && $count->approved_by === $user->id) {
+                return $count;
+            }
 
             if ($count->status !== CountStatus::ForApproval) {
                 throw new DocumentStateException("{$count->number} is {$count->status->label()} and cannot be approved.");
