@@ -15,12 +15,14 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
  * @property int $company_id
+ * @property int|null $family_id
  * @property string $sku
  * @property string $name
  * @property string|null $description
@@ -58,9 +60,11 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property-read Collection<int, ReorderRule> $reorderRules
  * @property-read Collection<int, StockBalance> $balances
  * @property-read ItemValuation|null $valuation
+ * @property-read ItemFamily|null $family
+ * @property-read Collection<int, ItemAttributeValue> $attributeValues
  */
 #[Fillable([
-    'company_id', 'sku', 'name', 'description', 'type', 'item_class', 'category_id', 'base_uom_id', 'purchase_uom_id',
+    'company_id', 'family_id', 'sku', 'name', 'description', 'type', 'item_class', 'category_id', 'base_uom_id', 'purchase_uom_id',
     'sales_uom_id', 'tracking', 'has_expiry', 'shelf_life_days', 'expiry_alert_days', 'removal_strategy',
     'costing_method', 'standard_cost', 'is_purchasable', 'is_sellable', 'is_manufactured', 'qc_required', 'barcode',
     'status',
@@ -92,6 +96,34 @@ class Item extends Model
     public function label(): string
     {
         return "{$this->sku} · {$this->name}";
+    }
+
+    /** @return BelongsTo<ItemFamily, $this> */
+    public function family(): BelongsTo
+    {
+        return $this->belongsTo(ItemFamily::class, 'family_id');
+    }
+
+    /** @return BelongsToMany<ItemAttributeValue, $this> */
+    public function attributeValues(): BelongsToMany
+    {
+        return $this->belongsToMany(ItemAttributeValue::class, 'item_variant_values', 'item_id', 'attribute_value_id');
+    }
+
+    /**
+     * Values in attribute order, e.g. "320 g / Bottle"; null for items outside a family.
+     * Needs attributeValues.itemAttribute loaded to avoid per-row queries.
+     */
+    public function variantLabel(): ?string
+    {
+        if ($this->family_id === null) {
+            return null;
+        }
+
+        return $this->attributeValues
+            ->sortBy(fn (ItemAttributeValue $value): array => [$value->itemAttribute->position, $value->itemAttribute->id])
+            ->map(fn (ItemAttributeValue $value): string => $value->value)
+            ->implode(' / ') ?: null;
     }
 
     /** @return BelongsTo<ItemCategory, $this> */
@@ -149,6 +181,7 @@ class Item extends Model
             'company_id' => 'integer',
             'type' => ItemType::class,
             'item_class' => ItemClass::class,
+            'family_id' => 'integer',
             'category_id' => 'integer',
             'base_uom_id' => 'integer',
             'purchase_uom_id' => 'integer',

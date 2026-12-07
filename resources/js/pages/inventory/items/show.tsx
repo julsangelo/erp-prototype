@@ -28,6 +28,7 @@ import AppLayout from '@/layouts/app-layout';
 import { money, qty } from '@/lib/inventory-format';
 import { useCan, useFeature } from '@/lib/permissions';
 import { show as showDocument } from '@/routes/inventory/documents';
+import { show as showFamily } from '@/routes/inventory/families';
 import { archive, index, store, update } from '@/routes/inventory/items';
 import {
     create as createBom,
@@ -133,6 +134,7 @@ export default function ItemShowPage({
     reorderRule,
     stockCard,
     bom,
+    family,
 }: ItemShow) {
     const can = useCan();
     const hasFeature = useFeature();
@@ -263,6 +265,19 @@ export default function ItemShowPage({
                         item ? (
                             <>
                                 <span className="font-mono">{item.sku}</span>
+                                {family && (
+                                    <span className="ml-2">
+                                        Variant of{' '}
+                                        <Link
+                                            href={showFamily(family.id).url}
+                                            className="underline"
+                                        >
+                                            {family.name}
+                                        </Link>
+                                        {family.variant_label &&
+                                            ' · ' + family.variant_label}
+                                    </span>
+                                )}
                                 {item.status !== 'active' && (
                                     <StatusBadge tone="muted" className="ml-2">
                                         Archived
