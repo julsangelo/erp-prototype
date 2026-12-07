@@ -5,7 +5,11 @@ import { index as requests } from '@/routes/purchasing/requests';
 import { edit as purchasingSettings } from '@/routes/purchasing/settings';
 import { index as suppliers } from '@/routes/purchasing/suppliers';
 
-export type PurchasingNavIcon = 'requests' | 'orders' | 'suppliers' | 'approvals';
+export type PurchasingNavIcon =
+    | 'requests'
+    | 'orders'
+    | 'suppliers'
+    | 'approvals';
 
 export const purchasingNavItems: NavItem[] = [
     {
