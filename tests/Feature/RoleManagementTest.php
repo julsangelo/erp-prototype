@@ -146,4 +146,50 @@ class RoleManagementTest extends TestCase
 
         $this->assertFalse(Role::forKey('admin')->permissions()->where('key', 'users.manage')->exists());
     }
+
+    public function test_an_empty_permission_list_cannot_lock_out_the_only_admin(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->admin()->create();
+
+        $this->actingAs($admin)->put(route('roles.update', Role::forKey('admin')), ['name' => 'Administrator', 'permissions' => []])
+            ->assertSessionHasErrors('permissions');
+
+        $this->get(route('roles.index'))->assertOk();
+    }
+
+    public function test_the_only_remaining_manager_role_is_protected_when_its_other_holders_are_inactive(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $peopleOps = Role::create(['key' => 'people_ops', 'name' => 'People Ops', 'is_system' => false]);
+        $peopleOps->permissions()->attach(Permission::query()->where('key', 'users.manage')->value('id'));
+        User::factory()->create(['role_id' => $peopleOps->id, 'status' => UserStatus::Inactive]);
+
+        $this->actingAs($admin)->put(route('roles.update', Role::forKey('admin')), ['name' => 'Administrator', 'permissions' => ['inventory.items.view']])
+            ->assertSessionHasErrors('permissions');
+    }
+
+    public function test_two_admins_sharing_the_role_cannot_strip_users_manage_from_it(): void
+    {
+        $self = User::factory()->admin()->create();
+        $other = User::factory()->admin()->create();
+
+        $this->actingAs($self)->put(route('roles.update', Role::forKey('admin')), ['name' => 'Administrator', 'permissions' => ['inventory.items.view']])
+            ->assertSessionHasErrors('permissions');
+
+        // The role is the only source of users.manage, so removing it would lock every admin out.
+        $this->assertTrue($self->fresh()?->hasPermission('users.manage'));
+        $this->assertTrue($other->fresh()?->hasPermission('users.manage'));
+    }
+
+    public function test_renaming_the_admin_role_keeps_its_permissions(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $keys = Role::forKey('admin')->permissions()->pluck('key')->sort()->values()->all();
+
+        $this->actingAs($admin)->put(route('roles.update', Role::forKey('admin')), ['name' => 'Super Admin', 'permissions' => $keys])
+            ->assertSessionHasNoErrors()->assertRedirectToRoute('roles.index');
+
+        $this->assertSame($keys, Role::forKey('admin')->permissions()->pluck('key')->sort()->values()->all());
+    }
 }

@@ -2,11 +2,13 @@
 
 namespace App\Models;
 
+use App\Support\AppendOnlyQueryBuilder;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\Query\Builder;
 use LogicException;
 
 /**
@@ -41,6 +43,13 @@ class ActivityLog extends Model
     public function subject(): MorphTo
     {
         return $this->morphTo();
+    }
+
+    protected function newBaseQueryBuilder(): Builder
+    {
+        $connection = $this->getConnection();
+
+        return new AppendOnlyQueryBuilder($connection, $connection->getQueryGrammar(), $connection->getPostProcessor());
     }
 
     protected static function booted(): void
