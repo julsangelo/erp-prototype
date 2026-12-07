@@ -76,12 +76,16 @@ class PermissionsTest extends TestCase
     {
         $this->withoutVite();
 
-        $this->actingAs(User::factory()->admin()->create())->get(route('home'))->assertRedirectToRoute('users.index');
+        $this->actingAs(User::factory()->admin()->create())->get(route('home'))->assertRedirectToRoute('inventory.overview');
+        $this->actingAs(User::factory()->create())->get(route('home'))->assertRedirectToRoute('inventory.overview');
+
+        $usersOnly = User::factory()->create(['role_id' => $this->roleWith(['users.manage'])->id]);
+        $this->actingAs($usersOnly)->get(route('home'))->assertRedirectToRoute('users.index');
 
         $settingsOnly = User::factory()->create(['role_id' => $this->roleWith(['inventory.settings.manage'])->id]);
         $this->actingAs($settingsOnly)->get(route('home'))->assertRedirectToRoute('inventory.settings.edit');
 
-        $this->actingAs(User::factory()->create())->get(route('home'))
+        $this->actingAs(User::factory()->create(['role_id' => $this->roleWith([])->id]))->get(route('home'))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->component('welcome'));
     }
@@ -145,7 +149,7 @@ class PermissionsTest extends TestCase
         $this->withoutVite();
         $user = User::factory()->withRole('accountant')->create();
 
-        $this->actingAs($user)->get(route('home'))->assertInertia(fn (AssertableInertia $page) => $page
+        $this->actingAs($user)->get(route('inventory.overview'))->assertInertia(fn (AssertableInertia $page) => $page
             ->where('auth.user', ['id' => $user->id, 'name' => $user->name, 'email' => $user->email])
             ->where('auth.permissions', $user->permissionKeys())
             ->has('features', count(Feature::cases()))

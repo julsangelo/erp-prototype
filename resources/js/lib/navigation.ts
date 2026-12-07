@@ -1,5 +1,9 @@
 import { index as activity } from '@/routes/activity';
+import { overview } from '@/routes/inventory';
+import { index as documents } from '@/routes/inventory/documents';
+import { index as items } from '@/routes/inventory/items';
 import { edit as inventorySettings } from '@/routes/inventory/settings';
+import { index as stock } from '@/routes/inventory/stock';
 import { index as roles } from '@/routes/roles';
 import { index as users } from '@/routes/users';
 import type { FeatureKey } from '@/types/inventory';
@@ -47,6 +51,38 @@ export const navGroups: NavGroup[] = [
 // Later phases append entries here (Overview, Items, Stock on hand, Stock
 // documents, Stock counts, Bills of materials, Production orders, ...).
 export const navItems: NavItem[] = [
+    {
+        key: 'inventory-overview',
+        label: 'Overview',
+        group: 'Inventory',
+        href: () => overview().url,
+        icon: 'overview',
+        permission: 'inventory.items.view',
+    },
+    {
+        key: 'inventory-items',
+        label: 'Items',
+        group: 'Inventory',
+        href: () => items().url,
+        icon: 'items',
+        permission: 'inventory.items.view',
+    },
+    {
+        key: 'inventory-stock',
+        label: 'Stock on hand',
+        group: 'Inventory',
+        href: () => stock().url,
+        icon: 'stock',
+        permission: 'inventory.items.view',
+    },
+    {
+        key: 'inventory-documents',
+        label: 'Stock documents',
+        group: 'Inventory',
+        href: () => documents().url,
+        icon: 'documents',
+        permission: 'inventory.items.view',
+    },
     {
         key: 'inventory-settings',
         label: 'Inventory settings',
