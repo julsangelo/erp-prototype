@@ -14,8 +14,8 @@ class LegacyRoleMigrationTest extends TestCase
 
     public function test_legacy_roles_are_mapped_forward_and_admins_are_restored_on_rollback(): void
     {
-        // Step back to the schema that still has users.role: drop activity log, settings, role_id.
-        Artisan::call('migrate:rollback', ['--step' => 3]);
+        // Step back to the schema that still has users.role: roll back role_id and every later migration.
+        Artisan::call('migrate:rollback', ['--step' => $this->stepsBackToLegacyRole()]);
         $this->assertTrue(Schema::hasColumn('users', 'role'));
         $this->assertFalse(Schema::hasColumn('users', 'role_id'));
 
@@ -36,7 +36,7 @@ class LegacyRoleMigrationTest extends TestCase
         $this->assertSame('viewer', $roleOf('owner'));
         $this->assertSame(0, DB::table('users')->whereNull('role_id')->count());
 
-        Artisan::call('migrate:rollback', ['--step' => 3]);
+        Artisan::call('migrate:rollback', ['--step' => $this->stepsBackToLegacyRole()]);
 
         $this->assertFalse(Schema::hasColumn('users', 'role_id'));
         $this->assertSame(
@@ -46,5 +46,15 @@ class LegacyRoleMigrationTest extends TestCase
 
         Artisan::call('migrate');
         $this->assertTrue(Schema::hasColumn('users', 'role_id'));
+    }
+
+    /**
+     * Number of migrations from the users.role → role_id migration onwards (later modules add more).
+     */
+    private function stepsBackToLegacyRole(): int
+    {
+        $files = glob(database_path('migrations/*.php')) ?: [];
+
+        return count(array_filter($files, fn (string $file): bool => strcmp(basename($file), '2026_12_07_000003') >= 0));
     }
 }
