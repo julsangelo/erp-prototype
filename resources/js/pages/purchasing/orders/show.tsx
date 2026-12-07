@@ -35,12 +35,17 @@ import {
 import AppLayout from '@/layouts/app-layout';
 import { documentStatusTones } from '@/lib/inventory-format';
 import { useCan } from '@/lib/permissions';
+import { returnTones } from '@/lib/vendor-returns';
 import { cn } from '@/lib/utils';
 import { show as documentShow } from '@/routes/inventory/documents';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
 import { create as createInvoice } from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
+import {
+    create as returnCreate,
+    show as returnShow,
+} from '@/routes/purchasing/returns';
 import { show as requestShow } from '@/routes/purchasing/requests';
 import { show as supplierShow } from '@/routes/purchasing/suppliers';
 import type { PurchaseOrderShowProps } from '@/types/purchase-orders';
@@ -69,6 +74,7 @@ export default function PurchaseOrderShow({
     revisions,
     activity,
     receiving,
+    returns,
     can,
 }: PurchaseOrderShowProps) {
     const { purchasing } = usePage().props;
@@ -179,6 +185,13 @@ export default function PurchaseOrderShow({
                                 </Link>
                             </Button>
                         )}
+                    {returns.can_create && (
+                        <Button asChild variant="outline" size="sm">
+                            <Link href={returnCreate(order.id).url}>
+                                Return to vendor
+                            </Link>
+                        </Button>
+                    )}
                     {can.amend && (
                         <Button asChild size="sm">
                             <Link href={edit(order.id).url}>
@@ -604,6 +617,38 @@ export default function PurchaseOrderShow({
                     </Table>
                 </div>
             </section>
+
+            {returns.items.length > 0 && (
+                <section
+                    aria-labelledby="po-returns"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2 id="po-returns" className="text-[15px] font-semibold">
+                        Returns to vendor
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {returns.items.map((item) => (
+                            <li
+                                key={item.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={returnShow(item.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {item.number}
+                                </Link>
+                                <StatusBadge tone={returnTones[item.status]}>
+                                    {item.status_label}
+                                </StatusBadge>
+                                <span className="text-muted-foreground">
+                                    {item.settlement_label}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             {(receiving.receipts.length > 0 ||
                 receiving.deliveries.length > 0 ||

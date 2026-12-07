@@ -12,6 +12,7 @@ use App\Http\Controllers\Purchasing\ReceivingController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierInvoiceController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
+use App\Http\Controllers\Purchasing\VendorReturnController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -77,3 +78,12 @@ Route::get('purchasing/exceptions', [MatchingExceptionController::class, 'index'
 Route::get('purchasing/debit-memos', [DebitMemoController::class, 'index'])->name('purchasing.debit-memos.index');
 Route::get('purchasing/debit-memos/{debitMemo}', [DebitMemoController::class, 'show'])->name('purchasing.debit-memos.show');
 Route::post('purchasing/debit-memos/{debitMemo}/post', [DebitMemoController::class, 'post'])->name('purchasing.debit-memos.post');
+
+Route::get('purchasing/returns', [VendorReturnController::class, 'index'])->name('purchasing.returns.index');
+Route::get('purchasing/orders/{order}/returns/create', [VendorReturnController::class, 'create'])->name('purchasing.returns.create');
+Route::post('purchasing/orders/{order}/returns', [VendorReturnController::class, 'store'])->name('purchasing.returns.store');
+Route::get('purchasing/returns/{vendorReturn}', [VendorReturnController::class, 'show'])->name('purchasing.returns.show');
+Route::post('purchasing/returns/{vendorReturn}/submit', [VendorReturnController::class, 'submit'])->name('purchasing.returns.submit');
+Route::post('purchasing/returns/{vendorReturn}/ship', [VendorReturnController::class, 'ship'])->name('purchasing.returns.ship');
+Route::post('purchasing/returns/{vendorReturn}/cancel', [VendorReturnController::class, 'cancel'])->name('purchasing.returns.cancel');
+Route::post('purchasing/returns/{vendorReturn}/refunded', [VendorReturnController::class, 'refunded'])->name('purchasing.returns.refunded');

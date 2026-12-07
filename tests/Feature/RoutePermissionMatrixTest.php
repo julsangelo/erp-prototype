@@ -112,6 +112,7 @@ class RoutePermissionMatrixTest extends TestCase
      */
     private const array EXTRA_KEYS = [
         'inventory.opening-balances.post' => ['inventory.documents.create'],
+        'purchasing.returns.ship' => ['inventory.documents.post'],
     ];
 
     /** Routes any signed-in user may open; they do their own routing by permission. */

@@ -94,6 +94,8 @@ class DebitMemoService
                 $this->journal->record($memo, $date, $settings->account('ap'), $settings->account('input_vat'), $this->peso($memo->vat_amount, $memo->fx_rate), $text);
             }
 
+            app(VendorReturnService::class)->memoPosted($memo);
+
             ActivityLogger::record('debit_memo.posted', $memo, "Posted debit memo {$memo->number}.", [
                 'before' => ['status' => DebitMemoStatus::Draft->value],
                 'after' => ['status' => DebitMemoStatus::Posted->value],

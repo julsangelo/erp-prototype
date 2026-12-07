@@ -1,4 +1,5 @@
 import type { Paginator } from '@/types/inventory';
+import type { OrderReturns } from '@/types/vendor-returns';
 
 export type PurchaseOrderStatus =
     | 'draft'
@@ -172,6 +173,7 @@ export type PurchaseOrderShowProps = {
     }[];
     activity: { at: string | null; user: string; description: string }[];
     receiving: PurchaseOrderReceiving;
+    returns: OrderReturns;
     can: {
         update: boolean;
         submit: boolean;

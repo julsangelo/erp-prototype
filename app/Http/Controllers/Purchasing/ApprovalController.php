@@ -23,7 +23,7 @@ class ApprovalController extends Controller
 {
     public function index(Request $request, ApprovalInbox $inbox, ApprovalRegistry $registry, ApprovalService $approvals): Response
     {
-        Gate::allowIf(Gate::any(['purchasing.requests.approve', 'purchasing.orders.approve']));
+        Gate::allowIf(Gate::any(['purchasing.requests.approve', 'purchasing.orders.approve', 'purchasing.returns.manage']));
 
         $user = $request->user();
         abort_unless($user instanceof User, 403);
