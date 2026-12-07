@@ -307,6 +307,12 @@ export type PurchaseOrderReceiving = {
         line_count: number;
         is_reversal: boolean;
         reversed: boolean;
+        over_receipt:
+            | 'for_approval'
+            | 'approved'
+            | 'rejected'
+            | 'cancelled'
+            | null;
     }[];
     deliveries: {
         id: number;

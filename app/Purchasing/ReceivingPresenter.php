@@ -13,6 +13,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseReceipt;
 use App\Models\PurchasingSetting;
+use App\Models\ReceiptApproval;
 use App\Models\ServiceAcceptance;
 use App\Models\StockDocument;
 use App\Models\Uom;
@@ -208,6 +209,13 @@ class ReceivingPresenter
     /** @return list<array<string, mixed>> */
     private function receipts(PurchaseOrder $order): array
     {
+        /** @var array<int, string> $overReceipts latest over-receipt approval status per receipt draft */
+        $overReceipts = [];
+
+        foreach (ReceiptApproval::query()->where('purchase_order_id', $order->id)->orderBy('id')->get() as $approval) {
+            $overReceipts[$approval->stock_document_id] = $approval->status->value;
+        }
+
         return array_values(StockDocument::query()
             ->withCount('lines')
             ->where('source_type', $order->getMorphClass())
@@ -219,6 +227,7 @@ class ReceivingPresenter
             ->map(fn (StockDocument $document): array => [
                 'id' => $document->id,
                 'number' => $document->number,
+                'over_receipt' => $overReceipts[$document->id] ?? null,
                 'status' => $document->status->value,
                 'status_label' => $document->status->label(),
                 'posting_date' => $document->posting_date->toDateString(),

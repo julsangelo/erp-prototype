@@ -52,26 +52,46 @@ class PurchaseOrderProgress
      */
     public function assertWithinTolerance(PurchaseOrderLine $line, BigDecimal $received, string $field): void
     {
+        $breach = $this->toleranceBreach($line, $received);
+
+        if ($breach !== null) {
+            throw new DocumentStateException($breach, $field);
+        }
+    }
+
+    /** Message when the cumulative received qty is beyond the over-receipt tolerance, null when it is within. */
+    public function toleranceBreach(PurchaseOrderLine $line, BigDecimal $received): ?string
+    {
         $ordered = BigDecimal::of($line->qty_ordered);
 
         if ($ordered->isZero() || $received->isLessThanOrEqualTo($ordered)) {
-            return;
+            return null;
         }
 
         $tolerance = BigDecimal::of(InventorySetting::current()->over_receipt_tolerance_pct);
         $limit = $ordered->multipliedBy($tolerance->plus(100))->dividedBy(100, 8, RoundingMode::HalfUp);
 
         if ($received->isLessThanOrEqualTo($limit)) {
-            return;
+            return null;
         }
 
-        $over = $received->minus($ordered)->multipliedBy(100)->dividedBy($ordered, 2, RoundingMode::HalfUp);
-
-        throw new DocumentStateException(sprintf(
+        return sprintf(
             'Received qty is %s%% over the purchase order (tolerance %s%%).',
-            $over->strippedOfTrailingZeros(),
+            $this->overPct($line, $received),
             $tolerance->strippedOfTrailingZeros(),
-        ), $field);
+        );
+    }
+
+    /** How far above the ordered qty a cumulative received qty is, in % (2 dp, trailing zeros stripped). */
+    public function overPct(PurchaseOrderLine $line, BigDecimal $received): string
+    {
+        $ordered = BigDecimal::of($line->qty_ordered);
+
+        if ($ordered->isZero()) {
+            return '0';
+        }
+
+        return (string) $received->minus($ordered)->multipliedBy(100)->dividedBy($ordered, 2, RoundingMode::HalfUp)->strippedOfTrailingZeros();
     }
 
     /**

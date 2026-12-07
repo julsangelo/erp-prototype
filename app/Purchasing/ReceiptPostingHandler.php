@@ -4,19 +4,15 @@ namespace App\Purchasing;
 
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Exceptions\DocumentStateException;
-use App\Inventory\UomConverter;
-use App\Models\Item;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\StockDocument;
 use App\Models\StockDocumentLine;
-use App\Models\Uom;
 use App\Models\VendorReturn;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\VendorReturnStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
-use Brick\Math\RoundingMode;
 
 /**
  * Keeps purchase order received qty in step with posted goods receipts. Runs inside Inventory's posting
@@ -27,8 +23,9 @@ use Brick\Math\RoundingMode;
 class ReceiptPostingHandler
 {
     public function __construct(
-        private readonly UomConverter $converter,
+        private readonly ReceiptPricing $pricing,
         private readonly PurchaseOrderProgress $progress,
+        private readonly ReceiptApprovalService $approvals,
     ) {}
 
     /** A goods receipt was posted: add each PO-linked line's qty to the order line's received qty. */
@@ -99,7 +96,7 @@ class ReceiptPostingHandler
                 throw new DocumentStateException("Line {$line->line_no} does not match line {$orderLine->line_no} of {$order->number}.", "{$field}.item_id");
             }
 
-            $qty = $this->inOrderUnit($line, $orderLine);
+            $qty = $this->pricing->qtyInOrderUnit($line, $orderLine);
             $received = BigDecimal::of($orderLine->qty_received);
 
             if ($reversal) {
@@ -114,8 +111,13 @@ class ReceiptPostingHandler
                 }
             } else {
                 $this->progress->assertReceivable($order);
-                $this->progress->assertWithinTolerance($orderLine, $received->plus($qty), "{$field}.qty");
                 $received = $received->plus($qty);
+                $breach = $this->progress->toleranceBreach($orderLine, $received);
+
+                // Over the tolerance only with an approved over-receipt that covers this cumulative qty.
+                if ($breach !== null && ! $this->approvals->covers($document, $orderLine->id, $received)) {
+                    throw new DocumentStateException($breach.' '.$this->approvals->hint($document, $order), "{$field}.qty");
+                }
             }
 
             $orderLine->qty_received = (string) $received->toScale(4);
@@ -146,21 +148,6 @@ class ReceiptPostingHandler
                 ],
             );
         }
-    }
-
-    /**
-     * The receipt line's qty in the purchase order line's unit (4 dp), via the base qty when the units differ.
-     */
-    private function inOrderUnit(StockDocumentLine $line, PurchaseOrderLine $orderLine): BigDecimal
-    {
-        if ($orderLine->uom_id === null || $orderLine->uom_id === $line->uom_id) {
-            return BigDecimal::of($line->qty);
-        }
-
-        $item = Item::query()->with('baseUom')->findOrFail($line->item_id);
-        $factor = $this->converter->factor($item, Uom::query()->findOrFail($orderLine->uom_id));
-
-        return BigDecimal::of($line->qty_base)->dividedBy($factor, 4, RoundingMode::HalfUp);
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Purchasing;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\PurchaseOrder;
+use App\Models\ReceiptApproval;
 use App\Models\User;
 use App\Purchasing\ReceivingPresenter;
 use App\Purchasing\ReceivingService;
@@ -102,6 +103,12 @@ class ReceivingController extends Controller
             'notes' => $this->stringOrNull($validated['notes'] ?? null),
             'lines' => $lines,
         ], $post ? (string) $validated['idempotency_key'] : null);
+
+        if (ReceiptApproval::query()->where('stock_document_id', $document->id)->exists()) {
+            Inertia::flash('message', 'Over-receipt sent for approval.');
+
+            return to_route($post ? 'purchasing.orders.show' : 'inventory.documents.show', $post ? $order : $document);
+        }
 
         if ($post) {
             Inertia::flash('message', "Goods receipt {$document->number} posted; {$order->number} is updated.");

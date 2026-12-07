@@ -5,6 +5,7 @@ namespace App\Approvals;
 use App\Models\ApprovalStep;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequest;
+use App\Models\ReceiptApproval;
 use App\Models\VendorReturn;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use Illuminate\Container\Attributes\Singleton;
@@ -28,6 +29,7 @@ class ApprovalRegistry
         'purchase_request' => PurchaseRequest::class,
         'purchase_order' => PurchaseOrder::class,
         'vendor_return' => VendorReturn::class,
+        'over_receipt' => ReceiptApproval::class,
     ];
 
     /** @var array<string, class-string<Model&Approvable>> */

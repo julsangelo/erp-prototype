@@ -7,6 +7,7 @@ use App\Inventory\UomConverter;
 use App\Models\Item;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\StockDocumentLine;
 use App\Models\Uom;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -47,6 +48,21 @@ class ReceiptPricing
         }
 
         return (string) $price->toScale(6, RoundingMode::HalfUp);
+    }
+
+    /**
+     * The receipt line's qty in the purchase order line's unit (4 dp), via the base qty when the units differ.
+     */
+    public function qtyInOrderUnit(StockDocumentLine $line, PurchaseOrderLine $orderLine): BigDecimal
+    {
+        if ($orderLine->uom_id === null || $orderLine->uom_id === $line->uom_id) {
+            return BigDecimal::of($line->qty);
+        }
+
+        $item = Item::query()->with('baseUom')->findOrFail($line->item_id);
+        $factor = $this->converter->factor($item, Uom::query()->findOrFail($orderLine->uom_id));
+
+        return BigDecimal::of($line->qty_base)->dividedBy($factor, 4, RoundingMode::HalfUp);
     }
 
     /** Value (4 dp) of a qty in the purchase order line's unit. */
