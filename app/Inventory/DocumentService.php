@@ -31,7 +31,11 @@ use Illuminate\Support\Facades\DB;
 /**
  * Document lifecycle: draft → (for approval) → posted | in transit → posted; draft/for approval → cancelled.
  *
- * @phpstan-type LineInput array{id?: int|null, item_id: int, qty: string, uom_id: int, direction?: string|null, from_location_id?: int|null, to_location_id?: int|null, lot_id?: int|null, lot_no?: string|null, expiry_date?: string|null, serial_no?: string|null, unit_cost?: string|null, notes?: string|null}
+ * Line `id` (update only) names an existing line of the same document; `purchase_order_line_id` links a line to a
+ * Purchasing PO line (see PurchaseOrderLink). Callers inside the application (Purchasing) may pass the link; the
+ * HTTP request never does, so an Inventory-UI edit carries the link over from the line with the same id.
+ *
+ * @phpstan-type LineInput array{id?: int|null, item_id: int, qty: string, uom_id: int, direction?: string|null, from_location_id?: int|null, to_location_id?: int|null, lot_id?: int|null, lot_no?: string|null, expiry_date?: string|null, serial_no?: string|null, unit_cost?: string|null, notes?: string|null, purchase_order_line_id?: int|null}
  * @phpstan-type DocumentInput array{doc_type?: string, posting_date: string, reference?: string|null, partner_name?: string|null, reason_code_id?: int|null, from_location_id?: int|null, to_location_id?: int|null, notes?: string|null, lines: list<LineInput>}
  */
 class DocumentService
@@ -41,9 +45,13 @@ class DocumentService
         private readonly DocumentNumberer $numberer,
         private readonly PostingService $posting,
         private readonly LineRules $lineRules,
+        private readonly PurchaseOrderLink $purchaseOrderLink,
     ) {}
 
     /**
+     * Create a draft. Purchasing creates vendor returns here (DocumentType::VendorReturn, source = its model) and
+     * then posts them with PostingService::post.
+     *
      * @param  DocumentInput  $data
      */
     public function createDraft(User $user, DocumentType $type, array $data, ?Model $source = null): StockDocument
@@ -270,6 +278,12 @@ class DocumentService
             throw new StockRuleException('Add at least one line.', 'lines');
         }
 
+        $linked = $this->purchaseOrderLink->enabled();
+        // PO links of the lines being replaced, keyed by line id: only lines of THIS document can pass theirs on.
+        $existingLinks = $linked
+            ? StockDocumentLine::query()->where('document_id', $document->id)->pluck(PurchaseOrderLink::COLUMN, 'id')->all()
+            : [];
+
         StockDocumentLine::query()->where('document_id', $document->id)->delete();
         $type = $document->doc_type;
 
@@ -305,10 +319,17 @@ class DocumentService
                 'lot_no' => $lot->lot_no ?? $this->text($input['lot_no'] ?? null),
                 'expiry_date' => $lot?->expiry_date?->toDateString() ?? $this->text($input['expiry_date'] ?? null),
                 'serial_no' => $this->text($input['serial_no'] ?? null),
-                'unit_cost' => $type->takesUnitCost() ? $this->text($input['unit_cost'] ?? null) : null,
+                'unit_cost' => $type->recordsLineCost() ? $this->text($input['unit_cost'] ?? null) : null,
                 'notes' => $this->text($input['notes'] ?? null),
             ]);
             $line->document_id = $document->id;
+
+            if ($linked) {
+                $line->setAttribute(PurchaseOrderLink::COLUMN, array_key_exists(PurchaseOrderLink::COLUMN, $input)
+                    ? $this->purchaseOrderLink->value($input[PurchaseOrderLink::COLUMN])
+                    : $this->purchaseOrderLink->value($existingLinks[$input['id'] ?? 0] ?? null));
+            }
+
             $line->save();
         }
     }
