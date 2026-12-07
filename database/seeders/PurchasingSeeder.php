@@ -50,6 +50,10 @@ class PurchasingSeeder extends Seeder
         }
 
         $this->demoUsers();
+
+        if (app()->environment('local')) {
+            $this->call(PurchasingDemoDocumentsSeeder::class);
+        }
     }
 
     /** @return list<array<string, mixed>> */
