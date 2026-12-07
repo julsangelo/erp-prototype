@@ -96,6 +96,21 @@ class VendorReturnTest extends TestCase
         $this->assertSame('10.000000', $this->valuation($item)->average_cost);
     }
 
+    public function test_a_standard_cost_item_leaves_at_standard_and_the_difference_goes_to_ppv(): void
+    {
+        $item = Item::factory()->create(['costing_method' => 'standard', 'standard_cost' => '10']);
+        $this->receive($item, '10', '12');
+
+        $return = $this->postDocument($this->vendorReturn($item, '4', '12'));
+
+        $this->assertSame([
+            ['2110', '1150', '40.0000'],
+            ['2110', '5180', '8.0000'],
+        ], $this->journalOf($return));
+        $this->assertJournalBalances($return, grni: '48.0000', inventory: '40.0000', ppv: '-8.0000');
+        $this->assertSame('10.000000', $this->valuation($item)->average_cost);
+    }
+
     public function test_a_blank_return_cost_uses_the_valuation_cost_and_writes_no_variance(): void
     {
         $item = Item::factory()->create();

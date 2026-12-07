@@ -542,9 +542,13 @@ class ReceiptRevaluationService
             return;
         }
 
-        foreach ($plan['layers'] as $layer) {
-            $layer->unit_cost = $plan['row']['new_unit_cost'];
-            $layer->save();
+        // A negative cost is only reachable when the receipt is fully consumed (preview refuses it otherwise):
+        // the whole amount then goes to WIP/COGS/other and the spent layers keep their historical cost.
+        if (! BigDecimal::of($plan['row']['new_unit_cost'])->isNegative()) {
+            foreach ($plan['layers'] as $layer) {
+                $layer->unit_cost = $plan['row']['new_unit_cost'];
+                $layer->save();
+            }
         }
 
         if ($inventory->isZero() || $plan['valuation'] === null) {

@@ -1002,7 +1002,7 @@ class PostingService
 
         $inventory = $this->accounts->code($item, AccountRole::Inventory);
         $grni = $this->accounts->code($item, AccountRole::Grni);
-        $ppv = $this->accounts->code($item, AccountRole::Ppv);
+        $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
         $matched = $returnCost->isLessThan($value) ? $returnCost : $value;
         $variance = $returnCost->minus($value);
 

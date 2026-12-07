@@ -187,6 +187,19 @@ class ReceiptRevaluationTest extends TestCase
         $this->postRevaluation([['stock_document_line_id' => $this->lineId($receipt), 'amount' => '-150']]);
     }
 
+    public function test_negative_amount_on_a_fully_consumed_receipt_goes_to_cogs_and_keeps_the_spent_layer_cost(): void
+    {
+        $item = Item::factory()->create();
+        $receipt = $this->receive($item, '10', '10');
+        $this->deliver($item, '10');
+
+        $this->postRevaluation([['stock_document_line_id' => $this->lineId($receipt), 'amount' => '-150']]);
+
+        $this->assertSame('10.000000', CostLayer::query()->where('item_id', $item->id)->value('unit_cost'));
+        $entry = InventoryJournalEntry::query()->where('source_type', self::LC)->sole();
+        $this->assertSame(['2120', '5100', '150.0000'], [$entry->debit_account, $entry->credit_account, $entry->amount]);
+    }
+
     public function test_standard_cost_item_sends_the_whole_amount_to_ppv(): void
     {
         $item = Item::factory()->create(['costing_method' => 'standard', 'standard_cost' => '10']);
