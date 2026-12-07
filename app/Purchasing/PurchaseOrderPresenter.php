@@ -60,6 +60,7 @@ class PurchaseOrderPresenter
         $tolerance = $supplier?->effectiveTolerance($settings);
         $steps = $this->timeline($order);
         $received = $order->lines->contains(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isPositive());
+        $prices = $this->showPrices();
 
         return [
             'order' => [
@@ -98,14 +99,14 @@ class PurchaseOrderPresenter
                         Format::raw($tolerance['price_pct']),
                     ),
                 ],
-                'lines' => $order->lines->map(fn (PurchaseOrderLine $line): array => $this->showLine($order, $line))->values()->all(),
+                'lines' => $order->lines->map(fn (PurchaseOrderLine $line): array => $this->showLine($order, $line, $prices))->values()->all(),
                 'totals' => [
-                    'vatable' => Format::money($order->vatable_amount),
-                    'zero_rated_exempt' => Format::money(BigDecimal::of($order->zero_rated_amount)->plus($order->exempt_amount)),
-                    'vat' => Format::money($order->vat_amount),
-                    'total' => Format::money($order->total),
-                    'ewt' => Format::money($order->ewt_amount),
-                    'net_payable' => Format::money($order->net_payable),
+                    'vatable' => $this->money($order->vatable_amount, $prices),
+                    'zero_rated_exempt' => $this->money(BigDecimal::of($order->zero_rated_amount)->plus($order->exempt_amount), $prices),
+                    'vat' => $this->money($order->vat_amount, $prices),
+                    'total' => $this->money($order->total, $prices),
+                    'ewt' => $this->money($order->ewt_amount, $prices),
+                    'net_payable' => $this->money($order->net_payable, $prices),
                     'ewt_note' => $this->ewtNote($order),
                     'prices_include_vat' => $settings->prices_include_vat,
                     'ewt_enabled' => $settings->ewt_enabled,
@@ -117,10 +118,10 @@ class PurchaseOrderPresenter
             'nextStep' => $this->nextStep($order, $steps),
             'approval' => $steps,
             'rejection' => $this->rejection($order),
-            'pendingAmendment' => $this->pendingAmendment($order),
-            'revisions' => $this->revisions($order),
+            'pendingAmendment' => $this->pendingAmendment($order, $prices),
+            'revisions' => $this->revisions($order, $prices),
             'activity' => $this->activity($order),
-            'can' => $this->abilities($order, $received),
+            'can' => [...$this->abilities($order, $received), 'view_prices' => $prices],
         ];
     }
 
@@ -273,8 +274,19 @@ class PurchaseOrderPresenter
         ];
     }
 
+    /** Who may see unit prices and amounts; everyone else gets null. */
+    private function showPrices(): bool
+    {
+        return Gate::allows('purchasing.prices.view');
+    }
+
+    private function money(BigDecimal|string $value, bool $prices): ?string
+    {
+        return $prices ? Format::money($value) : null;
+    }
+
     /** @return array<string, mixed> */
-    private function showLine(PurchaseOrder $order, PurchaseOrderLine $line): array
+    private function showLine(PurchaseOrder $order, PurchaseOrderLine $line, bool $prices): array
     {
         return [
             'id' => $line->id,
@@ -291,8 +303,8 @@ class PurchaseOrderPresenter
             'deliver_to' => $line->deliverTo === null ? null : $this->locationLabel($line->deliverTo),
             'qty' => $this->qty($line->qty_ordered),
             'unit' => $line->unitLabel(),
-            'unit_price' => Format::number($line->unit_price, $this->priceDecimals($line->unit_price)),
-            'amount' => Format::money($line->amount),
+            'unit_price' => $prices ? Format::number($line->unit_price, $this->priceDecimals($line->unit_price)) : null,
+            'amount' => $this->money($line->amount, $prices),
             'vat_type_label' => $line->vat_type->label(),
             'ewt' => $line->ewt_rate === null ? null : Format::raw($line->ewt_rate).'%',
             'qty_received' => $this->qty($line->qty_received),
@@ -446,7 +458,7 @@ class PurchaseOrderPresenter
     }
 
     /** @return array<string, mixed>|null */
-    private function pendingAmendment(PurchaseOrder $order): ?array
+    private function pendingAmendment(PurchaseOrder $order, bool $prices): ?array
     {
         if ($order->pending_revision === null) {
             return null;
@@ -469,14 +481,14 @@ class PurchaseOrderPresenter
             'change_note' => $revision->change_note,
             'created_by' => $revision->creator?->name,
             'created_at' => $revision->created_at?->toIso8601String(),
-            'current_total' => Format::money($order->total),
-            'new_total' => Format::money($revision->snapshot['totals']['total']),
-            'changes' => $this->changes($current, $revision->snapshot),
+            'current_total' => $this->money($order->total, $prices),
+            'new_total' => $this->money($revision->snapshot['totals']['total'], $prices),
+            'changes' => $this->changes($current, $revision->snapshot, $prices),
         ];
     }
 
     /** @return list<array<string, mixed>> */
-    private function revisions(PurchaseOrder $order): array
+    private function revisions(PurchaseOrder $order, bool $prices): array
     {
         $revisions = PurchaseOrderRevision::query()
             ->with(['creator:id,name', 'approver:id,name'])
@@ -494,7 +506,7 @@ class PurchaseOrderPresenter
 
         foreach ($revisions as $revision) {
             $rejection = $revision->status === RevisionStatus::Rejected ? $rejections->get($revision->revision) : null;
-            $changes = $previous === null ? ['first approval'] : $this->changes($previous, $revision->snapshot);
+            $changes = $previous === null ? ['first approval'] : $this->changes($previous, $revision->snapshot, $prices);
 
             $rows[] = [
                 'revision' => $revision->revision,
@@ -507,7 +519,7 @@ class PurchaseOrderPresenter
                 'approved_by' => $revision->approver?->name,
                 'rejected_by' => $rejection?->approver?->name,
                 'rejection_comment' => $rejection?->comment,
-                'total' => Format::money($revision->snapshot['totals']['total']),
+                'total' => $this->money($revision->snapshot['totals']['total'], $prices),
             ];
 
             if ($revision->status === RevisionStatus::Approved) {
@@ -520,12 +532,13 @@ class PurchaseOrderPresenter
 
     /**
      * Readable differences between two snapshots, e.g. "Glass bottle qty 15,000 → 18,000".
+     * Price changes are left out for people who may not see prices.
      *
      * @param  array<string, mixed>  $before
      * @param  array<string, mixed>  $after
      * @return list<string>
      */
-    private function changes(array $before, array $after): array
+    private function changes(array $before, array $after, bool $prices = true): array
     {
         /** @var list<array<string, mixed>> $oldLines */
         $oldLines = is_array($before['lines'] ?? null) ? $before['lines'] : [];
@@ -557,7 +570,7 @@ class PurchaseOrderPresenter
                 $changes[] = sprintf('%s qty %s → %s', $description, $this->qty((string) $previous['qty_ordered']), $this->qty((string) $line['qty_ordered']));
             }
 
-            if (BigDecimal::of((string) $previous['unit_price'])->compareTo((string) $line['unit_price']) !== 0) {
+            if ($prices && BigDecimal::of((string) $previous['unit_price'])->compareTo((string) $line['unit_price']) !== 0) {
                 $changes[] = sprintf('%s price %s → %s', $description, Format::money((string) $previous['unit_price']), Format::money((string) $line['unit_price']));
             }
         }

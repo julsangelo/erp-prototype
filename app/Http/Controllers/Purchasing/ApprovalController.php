@@ -38,7 +38,8 @@ class ApprovalController extends Controller
         ));
 
         $names = $this->names($visible);
-        $items = array_map(fn (InboxEntry $entry): array => $this->item($entry, $names, $approvals), $visible);
+        $showAmounts = Gate::allows('purchasing.prices.view');
+        $items = array_map(fn (InboxEntry $entry): array => $this->item($entry, $names, $approvals, $showAmounts), $visible);
 
         $selectedId = filter_var($request->query('step'), FILTER_VALIDATE_INT);
         $selected = null;
@@ -127,9 +128,9 @@ class ApprovalController extends Controller
 
     /**
      * @param  array{users: array<int, string>, departments: array<int, string>}  $names
-     * @return array{step_id: int, document_type: string, document_type_label: string, label: string, url: string, amount: string, revision: int, step: int, steps_total: int, approver_role: string|null, requested_by: string|null, department: string|null, waiting_since: string|null}
+     * @return array{step_id: int, document_type: string, document_type_label: string, label: string, url: string, amount: string|null, revision: int, step: int, steps_total: int, approver_role: string|null, requested_by: string|null, department: string|null, waiting_since: string|null}
      */
-    private function item(InboxEntry $entry, array $names, ApprovalService $approvals): array
+    private function item(InboxEntry $entry, array $names, ApprovalService $approvals, bool $showAmounts): array
     {
         $step = $entry->step;
         $document = $entry->document;
@@ -141,7 +142,8 @@ class ApprovalController extends Controller
             'document_type_label' => $step->document_type->label(),
             'label' => $document->approvalLabel(),
             'url' => $document->approvalUrl(),
-            'amount' => (string) Decimal::trim($document->approvalAmount()),
+            // Amounts are prices: hidden without purchasing.prices.view.
+            'amount' => $showAmounts ? (string) Decimal::trim($document->approvalAmount()) : null,
             'revision' => $step->revision,
             'step' => $step->step,
             'steps_total' => $approvals->steps($document)->count(),

@@ -24,7 +24,8 @@ type Item = {
     document_type_label: string;
     label: string;
     url: string;
-    amount: string;
+    /** In pesos; null without purchasing.prices.view. */
+    amount: string | null;
     revision: number;
     step: number;
     steps_total: number;
@@ -191,7 +192,9 @@ export default function ApprovalsIndex({
                                                     .join(' · ') || '—'}
                                             </TableCell>
                                             <TableCell className="text-right tabular-nums">
-                                                {peso(item.amount)}
+                                                {item.amount === null
+                                                    ? '—'
+                                                    : peso(item.amount)}
                                             </TableCell>
                                             <TableCell>
                                                 Step {item.step} of{' '}
@@ -287,7 +290,9 @@ function DetailPanel({ item }: { item: Selected }) {
 
             <dl className="grid gap-1 text-sm sm:grid-cols-[6rem_1fr]">
                 <dt className="text-muted-foreground">Amount</dt>
-                <dd className="tabular-nums">{peso(item.amount)}</dd>
+                <dd className="tabular-nums">
+                    {item.amount === null ? '—' : peso(item.amount)}
+                </dd>
                 <dt className="text-muted-foreground">Department</dt>
                 <dd>{item.department ?? 'Any department'}</dd>
                 <dt className="text-muted-foreground">Rule</dt>

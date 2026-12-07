@@ -24,7 +24,8 @@ export type PurchaseOrderRow = {
     expected_date: string | null;
     line_types: string;
     currency: string;
-    total: string;
+    /** Null without purchasing.prices.view. */
+    total: string | null;
     received: string | null;
     status: PurchaseOrderStatus;
     status_label: string;
@@ -42,13 +43,15 @@ export type PurchaseOrderIndexProps = {
     };
     pageSizes: number[];
     statusTabs: { value: string; label: string; count: number }[];
+    canViewPrices: boolean;
+    /** Money values are in pesos, null without purchasing.prices.view. */
     kpis: {
         open_count: number;
-        open_value: string;
+        open_value: string | null;
         waiting_count: number;
         oldest_waiting_days: number | null;
         late_count: number;
-        grni_value: string;
+        grni_value: string | null;
         grni_count: number;
     };
     suppliers: { id: number; name: string }[];
@@ -77,8 +80,9 @@ export type PurchaseOrderShowLine = {
     deliver_to: string | null;
     qty: string;
     unit: string;
-    unit_price: string;
-    amount: string;
+    /** Null without purchasing.prices.view (as every amount on the show page). */
+    unit_price: string | null;
+    amount: string | null;
     vat_type_label: string;
     ewt: string | null;
     qty_received: string;
@@ -119,12 +123,12 @@ export type PurchaseOrderShowProps = {
         } | null;
         lines: PurchaseOrderShowLine[];
         totals: {
-            vatable: string;
-            zero_rated_exempt: string;
-            vat: string;
-            total: string;
-            ewt: string;
-            net_payable: string;
+            vatable: string | null;
+            zero_rated_exempt: string | null;
+            vat: string | null;
+            total: string | null;
+            ewt: string | null;
+            net_payable: string | null;
             ewt_note: string | null;
             prices_include_vat: boolean;
             ewt_enabled: boolean;
@@ -149,8 +153,8 @@ export type PurchaseOrderShowProps = {
         change_note: string | null;
         created_by: string | null;
         created_at: string | null;
-        current_total: string;
-        new_total: string;
+        current_total: string | null;
+        new_total: string | null;
         changes: string[];
     } | null;
     revisions: {
@@ -164,7 +168,7 @@ export type PurchaseOrderShowProps = {
         approved_by: string | null;
         rejected_by: string | null;
         rejection_comment: string | null;
-        total: string;
+        total: string | null;
     }[];
     activity: { at: string | null; user: string; description: string }[];
     can: {
@@ -173,6 +177,7 @@ export type PurchaseOrderShowProps = {
         send: boolean;
         cancel: boolean;
         amend: boolean;
+        view_prices: boolean;
     };
 };
 

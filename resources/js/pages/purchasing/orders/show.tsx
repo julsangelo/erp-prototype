@@ -124,8 +124,10 @@ export default function PurchaseOrderShow({
                             label="Submit for approval"
                             title={'Submit ' + order.number + '?'}
                             description={
-                                'The order goes through the approval matrix for ₱' +
-                                order.totals.total +
+                                'The order goes through the approval matrix' +
+                                (order.totals.total === null
+                                    ? ''
+                                    : ' for ₱' + order.totals.total) +
                                 '. You cannot edit it while it waits; you cannot approve it yourself.'
                             }
                             disabled={busy}
@@ -258,14 +260,26 @@ export default function PurchaseOrderShow({
                         ' waiting for approval'
                     }
                 >
-                    Total ₱{pendingAmendment.current_total} → ₱
-                    {pendingAmendment.new_total}
-                    {pendingAmendment.changes.length > 0 &&
-                        ' · ' + pendingAmendment.changes.join('; ')}
-                    {pendingAmendment.change_note &&
-                        ' · “' + pendingAmendment.change_note + '”'}
-                    {pendingAmendment.created_by &&
-                        ' · requested by ' + pendingAmendment.created_by}
+                    {[
+                        pendingAmendment.current_total !== null &&
+                        pendingAmendment.new_total !== null
+                            ? 'Total ₱' +
+                              pendingAmendment.current_total +
+                              ' → ₱' +
+                              pendingAmendment.new_total
+                            : null,
+                        pendingAmendment.changes.length > 0
+                            ? pendingAmendment.changes.join('; ')
+                            : null,
+                        pendingAmendment.change_note
+                            ? '“' + pendingAmendment.change_note + '”'
+                            : null,
+                        pendingAmendment.created_by
+                            ? 'requested by ' + pendingAmendment.created_by
+                            : null,
+                    ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     . The order below stays as approved until then.
                 </Notice>
             )}
@@ -463,10 +477,10 @@ export default function PurchaseOrderShow({
                                         {line.qty} {line.unit}
                                     </TableCell>
                                     <TableCell className={numCell}>
-                                        {line.unit_price}
+                                        {line.unit_price ?? '—'}
                                     </TableCell>
                                     <TableCell className={numCell}>
-                                        {line.amount}
+                                        {line.amount ?? '—'}
                                     </TableCell>
                                     <TableCell>{line.vat_type_label}</TableCell>
                                     <TableCell>{line.ewt ?? '—'}</TableCell>
@@ -647,9 +661,11 @@ export default function PurchaseOrderShow({
                                         “{row.change_note}”
                                     </span>
                                 )}
-                                <span className="text-muted-foreground">
-                                    · ₱{row.total}
-                                </span>
+                                {row.total !== null && (
+                                    <span className="text-muted-foreground">
+                                        · ₱{row.total}
+                                    </span>
+                                )}
                                 {row.status === 'approved' &&
                                     row.approved_by && (
                                         <span className="text-muted-foreground">
@@ -866,7 +882,8 @@ function Total({
     label: string;
     strong?: boolean;
     minus?: boolean;
-    children: ReactNode;
+    /** Null when the user may not see prices: shown as a dash. */
+    children: string | null;
 }) {
     return (
         <div
@@ -877,8 +894,7 @@ function Total({
         >
             <dt className={strong ? '' : 'text-muted-foreground'}>{label}</dt>
             <dd className="whitespace-nowrap tabular-nums">
-                {minus ? '−₱' : '₱'}
-                {children}
+                {children === null ? '—' : (minus ? '−₱' : '₱') + children}
             </dd>
         </div>
     );

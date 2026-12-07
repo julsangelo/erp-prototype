@@ -68,12 +68,14 @@ class PurchaseOrderController extends Controller
         }
 
         $stockLines = PurchasingSetting::current()->enabled(PurchasingFeature::StockLines);
+        $showPrices = $this->showPrices();
 
         return Inertia::render('purchasing/orders/index', [
             'filters' => $filters,
             'pageSizes' => self::PAGE_SIZES,
             'statusTabs' => $tabs,
-            'kpis' => $this->kpis(),
+            'canViewPrices' => $showPrices,
+            'kpis' => $this->kpis($showPrices),
             'suppliers' => Supplier::query()
                 ->where('company_id', Company::current()->id)
                 ->whereIn('id', PurchaseOrder::query()->where('company_id', Company::current()->id)->select('supplier_id'))
@@ -85,7 +87,7 @@ class PurchaseOrderController extends Controller
                 fn (LineType $type): array => ['value' => $type->value, 'label' => $type->label()],
                 array_filter(LineType::cases(), fn (LineType $type): bool => $stockLines || $type !== LineType::Stock),
             )),
-            'orders' => $orders->through($this->listRow(...)),
+            'orders' => $orders->through(fn (PurchaseOrder $order): array => $this->listRow($order, $showPrices)),
         ]);
     }
 
@@ -95,18 +97,26 @@ class PurchaseOrderController extends Controller
 
         $query = $this->filteredQuery($this->filters($request))
             ->with(['supplier:id,name', 'lines:id,purchase_order_id,line_type,qty_ordered,qty_received,amount']);
+        $showPrices = $this->showPrices();
 
-        return response()->streamDownload(function () use ($query): void {
+        return response()->streamDownload(function () use ($query, $showPrices): void {
             $out = fopen('php://output', 'w');
 
             if ($out === false) {
                 return;
             }
 
-            fputcsv($out, ['PO', 'Revision', 'Supplier', 'Ordered', 'Expected', 'Line types', 'Currency', 'Total incl. VAT', 'EWT', 'Net payable', 'Received', 'Status'], escape: '');
+            // Money columns only for people who may see purchase prices.
+            $money = $showPrices ? ['Total incl. VAT', 'EWT', 'Net payable'] : [];
+            fputcsv($out, ['PO', 'Revision', 'Supplier', 'Ordered', 'Expected', 'Line types', 'Currency', ...$money, 'Received', 'Status'], escape: '');
 
             foreach ($query->lazyByIdDesc(500) as $order) {
-                $row = $this->listRow($order);
+                $row = $this->listRow($order, $showPrices);
+                $amounts = $showPrices ? [
+                    (string) BigDecimal::of($order->total)->toScale(2, RoundingMode::HalfUp),
+                    (string) BigDecimal::of($order->ewt_amount)->toScale(2, RoundingMode::HalfUp),
+                    (string) BigDecimal::of($order->net_payable)->toScale(2, RoundingMode::HalfUp),
+                ] : [];
                 fputcsv($out, array_map($this->neutraliseFormula(...), [
                     $order->number,
                     (string) $order->revision,
@@ -115,9 +125,7 @@ class PurchaseOrderController extends Controller
                     $row['expected_date'] ?? '',
                     $row['line_types'],
                     $order->currency,
-                    (string) BigDecimal::of($order->total)->toScale(2, RoundingMode::HalfUp),
-                    (string) BigDecimal::of($order->ewt_amount)->toScale(2, RoundingMode::HalfUp),
-                    (string) BigDecimal::of($order->net_payable)->toScale(2, RoundingMode::HalfUp),
+                    ...$amounts,
                     $row['received'] ?? '',
                     $row['status_label'],
                 ]), escape: '');
@@ -273,6 +281,11 @@ class PurchaseOrderController extends Controller
         return to_route('purchasing.orders.show', $order);
     }
 
+    private function showPrices(): bool
+    {
+        return Gate::allows('purchasing.prices.view');
+    }
+
     private function actor(Request $request): User
     {
         $user = $request->user();
@@ -330,9 +343,11 @@ class PurchaseOrderController extends Controller
     }
 
     /**
-     * @return array{id: int, number: string, revision: int, supplier: string, order_date: string, expected_date: string|null, line_types: string, currency: string, total: string, received: string|null, status: string, status_label: string, pending_amendment: bool}
+     * The total is null without purchasing.prices.view; the received % stays (it reveals no amount).
+     *
+     * @return array{id: int, number: string, revision: int, supplier: string, order_date: string, expected_date: string|null, line_types: string, currency: string, total: string|null, received: string|null, status: string, status_label: string, pending_amendment: bool}
      */
-    private function listRow(PurchaseOrder $order): array
+    private function listRow(PurchaseOrder $order, bool $showPrices): array
     {
         $types = [];
         $ordered = BigDecimal::zero();
@@ -358,7 +373,7 @@ class PurchaseOrderController extends Controller
             'expected_date' => $order->expected_date?->toDateString(),
             'line_types' => implode(', ', $types),
             'currency' => $order->currency,
-            'total' => Format::money($order->total),
+            'total' => $showPrices ? Format::money($order->total) : null,
             'received' => $order->status === PurchaseOrderStatus::Cancelled || $ordered->isZero()
                 ? null
                 : $received->multipliedBy(100)->dividedBy($ordered, 0, RoundingMode::Down).'%',
@@ -383,42 +398,47 @@ class PurchaseOrderController extends Controller
     }
 
     /**
-     * @return array{open_count: int, open_value: string, waiting_count: int, oldest_waiting_days: int|null, late_count: int, grni_value: string, grni_count: int}
+     * Money tiles are in pesos (order amounts × fx rate) and null without purchasing.prices.view.
+     *
+     * @return array{open_count: int, open_value: string|null, waiting_count: int, oldest_waiting_days: int|null, late_count: int, grni_value: string|null, grni_count: int}
      */
-    private function kpis(): array
+    private function kpis(bool $showPrices): array
     {
         $companyId = Company::current()->id;
         $base = fn (): Builder => PurchaseOrder::query()->where('company_id', $companyId);
         $openValue = BigDecimal::zero();
 
-        foreach ($base()->whereIn('status', self::OPEN)->pluck('total') as $total) {
-            $openValue = $openValue->plus((string) $total);
+        foreach ($base()->whereIn('status', self::OPEN)->get(['total', 'fx_rate']) as $order) {
+            $openValue = $openValue->plus(BigDecimal::of($order->total)->multipliedBy($order->fx_rate));
         }
 
         $oldest = $base()->where('status', PurchaseOrderStatus::ForApproval)->min('submitted_at');
         $grniValue = BigDecimal::zero();
         $grniOrders = [];
 
+        $orders = $base()->whereNotIn('status', ['cancelled', 'closed']);
+        $rates = (clone $orders)->pluck('fx_rate', 'id');
         $lines = PurchaseOrderLine::query()
-            ->whereIn('purchase_order_id', $base()->whereNotIn('status', ['cancelled', 'closed'])->select('id'))
+            ->whereIn('purchase_order_id', $orders->select('id'))
             ->whereColumn('qty_received', '>', 'qty_invoiced')
             ->get(['id', 'purchase_order_id', 'qty_received', 'qty_invoiced', 'unit_price']);
 
         foreach ($lines as $line) {
-            $grniValue = $grniValue->plus(BigDecimal::of($line->qty_received)->minus($line->qty_invoiced)->multipliedBy($line->unit_price));
+            $rate = (string) ($rates[$line->purchase_order_id] ?? '1');
+            $grniValue = $grniValue->plus(BigDecimal::of($line->qty_received)->minus($line->qty_invoiced)->multipliedBy($line->unit_price)->multipliedBy($rate));
             $grniOrders[$line->purchase_order_id] = true;
         }
 
         return [
             'open_count' => $base()->whereIn('status', self::OPEN)->count(),
-            'open_value' => Format::money($openValue),
+            'open_value' => $showPrices ? Format::money($openValue) : null,
             'waiting_count' => $base()->where('status', PurchaseOrderStatus::ForApproval)->count(),
             'oldest_waiting_days' => is_string($oldest) ? (int) now()->startOfDay()->diffInDays(Carbon::parse($oldest)->startOfDay(), true) : null,
             'late_count' => $base()
                 ->whereIn('status', [PurchaseOrderStatus::Sent, PurchaseOrderStatus::PartiallyReceived])
                 ->whereDate('expected_date', '<', now()->toDateString())
                 ->count(),
-            'grni_value' => Format::money($grniValue),
+            'grni_value' => $showPrices ? Format::money($grniValue) : null,
             'grni_count' => count($grniOrders),
         ];
     }

@@ -35,6 +35,7 @@ type Filters = PurchaseOrderIndexProps['filters'];
 export default function PurchaseOrdersIndex({
     filters,
     statusTabs,
+    canViewPrices,
     kpis,
     suppliers,
     lineTypes,
@@ -102,12 +103,19 @@ export default function PurchaseOrdersIndex({
 
             <section
                 aria-label="Purchase order figures"
-                className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+                className={
+                    'grid gap-3 sm:grid-cols-2 ' +
+                    (canViewPrices ? 'xl:grid-cols-4' : 'xl:grid-cols-3')
+                }
             >
                 <Kpi
                     label="Open POs"
                     value={String(kpis.open_count)}
-                    hint={'₱' + kpis.open_value + ' not yet billed'}
+                    hint={
+                        kpis.open_value === null
+                            ? 'approved, not yet billed'
+                            : '₱' + kpis.open_value + ' not yet billed'
+                    }
                 />
                 <Kpi
                     label="Waiting for approval"
@@ -128,14 +136,16 @@ export default function PurchaseOrdersIndex({
                     hint="past expected date"
                     warn={kpis.late_count > 0}
                 />
-                <Kpi
-                    label="Received not billed (GRNI)"
-                    value={'₱' + kpis.grni_value}
-                    hint={
-                        kpis.grni_count +
-                        (kpis.grni_count === 1 ? ' PO' : ' POs')
-                    }
-                />
+                {kpis.grni_value !== null && (
+                    <Kpi
+                        label="Received not billed (GRNI)"
+                        value={'₱' + kpis.grni_value}
+                        hint={
+                            kpis.grni_count +
+                            (kpis.grni_count === 1 ? ' PO' : ' POs')
+                        }
+                    />
+                )}
             </section>
 
             <section aria-label="Purchase order list" className="grid gap-3">
@@ -226,9 +236,11 @@ export default function PurchaseOrdersIndex({
                                 <TableHead scope="col">Ordered</TableHead>
                                 <TableHead scope="col">Expected</TableHead>
                                 <TableHead scope="col">Line types</TableHead>
-                                <TableHead scope="col" className={numCell}>
-                                    Total incl. VAT (₱)
-                                </TableHead>
+                                {canViewPrices && (
+                                    <TableHead scope="col" className={numCell}>
+                                        Total incl. VAT (₱)
+                                    </TableHead>
+                                )}
                                 <TableHead scope="col" className={numCell}>
                                     Received
                                 </TableHead>
@@ -261,11 +273,15 @@ export default function PurchaseOrdersIndex({
                                     <TableCell className="text-muted-foreground">
                                         {order.line_types || '—'}
                                     </TableCell>
-                                    <TableCell className={numCell}>
-                                        {order.currency !== 'PHP' &&
-                                            order.currency + ' '}
-                                        {order.total}
-                                    </TableCell>
+                                    {canViewPrices && (
+                                        <TableCell className={numCell}>
+                                            {order.total === null
+                                                ? '—'
+                                                : (order.currency !== 'PHP'
+                                                      ? order.currency + ' '
+                                                      : '') + order.total}
+                                        </TableCell>
+                                    )}
                                     <TableCell className={numCell}>
                                         {order.received ?? '—'}
                                     </TableCell>
@@ -292,7 +308,7 @@ export default function PurchaseOrdersIndex({
                             {orders.data.length === 0 && (
                                 <TableRow>
                                     <TableCell
-                                        colSpan={8}
+                                        colSpan={canViewPrices ? 8 : 7}
                                         className="py-8 text-center text-muted-foreground"
                                     >
                                         {filters.search ||
