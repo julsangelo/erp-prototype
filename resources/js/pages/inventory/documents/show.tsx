@@ -89,6 +89,7 @@ const emptyLine: LineForm = {
 const partyLabels: Record<string, string> = {
     receipt: 'Supplier',
     delivery: 'Customer',
+    vendor_return: 'Supplier',
 };
 
 // Receipt and opening-balance lines may leave the unit cost blank: posting then
@@ -96,20 +97,23 @@ const partyLabels: Record<string, string> = {
 const optionalCostTypes = ['receipt', 'opening_balance'];
 
 // Types where the header carries the stock locations (adjustments pick one per line).
-const headerFrom = ['delivery', 'scrap', 'transfer'];
+// Vendor returns are created by Purchasing; Inventory can still edit and post the draft.
+const headerFrom = ['delivery', 'scrap', 'transfer', 'vendor_return'];
 const headerTo = ['receipt', 'transfer'];
 
 // Whether stock leaves the line's location (so a lot is picked, not typed).
 function leavesStock(type: string, line: LineForm) {
     return type === 'adjustment'
         ? line.direction === 'loss'
-        : ['delivery', 'scrap', 'transfer'].includes(type);
+        : ['delivery', 'scrap', 'transfer', 'vendor_return'].includes(type);
 }
 
-// Lines on which a unit cost can be entered (stock entering from outside).
+// Lines on which a unit cost can be entered (stock entering from outside, or the
+// original receipt cost a vendor return is credited at).
 function takesCost(type: string, line: LineForm) {
     return (
         optionalCostTypes.includes(type) ||
+        type === 'vendor_return' ||
         (type === 'adjustment' && line.direction === 'gain')
     );
 }
@@ -181,7 +185,8 @@ export default function DocumentShowPage({
     const showCost =
         costsVisible &&
         (optionalCostTypes.includes(data.doc_type) ||
-            data.doc_type === 'adjustment');
+            data.doc_type === 'adjustment' ||
+            data.doc_type === 'vendor_return');
     const serialsOn = hasFeature('serials');
     const isAdjustment = data.doc_type === 'adjustment';
     const pageErrors = usePage().props.errors as Record<string, string>;
