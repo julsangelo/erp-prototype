@@ -3,6 +3,7 @@
 namespace Tests\Feature\Purchasing;
 
 use App\Auth\PermissionCatalogue;
+use App\Http\Controllers\Purchasing\ApprovalRuleController;
 use App\Models\ActivityLog;
 use App\Models\ApprovalRule;
 use App\Models\Company;
@@ -260,6 +261,32 @@ class PurchasingSettingsTest extends TestCase
 
         $this->put(route('purchasing.approval-rules.update'), ['document_type' => 'purchase_order', 'bands' => []])->assertSessionHasNoErrors();
         $this->assertSame(0, ApprovalRule::query()->where('document_type', ApprovalDocumentType::PurchaseOrder)->where('status', 'active')->count());
+    }
+
+    public function test_the_approval_matrix_cannot_be_edited_while_it_is_switched_off(): void
+    {
+        $settings = PurchasingSetting::current();
+        $settings->features = [...$settings->featureMap(), PurchasingFeature::ApprovalMatrix->value => false];
+        $settings->save();
+        $before = ApprovalRule::query()->where('status', 'active')->pluck('id')->all();
+        $this->actingAs(User::factory()->admin()->create());
+
+        $this->get(route('purchasing.settings.edit'))->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('settings.features.approval_matrix', false));
+
+        $input = [
+            'document_type' => 'purchase_order',
+            'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, 'approver_role_ids' => [Role::forKey('finance')->id]]],
+        ];
+
+        $this->putJson(route('purchasing.approval-rules.update'), $input)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['bands' => ApprovalRuleController::MATRIX_OFF_MESSAGE]);
+        $this->put(route('purchasing.approval-rules.update'), $input)
+            ->assertSessionHasErrors(['bands' => ApprovalRuleController::MATRIX_OFF_MESSAGE]);
+
+        $this->assertSame($before, ApprovalRule::query()->where('status', 'active')->pluck('id')->all());
+        $this->assertSame(0, ActivityLog::query()->where('event', 'purchasing.approval_matrix.updated')->count());
     }
 
     public function test_the_approval_matrix_input_is_validated(): void

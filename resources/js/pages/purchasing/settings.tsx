@@ -368,11 +368,14 @@ export default function PurchasingSettings({
                     </div>
                 </form>
 
-                <ApprovalMatrixSection
-                    matrices={approvalMatrix}
-                    roles={roles}
-                    departments={departments}
-                />
+                {/* Saved state, not the unsaved toggle: the matrix only applies once the feature is on. */}
+                {settings.features.approval_matrix && (
+                    <ApprovalMatrixSection
+                        matrices={approvalMatrix}
+                        roles={roles}
+                        departments={departments}
+                    />
+                )}
 
                 <section
                     aria-labelledby="matching-defaults"

@@ -8,19 +8,29 @@ use App\Models\ApprovalRule;
 use App\Models\Company;
 use App\Models\PurchasingSetting;
 use App\Models\User;
+use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RecordStatus;
 use App\Support\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class ApprovalRuleController extends Controller
 {
+    public const string MATRIX_OFF_MESSAGE = 'The approval matrix is switched off in Purchasing settings. Turn it on before editing approval rules.';
+
     /**
      * Replace the approval matrix of one document type. Old rules are archived, never deleted.
      */
     public function update(UpdateApprovalRulesRequest $request): RedirectResponse
     {
+        if (! PurchasingSetting::current()->enabled(PurchasingFeature::ApprovalMatrix)) {
+            throw ValidationException::withMessages([
+                'bands' => self::MATRIX_OFF_MESSAGE,
+            ]);
+        }
+
         $type = $request->documentType();
         $actor = $request->user();
         $companyId = Company::current()->id;
