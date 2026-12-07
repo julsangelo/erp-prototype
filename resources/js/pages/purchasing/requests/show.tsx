@@ -85,7 +85,8 @@ type PurchaseRequest = {
     approved_by: string | null;
     approved_at: string | null;
     rejection_comment: string | null;
-    est_total: string;
+    /** Null without purchasing.prices.view. */
+    est_total: string | null;
     orders: { id: number; number: string }[];
     lines: Line[];
 };
@@ -101,6 +102,7 @@ type Step = {
 };
 
 type Can = {
+    view_prices: boolean;
     update: boolean;
     submit: boolean;
     cancel: boolean;
@@ -582,14 +584,16 @@ export default function RequestShow({
                                 </TableBody>
                             </Table>
                         </div>
-                        <p className="text-right text-sm">
-                            <span className="text-muted-foreground">
-                                Estimated value{' '}
-                            </span>
-                            <span className="font-medium tabular-nums">
-                                {pesoExact(draftTotal)}
-                            </span>
-                        </p>
+                        {can.view_prices && (
+                            <p className="text-right text-sm">
+                                <span className="text-muted-foreground">
+                                    Estimated value{' '}
+                                </span>
+                                <span className="font-medium tabular-nums">
+                                    {pesoExact(draftTotal)}
+                                </span>
+                            </p>
+                        )}
                     </section>
 
                     <div className="flex gap-2">
@@ -625,18 +629,22 @@ export default function RequestShow({
                                         >
                                             Requested
                                         </TableHead>
-                                        <TableHead
-                                            scope="col"
-                                            className="text-right"
-                                        >
-                                            Est. cost (₱)
-                                        </TableHead>
-                                        <TableHead
-                                            scope="col"
-                                            className="text-right"
-                                        >
-                                            Amount (₱)
-                                        </TableHead>
+                                        {can.view_prices && (
+                                            <>
+                                                <TableHead
+                                                    scope="col"
+                                                    className="text-right"
+                                                >
+                                                    Est. cost (₱)
+                                                </TableHead>
+                                                <TableHead
+                                                    scope="col"
+                                                    className="text-right"
+                                                >
+                                                    Amount (₱)
+                                                </TableHead>
+                                            </>
+                                        )}
                                         <TableHead scope="col">
                                             Needed by
                                         </TableHead>
@@ -697,14 +705,21 @@ export default function RequestShow({
                                             <TableCell className="text-right tabular-nums">
                                                 {line.qty} {line.uom_symbol}
                                             </TableCell>
-                                            <TableCell className="text-right tabular-nums">
-                                                {line.est_unit_cost ?? '—'}
-                                            </TableCell>
-                                            <TableCell className="text-right tabular-nums">
-                                                {line.amount === null
-                                                    ? '—'
-                                                    : pesoExact(line.amount)}
-                                            </TableCell>
+                                            {can.view_prices && (
+                                                <>
+                                                    <TableCell className="text-right tabular-nums">
+                                                        {line.est_unit_cost ??
+                                                            '—'}
+                                                    </TableCell>
+                                                    <TableCell className="text-right tabular-nums">
+                                                        {line.amount === null
+                                                            ? '—'
+                                                            : pesoExact(
+                                                                  line.amount,
+                                                              )}
+                                                    </TableCell>
+                                                </>
+                                            )}
                                             <TableCell>
                                                 {formatDate(line.needed_by)}
                                             </TableCell>
@@ -732,7 +747,9 @@ export default function RequestShow({
                                 Estimated value{' '}
                             </span>
                             <span className="font-medium tabular-nums">
-                                {pesoExact(request.est_total)}
+                                {request.est_total === null
+                                    ? '—'
+                                    : pesoExact(request.est_total)}
                             </span>
                         </p>
                         {request.notes && (

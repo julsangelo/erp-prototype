@@ -61,13 +61,15 @@ class PurchaseRequestController extends Controller
             $statusCounts[$status->value] = (int) ($counts[$status->value] ?? 0);
         }
 
+        $showPrices = Gate::allows('purchasing.prices.view');
         $ids = $requests->getCollection()->map(fn (PurchaseRequest $row): int => $row->id)->all();
-        $totals = $this->totals($ids);
+        $totals = $showPrices ? $this->totals($ids) : [];
         $orders = $this->ordersByRequest($ids);
 
         return Inertia::render('purchasing/requests/index', [
             'filters' => $filters,
             'pageSizes' => self::PAGE_SIZES,
+            'canViewPrices' => $showPrices,
             'statuses' => array_map(
                 fn (PurchaseRequestStatus $status): array => ['value' => $status->value, 'label' => $status->label()],
                 PurchaseRequestStatus::cases(),
@@ -80,7 +82,7 @@ class PurchaseRequestController extends Controller
                 'requested_by' => $row->requester?->name,
                 'department' => $row->department?->name,
                 'line_count' => (int) $row->getAttribute('lines_count'),
-                'est_value' => (string) Decimal::trim($totals[$row->id] ?? '0'),
+                'est_value' => $showPrices ? (string) Decimal::trim($totals[$row->id] ?? '0') : null,
                 'needed_by' => $row->needed_by?->toDateString(),
                 'orders' => array_values($orders[$row->id] ?? []),
                 'status' => $row->status->value,
@@ -116,7 +118,13 @@ class PurchaseRequestController extends Controller
     public function update(SavePurchaseRequestRequest $request, PurchaseRequest $purchaseRequest, PurchaseRequestService $service): RedirectResponse
     {
         $this->ensureCompany($purchaseRequest);
-        $service->updateDraft($purchaseRequest, $request->headerInput(), $request->lineInput(), $this->actor($request));
+        $service->updateDraft(
+            $purchaseRequest,
+            $request->headerInput(),
+            $request->lineInput(),
+            $this->actor($request),
+            keepBlankCosts: ! Gate::allows('purchasing.prices.view'),
+        );
 
         Inertia::flash('message', 'Purchase request saved.');
 
@@ -165,6 +173,7 @@ class PurchaseRequestController extends Controller
             ],
             'steps' => $purchaseRequest === null ? [] : $this->timeline($purchaseRequest),
             'can' => [
+                'view_prices' => Gate::allows('purchasing.prices.view'),
                 'update' => $isDraft && Gate::allows('purchasing.requests.create'),
                 'submit' => $purchaseRequest !== null && $purchaseRequest->isDraft() && Gate::allows('purchasing.requests.create'),
                 'cancel' => $purchaseRequest !== null
@@ -184,6 +193,7 @@ class PurchaseRequestController extends Controller
         $purchaseRequest->load(['lines.item', 'lines.uom', 'requester:id,name', 'department:id,name']);
         $approver = $purchaseRequest->approved_by === null ? null : User::query()->find($purchaseRequest->approved_by);
         $lineOrders = $this->ordersByLine($purchaseRequest->lines->pluck('id')->all());
+        $prices = Gate::allows('purchasing.prices.view');
 
         return [
             'id' => $purchaseRequest->id,
@@ -200,7 +210,7 @@ class PurchaseRequestController extends Controller
             'approved_by' => $approver?->name,
             'approved_at' => $purchaseRequest->approved_at?->toDateString(),
             'rejection_comment' => $purchaseRequest->rejection_comment,
-            'est_total' => (string) Decimal::trim($purchaseRequest->estimatedTotal()),
+            'est_total' => $prices ? (string) Decimal::trim($purchaseRequest->estimatedTotal()) : null,
             'orders' => array_values($this->ordersByRequest([$purchaseRequest->id])[$purchaseRequest->id] ?? []),
             'lines' => $purchaseRequest->lines->map(fn (PurchaseRequestLine $line): array => [
                 'id' => $line->id,
@@ -210,8 +220,8 @@ class PurchaseRequestController extends Controller
                 'uom_id' => $line->uom_id,
                 'uom_symbol' => $line->uom->symbol,
                 'needed_by' => $line->needed_by?->toDateString(),
-                'est_unit_cost' => Decimal::trim($line->est_unit_cost),
-                'amount' => $line->est_unit_cost === null
+                'est_unit_cost' => $prices ? Decimal::trim($line->est_unit_cost) : null,
+                'amount' => ! $prices || $line->est_unit_cost === null
                     ? null
                     : (string) Decimal::trim((string) BigDecimal::of($line->qty)->multipliedBy($line->est_unit_cost)->toScale(4, RoundingMode::HalfUp)),
                 'source_type' => $line->source_type,

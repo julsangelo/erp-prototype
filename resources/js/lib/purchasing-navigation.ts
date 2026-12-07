@@ -42,7 +42,10 @@ export const purchasingNavItems: NavItem[] = [
         group: 'Purchasing',
         href: () => approvals().url,
         icon: 'approvals',
-        permission: 'purchasing.orders.approve',
+        permission: [
+            'purchasing.requests.approve',
+            'purchasing.orders.approve',
+        ],
     },
     {
         key: 'purchasing-settings',

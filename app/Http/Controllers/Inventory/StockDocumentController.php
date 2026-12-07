@@ -88,7 +88,7 @@ class StockDocumentController extends Controller
                 'posted' => (int) ($counts[DocumentStatus::Posted->value] ?? 0),
                 'cancelled' => (int) ($counts[DocumentStatus::Cancelled->value] ?? 0),
             ],
-            'types' => $this->typeOptions([...DocumentType::manual(), DocumentType::OpeningBalance]),
+            'types' => $this->typeOptions(DocumentType::listed()),
             'warehouses' => Warehouse::query()->where('company_id', Company::current()->id)->orderBy('code')->get()
                 ->map(fn (Warehouse $warehouse): array => ['id' => $warehouse->id, 'code' => $warehouse->code, 'name' => $warehouse->name])->values()->all(),
             'documents' => $documents->through(fn (StockDocument $document): array => [
@@ -344,8 +344,16 @@ class StockDocumentController extends Controller
         $user = $user instanceof User ? $user : null;
         $settings = InventorySetting::current();
 
+        // The create screen offers the manual types only (vendor returns come from Purchasing); an existing
+        // document of another type still gets its own label.
+        $types = DocumentType::manual();
+
+        if ($document !== null && ! in_array($document->doc_type, $types, true)) {
+            $types[] = $document->doc_type;
+        }
+
         return [
-            'types' => $this->typeOptions(DocumentType::manual()),
+            'types' => $this->typeOptions($types),
             'options' => $this->options(),
             'journalPreview' => $document !== null && $this->canSeeCosts() ? $this->journalPreview($document) : null,
             'checks' => $document !== null && $user !== null ? $this->checks($document, $user, $settings) : [],
@@ -572,7 +580,7 @@ class StockDocumentController extends Controller
         }
 
         $other = match ($document->doc_type) {
-            DocumentType::Receipt => AccountRole::Grni,
+            DocumentType::Receipt, DocumentType::VendorReturn => AccountRole::Grni,
             DocumentType::Delivery => AccountRole::Cogs,
             DocumentType::Scrap => AccountRole::Loss,
             DocumentType::OpeningBalance => AccountRole::OpeningBalance,

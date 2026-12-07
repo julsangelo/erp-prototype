@@ -38,7 +38,7 @@ class RoutePermissionMatrixTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    /** @return array<string, array{string, string}> route name => [method, permission key] */
+    /** @return array<string, array{string, string|list<string>}> route name => [method, permission key, or a list meaning any-of] */
     public static function matrix(): array
     {
         return [
@@ -141,12 +141,15 @@ class RoutePermissionMatrixTest extends TestCase
         foreach (self::matrix() as $name => [$method, $key]) {
             $this->assertTrue(Route::has($name), "Unknown route {$name}.");
             $this->assertContains(strtoupper($method), Route::getRoutes()->getByName($name)?->methods() ?? []);
-            $this->assertArrayHasKey($key, PermissionCatalogue::permissions());
+
+            foreach ((array) $key as $single) {
+                $this->assertArrayHasKey($single, PermissionCatalogue::permissions());
+            }
         }
     }
 
     #[DataProvider('matrix')]
-    public function test_guests_are_redirected_to_sign_in(string $method, string $key): void
+    public function test_guests_are_redirected_to_sign_in(string $method, string|array $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
 
@@ -155,21 +158,30 @@ class RoutePermissionMatrixTest extends TestCase
     }
 
     #[DataProvider('matrix')]
-    public function test_a_user_without_the_key_gets_403(string $method, string $key): void
+    public function test_a_user_without_the_key_gets_403(string $method, string|array $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
-        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key]))->id]);
+        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), (array) $key))->id]);
 
         $this->actingAs($everythingElse);
         $this->send($method, $this->url($name, $everythingElse), $this->payload($name))->assertForbidden();
     }
 
     #[DataProvider('matrix')]
-    public function test_a_user_with_only_the_key_is_let_in(string $method, string $key): void
+    public function test_a_user_with_only_the_key_is_let_in(string $method, string|array $key): void
+    {
+        $name = $this->nameFor($method, $key, $this->dataName());
+
+        // A list means any-of: each key on its own must be enough.
+        foreach ((array) $key as $single) {
+            $this->assertLetIn($name, $method, $single);
+        }
+    }
+
+    private function assertLetIn(string $name, string $method, string $key): void
     {
         Notification::fake();
         $this->withoutVite();
-        $name = $this->nameFor($method, $key, $this->dataName());
         $user = User::factory()->create(['role_id' => $this->roleWith([$key, ...(self::EXTRA_KEYS[$name] ?? [])])->id]);
         $this->actingAs($user);
 
@@ -190,7 +202,7 @@ class RoutePermissionMatrixTest extends TestCase
     }
 
     #[DataProvider('matrix')]
-    public function test_setup_pending_admins_are_forbidden_everywhere(string $method, string $key): void
+    public function test_setup_pending_admins_are_forbidden_everywhere(string $method, string|array $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
         $pending = User::factory()->admin()->create(['setup_pending' => true]);
@@ -212,7 +224,8 @@ class RoutePermissionMatrixTest extends TestCase
         return in_array('auth', $route->gatherMiddleware(), true);
     }
 
-    private function nameFor(string $method, string $key, int|string $dataName): string
+    /** @param string|list<string> $key */
+    private function nameFor(string $method, string|array $key, int|string $dataName): string
     {
         $this->assertIsString($dataName);
         $this->assertSame($method, self::matrix()[$dataName][0]);

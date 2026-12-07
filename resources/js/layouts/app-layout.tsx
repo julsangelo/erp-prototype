@@ -46,7 +46,7 @@ function Sidebar() {
     const hasFeature = useFeature();
     const visible = navItems.filter(
         (item) =>
-            can(item.permission) &&
+            [item.permission].flat().some((permission) => can(permission)) &&
             (!item.feature || hasFeature(item.feature)) &&
             (!item.purchasingFeature ||
                 purchasing?.features[item.purchasingFeature]),

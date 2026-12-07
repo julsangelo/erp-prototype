@@ -43,7 +43,8 @@ export type NavItem = {
     group: NavGroup;
     href: () => string;
     icon: NavIcon;
-    permission: string;
+    /** A single key, or a list meaning any-of. */
+    permission: string | string[];
     feature?: FeatureKey;
     purchasingFeature?: PurchasingFeatureKey;
 };
