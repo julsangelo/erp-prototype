@@ -83,7 +83,14 @@ class StockDocument extends Model
      */
     public function wasPreparedBy(User $user): bool
     {
-        return in_array($user->id, [$this->created_by, $this->updated_by, $this->submitted_by], true);
+        if (in_array($user->id, [$this->created_by, $this->updated_by, $this->submitted_by], true)) {
+            return true;
+        }
+
+        // An opening balance is prepared by whoever uploaded the file, even when someone else posted it.
+        return $this->source_type === (new OpeningBalanceImport)->getMorphClass()
+            && $this->source_id !== null
+            && OpeningBalanceImport::query()->whereKey($this->source_id)->where('created_by', $user->id)->exists();
     }
 
     protected static function booted(): void
