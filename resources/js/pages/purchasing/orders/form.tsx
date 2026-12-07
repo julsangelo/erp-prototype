@@ -1,0 +1,1080 @@
+import { Link, useForm, usePage } from '@inertiajs/react';
+import type { ReactNode, SubmitEvent } from 'react';
+import {
+    FieldError,
+    fieldStyle,
+    PageHeader,
+    SelectBox,
+} from '@/components/inventory/shared';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import AppLayout from '@/layouts/app-layout';
+import { cn } from '@/lib/utils';
+import { amend, index, show, store, update } from '@/routes/purchasing/orders';
+import type {
+    LineTypeKey,
+    PurchaseOrderFormProps,
+} from '@/types/purchase-orders';
+
+const NONE = 'none';
+
+type LineForm = {
+    key: string;
+    id: number | null;
+    line_type: LineTypeKey;
+    item_id: string;
+    description: string;
+    expense_account: string;
+    asset_class: string;
+    deliver_to_location_id: string;
+    qty: string;
+    uom_id: string;
+    uom_label: string;
+    unit_price: string;
+    vat_type: string;
+    ewt_atc: string;
+    qty_received: string | null;
+};
+
+type OrderForm = {
+    supplier_id: string;
+    order_date: string;
+    expected_date: string;
+    department_id: string;
+    ship_to_location_id: string;
+    currency: string;
+    fx_rate: string;
+    payment_terms_days: string;
+    notes: string;
+    change_note: string;
+    lines: LineForm[];
+};
+
+const pesos = new Intl.NumberFormat('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+});
+
+let nextKey = 0;
+const newKey = () => 'line-' + nextKey++;
+
+function toId(value: number | null | undefined): string {
+    return value === null || value === undefined ? '' : String(value);
+}
+
+export default function PurchaseOrderFormPage({
+    mode,
+    order,
+    defaults,
+    options,
+    settings,
+}: PurchaseOrderFormProps) {
+    const { purchasing } = usePage().props;
+    const multiCurrency = purchasing?.features.multi_currency ?? false;
+    const stockLines = purchasing?.features.stock_lines ?? false;
+    const amending = mode === 'amend';
+    const supplierById = new Map(
+        options.suppliers.map((supplier) => [String(supplier.id), supplier]),
+    );
+    const itemById = new Map(
+        options.items.map((item) => [String(item.id), item]),
+    );
+    const ewtRate = new Map(
+        options.ewtCodes.map((code) => [code.code, Number(code.rate)]),
+    );
+
+    function blankLine(supplierId: string): LineForm {
+        const supplier = supplierById.get(supplierId);
+        const type: LineTypeKey = supplier?.default_line_type ?? 'non_stock';
+
+        return {
+            key: newKey(),
+            id: null,
+            line_type: type,
+            item_id: '',
+            description: '',
+            expense_account: '',
+            asset_class: '',
+            deliver_to_location_id: '',
+            qty: '',
+            uom_id: '',
+            uom_label: '',
+            unit_price: '',
+            vat_type: supplier?.vat_status === 'non_vat' ? 'exempt' : 'vatable',
+            ewt_atc:
+                (type === 'service'
+                    ? supplier?.service_ewt_atc
+                    : supplier?.default_ewt_atc) ?? '',
+            qty_received: null,
+        };
+    }
+
+    const form = useForm<OrderForm>({
+        supplier_id: toId(order?.supplier_id),
+        order_date: order?.order_date ?? defaults.order_date,
+        expected_date: order?.expected_date ?? '',
+        department_id: toId(order?.department_id),
+        ship_to_location_id: toId(order?.ship_to_location_id),
+        currency: order?.currency ?? 'PHP',
+        fx_rate: order?.fx_rate ?? '1',
+        payment_terms_days: order ? String(order.payment_terms_days) : '',
+        notes: order?.notes ?? '',
+        change_note: '',
+        lines: order?.lines.length
+            ? order.lines.map((line) => ({
+                  key: newKey(),
+                  id: line.id,
+                  line_type: line.line_type,
+                  item_id: toId(line.item_id),
+                  description: line.description ?? '',
+                  expense_account: line.expense_account ?? '',
+                  asset_class: line.asset_class ?? '',
+                  deliver_to_location_id: toId(line.deliver_to_location_id),
+                  qty: line.qty ?? '',
+                  uom_id: toId(line.uom_id),
+                  uom_label: line.uom_label ?? '',
+                  unit_price: line.unit_price ?? '',
+                  vat_type: line.vat_type,
+                  ewt_atc: line.ewt_atc ?? '',
+                  qty_received: line.qty_received,
+              }))
+            : [blankLine(toId(order?.supplier_id))],
+    });
+    const data = form.data;
+    const errors = form.errors as Record<string, string | undefined>;
+    const pageErrors = usePage().props.errors as Record<string, string>;
+    const lineTypeOptions = options.lineTypes;
+    const locationOptions = [
+        { value: NONE, label: '—' },
+        ...options.locations.map((location) => ({
+            value: String(location.id),
+            label: location.label,
+        })),
+    ];
+    const ewtOptions = [
+        { value: NONE, label: 'None' },
+        ...options.ewtCodes.map((code) => ({
+            value: code.code,
+            label: code.code + ' · ' + code.label,
+        })),
+    ];
+
+    function set<K extends keyof OrderForm>(key: K, value: OrderForm[K]) {
+        form.setData((previous) => ({ ...previous, [key]: value }));
+        form.clearErrors(key);
+    }
+
+    function setLine(position: number, patch: Partial<LineForm>) {
+        form.setData((previous) => ({
+            ...previous,
+            lines: previous.lines.map((line, at) =>
+                at === position ? { ...line, ...patch } : line,
+            ),
+        }));
+    }
+
+    function pickSupplier(value: string) {
+        const supplier = supplierById.get(value);
+
+        form.setData((previous) => ({
+            ...previous,
+            supplier_id: value,
+            payment_terms_days: supplier
+                ? String(supplier.payment_terms_days)
+                : previous.payment_terms_days,
+            currency:
+                supplier && multiCurrency
+                    ? supplier.currency
+                    : previous.currency,
+            lines: previous.lines.map((line) =>
+                line.id === null &&
+                line.item_id === '' &&
+                line.description === '' &&
+                line.qty === ''
+                    ? { ...blankLine(value), key: line.key }
+                    : line,
+            ),
+        }));
+        form.clearErrors('supplier_id');
+    }
+
+    function pickType(position: number, type: LineTypeKey) {
+        const supplier = supplierById.get(data.supplier_id);
+        const line = data.lines[position];
+        const item = itemById.get(line.item_id);
+
+        setLine(position, {
+            line_type: type,
+            item_id:
+                type === 'stock' && item && !item.stockable ? '' : line.item_id,
+            ewt_atc:
+                line.id === null
+                    ? ((type === 'service'
+                          ? supplier?.service_ewt_atc
+                          : supplier?.default_ewt_atc) ?? '')
+                    : line.ewt_atc,
+        });
+    }
+
+    function pickItem(position: number, value: string) {
+        const item = itemById.get(value);
+
+        setLine(position, {
+            item_id: value === NONE ? '' : value,
+            uom_id: item ? String(item.default_uom_id) : '',
+            description:
+                item && data.lines[position].description === ''
+                    ? item.name
+                    : data.lines[position].description,
+        });
+    }
+
+    function lineAmount(line: LineForm) {
+        const amount = Number(line.qty || 0) * Number(line.unit_price || 0);
+
+        return Number.isFinite(amount) ? amount : 0;
+    }
+
+    const preview = data.lines.reduce(
+        (totals, line) => {
+            const amount = lineAmount(line);
+            const vatable = line.vat_type === 'vatable';
+            const base =
+                vatable && settings.prices_include_vat ? amount / 1.12 : amount;
+            const vat = vatable
+                ? settings.prices_include_vat
+                    ? amount - base
+                    : amount * 0.12
+                : 0;
+            const rate =
+                settings.ewt_enabled && line.ewt_atc
+                    ? (ewtRate.get(line.ewt_atc) ?? 0)
+                    : 0;
+
+            return {
+                base: totals.base + base,
+                vat: totals.vat + vat,
+                ewt: totals.ewt + (base * rate) / 100,
+            };
+        },
+        { base: 0, vat: 0, ewt: 0 },
+    );
+    const total = preview.base + preview.vat;
+
+    function save(event: SubmitEvent<HTMLFormElement>) {
+        event.preventDefault();
+        form.clearErrors();
+        form.transform((values) => ({
+            supplier_id: values.supplier_id ? Number(values.supplier_id) : null,
+            order_date: values.order_date,
+            expected_date: values.expected_date || null,
+            department_id: values.department_id
+                ? Number(values.department_id)
+                : null,
+            ship_to_location_id: values.ship_to_location_id
+                ? Number(values.ship_to_location_id)
+                : null,
+            currency: multiCurrency ? values.currency : null,
+            fx_rate:
+                multiCurrency && values.currency !== 'PHP'
+                    ? values.fx_rate || null
+                    : null,
+            payment_terms_days: values.payment_terms_days
+                ? Number(values.payment_terms_days)
+                : null,
+            notes: values.notes || null,
+            change_note: amending ? values.change_note || null : null,
+            lines: values.lines.map((line) => ({
+                id: line.id,
+                line_type: line.line_type,
+                item_id: line.item_id ? Number(line.item_id) : null,
+                description: line.description || null,
+                expense_account:
+                    line.line_type === 'stock'
+                        ? null
+                        : line.expense_account || null,
+                asset_class:
+                    line.line_type === 'asset'
+                        ? line.asset_class || null
+                        : null,
+                deliver_to_location_id: line.deliver_to_location_id
+                    ? Number(line.deliver_to_location_id)
+                    : null,
+                qty: line.qty,
+                uom_id:
+                    line.item_id && line.uom_id ? Number(line.uom_id) : null,
+                uom_label: line.item_id ? null : line.uom_label || null,
+                unit_price: line.unit_price,
+                vat_type: line.vat_type,
+                ewt_atc: line.ewt_atc || null,
+            })),
+        }));
+
+        const target =
+            order === null
+                ? store()
+                : amending
+                  ? amend(order.id)
+                  : update(order.id);
+
+        form.submit(target, { preserveScroll: true });
+    }
+
+    const title =
+        order === null
+            ? 'New purchase order'
+            : amending
+              ? 'Amend ' + order.number + ' (Rev ' + order.next_revision + ')'
+              : 'Edit ' + order.number;
+
+    return (
+        <AppLayout
+            title={title}
+            breadcrumbs={[
+                { label: 'Purchasing' },
+                { label: 'Purchase orders', href: index().url },
+                ...(order
+                    ? [{ label: order.number, href: show(order.id).url }]
+                    : []),
+                { label: order === null ? 'New' : amending ? 'Amend' : 'Edit' },
+            ]}
+        >
+            <PageHeader
+                title={title}
+                subtitle={
+                    amending
+                        ? 'The change goes through approval again with the new total. The order stays as it is until the amendment is approved.'
+                        : 'Draft purchase order. Submit it for approval from the order page once the lines are complete.'
+                }
+            />
+
+            {(pageErrors.document || pageErrors.lines) && (
+                <p
+                    role="alert"
+                    className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+                >
+                    {pageErrors.document ?? pageErrors.lines}
+                </p>
+            )}
+
+            <form onSubmit={save} className="grid gap-6" noValidate>
+                <section
+                    aria-labelledby="po-header"
+                    className="grid gap-4 rounded-lg border border-border p-4"
+                >
+                    <h2 id="po-header" className="text-[15px] font-semibold">
+                        Order
+                    </h2>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <Field
+                            id="supplier_id"
+                            label="Supplier"
+                            error={errors.supplier_id}
+                            className="lg:col-span-2"
+                        >
+                            {amending ? (
+                                <p className="flex h-10 items-center text-sm">
+                                    {order?.supplier_name}
+                                </p>
+                            ) : (
+                                <SelectBox
+                                    id="supplier_id"
+                                    className="h-10"
+                                    value={data.supplier_id}
+                                    placeholder="Choose a supplier"
+                                    invalid={Boolean(errors.supplier_id)}
+                                    options={options.suppliers.map(
+                                        (supplier) => ({
+                                            value: String(supplier.id),
+                                            label:
+                                                supplier.name +
+                                                ' · ' +
+                                                supplier.code,
+                                        }),
+                                    )}
+                                    onChange={pickSupplier}
+                                />
+                            )}
+                        </Field>
+                        <Field
+                            id="order_date"
+                            label="Order date"
+                            error={errors.order_date}
+                        >
+                            <Input
+                                id="order_date"
+                                type="date"
+                                value={data.order_date}
+                                onChange={(event) =>
+                                    set('order_date', event.target.value)
+                                }
+                                aria-invalid={Boolean(errors.order_date)}
+                                className={fieldStyle}
+                            />
+                        </Field>
+                        <Field
+                            id="expected_date"
+                            label="Expected delivery"
+                            error={errors.expected_date}
+                        >
+                            <Input
+                                id="expected_date"
+                                type="date"
+                                value={data.expected_date}
+                                onChange={(event) =>
+                                    set('expected_date', event.target.value)
+                                }
+                                aria-invalid={Boolean(errors.expected_date)}
+                                className={fieldStyle}
+                            />
+                        </Field>
+                        <Field
+                            id="ship_to_location_id"
+                            label="Ship to"
+                            error={errors.ship_to_location_id}
+                        >
+                            <SelectBox
+                                id="ship_to_location_id"
+                                className="h-10"
+                                value={data.ship_to_location_id || NONE}
+                                options={locationOptions}
+                                onChange={(value) =>
+                                    set(
+                                        'ship_to_location_id',
+                                        value === NONE ? '' : value,
+                                    )
+                                }
+                            />
+                        </Field>
+                        <Field
+                            id="department_id"
+                            label="Department"
+                            error={errors.department_id}
+                        >
+                            <SelectBox
+                                id="department_id"
+                                className="h-10"
+                                value={data.department_id || NONE}
+                                options={[
+                                    { value: NONE, label: 'Any department' },
+                                    ...options.departments.map(
+                                        (department) => ({
+                                            value: String(department.id),
+                                            label: department.name,
+                                        }),
+                                    ),
+                                ]}
+                                onChange={(value) =>
+                                    set(
+                                        'department_id',
+                                        value === NONE ? '' : value,
+                                    )
+                                }
+                            />
+                        </Field>
+                        <Field
+                            id="payment_terms_days"
+                            label="Payment terms (days)"
+                            error={errors.payment_terms_days}
+                        >
+                            <Input
+                                id="payment_terms_days"
+                                inputMode="numeric"
+                                value={data.payment_terms_days}
+                                onChange={(event) =>
+                                    set(
+                                        'payment_terms_days',
+                                        event.target.value,
+                                    )
+                                }
+                                aria-invalid={Boolean(
+                                    errors.payment_terms_days,
+                                )}
+                                className={fieldStyle}
+                            />
+                        </Field>
+                        {multiCurrency && (
+                            <>
+                                <Field
+                                    id="currency"
+                                    label="Currency"
+                                    error={errors.currency}
+                                >
+                                    <SelectBox
+                                        id="currency"
+                                        className="h-10"
+                                        value={data.currency}
+                                        options={options.currencies.map(
+                                            (code) => ({
+                                                value: code,
+                                                label: code,
+                                            }),
+                                        )}
+                                        onChange={(value) =>
+                                            set('currency', value)
+                                        }
+                                    />
+                                </Field>
+                                {data.currency !== 'PHP' && (
+                                    <Field
+                                        id="fx_rate"
+                                        label={
+                                            'Rate (₱ per ' + data.currency + ')'
+                                        }
+                                        error={errors.fx_rate}
+                                    >
+                                        <Input
+                                            id="fx_rate"
+                                            inputMode="decimal"
+                                            value={data.fx_rate}
+                                            onChange={(event) =>
+                                                set(
+                                                    'fx_rate',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            aria-invalid={Boolean(
+                                                errors.fx_rate,
+                                            )}
+                                            className={fieldStyle}
+                                        />
+                                    </Field>
+                                )}
+                            </>
+                        )}
+                    </div>
+                    <Field
+                        id="notes"
+                        label="Notes to supplier"
+                        error={errors.notes}
+                    >
+                        <textarea
+                            id="notes"
+                            value={data.notes}
+                            onChange={(event) =>
+                                set('notes', event.target.value)
+                            }
+                            rows={2}
+                            maxLength={2000}
+                            className="rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-muted/50"
+                        />
+                    </Field>
+                </section>
+
+                <section aria-labelledby="po-lines" className="grid gap-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <h2 id="po-lines" className="text-[15px] font-semibold">
+                            Lines
+                        </h2>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                                form.setData('lines', [
+                                    ...data.lines,
+                                    blankLine(data.supplier_id),
+                                ])
+                            }
+                        >
+                            Add line
+                        </Button>
+                    </div>
+                    {errors.lines && (
+                        <FieldError id="lines-error" message={errors.lines} />
+                    )}
+
+                    {data.lines.map((line, position) => {
+                        const item = itemById.get(line.item_id);
+                        const received = Number(line.qty_received ?? 0) > 0;
+                        const err = (field: string) =>
+                            errors['lines.' + position + '.' + field];
+                        const id = (field: string) =>
+                            'line-' + position + '-' + field;
+                        const itemOptions = options.items
+                            .filter(
+                                (option) =>
+                                    line.line_type !== 'stock' ||
+                                    option.stockable,
+                            )
+                            .map((option) => ({
+                                value: String(option.id),
+                                label: option.sku + ' ' + option.name,
+                            }));
+                        const showItem =
+                            line.line_type === 'stock' ||
+                            (stockLines && options.items.length > 0) ||
+                            line.item_id !== '';
+
+                        return (
+                            <fieldset
+                                key={line.key}
+                                className="grid gap-3 rounded-lg border border-border p-4"
+                            >
+                                <legend className="sr-only">
+                                    Line {position + 1}
+                                </legend>
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                    <span className="text-sm font-medium">
+                                        Line {position + 1}
+                                        {received && (
+                                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                                                {line.qty_received} received —
+                                                type and item are locked
+                                            </span>
+                                        )}
+                                    </span>
+                                    <div className="flex items-center gap-3">
+                                        <span className="text-sm tabular-nums">
+                                            {pesos.format(lineAmount(line))}
+                                        </span>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            disabled={
+                                                received ||
+                                                data.lines.length === 1
+                                            }
+                                            onClick={() =>
+                                                form.setData(
+                                                    'lines',
+                                                    data.lines.filter(
+                                                        (_, at) =>
+                                                            at !== position,
+                                                    ),
+                                                )
+                                            }
+                                        >
+                                            Remove
+                                        </Button>
+                                    </div>
+                                </div>
+                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                                    <Field
+                                        id={id('line_type')}
+                                        label="Type"
+                                        error={err('line_type')}
+                                    >
+                                        <SelectBox
+                                            id={id('line_type')}
+                                            className="h-10"
+                                            value={line.line_type}
+                                            disabled={received}
+                                            invalid={Boolean(err('line_type'))}
+                                            options={
+                                                lineTypeOptions.some(
+                                                    (option) =>
+                                                        option.value ===
+                                                        line.line_type,
+                                                )
+                                                    ? lineTypeOptions
+                                                    : [
+                                                          {
+                                                              value: line.line_type,
+                                                              label: 'Stock (switched off)',
+                                                          },
+                                                          ...lineTypeOptions,
+                                                      ]
+                                            }
+                                            onChange={(value) =>
+                                                pickType(
+                                                    position,
+                                                    value as LineTypeKey,
+                                                )
+                                            }
+                                        />
+                                    </Field>
+                                    {showItem && (
+                                        <Field
+                                            id={id('item_id')}
+                                            label={
+                                                line.line_type === 'stock'
+                                                    ? 'Item'
+                                                    : 'Item (optional)'
+                                            }
+                                            error={err('item_id')}
+                                            className="lg:col-span-2"
+                                        >
+                                            <SelectBox
+                                                id={id('item_id')}
+                                                className="h-10"
+                                                value={line.item_id || NONE}
+                                                disabled={received}
+                                                invalid={Boolean(
+                                                    err('item_id'),
+                                                )}
+                                                options={[
+                                                    {
+                                                        value: NONE,
+                                                        label:
+                                                            line.line_type ===
+                                                            'stock'
+                                                                ? 'Choose an item'
+                                                                : 'No item',
+                                                    },
+                                                    ...itemOptions,
+                                                ]}
+                                                onChange={(value) =>
+                                                    pickItem(position, value)
+                                                }
+                                            />
+                                        </Field>
+                                    )}
+                                    <Field
+                                        id={id('description')}
+                                        label="Description"
+                                        error={err('description')}
+                                        className={
+                                            showItem
+                                                ? 'lg:col-span-3'
+                                                : 'lg:col-span-5'
+                                        }
+                                    >
+                                        <Input
+                                            id={id('description')}
+                                            value={line.description}
+                                            maxLength={255}
+                                            placeholder={item?.name}
+                                            onChange={(event) =>
+                                                setLine(position, {
+                                                    description:
+                                                        event.target.value,
+                                                })
+                                            }
+                                            aria-invalid={Boolean(
+                                                err('description'),
+                                            )}
+                                            className={fieldStyle}
+                                        />
+                                    </Field>
+                                    {(line.line_type === 'non_stock' ||
+                                        line.line_type === 'service') && (
+                                        <Field
+                                            id={id('expense_account')}
+                                            label="Expense account"
+                                            error={err('expense_account')}
+                                        >
+                                            <Input
+                                                id={id('expense_account')}
+                                                value={line.expense_account}
+                                                maxLength={100}
+                                                placeholder="6150 Factory supplies"
+                                                onChange={(event) =>
+                                                    setLine(position, {
+                                                        expense_account:
+                                                            event.target.value,
+                                                    })
+                                                }
+                                                aria-invalid={Boolean(
+                                                    err('expense_account'),
+                                                )}
+                                                className={fieldStyle}
+                                            />
+                                        </Field>
+                                    )}
+                                    {line.line_type === 'asset' && (
+                                        <Field
+                                            id={id('asset_class')}
+                                            label="Asset class"
+                                            error={err('asset_class')}
+                                        >
+                                            <Input
+                                                id={id('asset_class')}
+                                                value={line.asset_class}
+                                                maxLength={100}
+                                                placeholder="Equipment"
+                                                onChange={(event) =>
+                                                    setLine(position, {
+                                                        asset_class:
+                                                            event.target.value,
+                                                    })
+                                                }
+                                                aria-invalid={Boolean(
+                                                    err('asset_class'),
+                                                )}
+                                                className={fieldStyle}
+                                            />
+                                        </Field>
+                                    )}
+                                    <Field
+                                        id={id('deliver_to_location_id')}
+                                        label="Deliver to"
+                                        error={err('deliver_to_location_id')}
+                                    >
+                                        <SelectBox
+                                            id={id('deliver_to_location_id')}
+                                            className="h-10"
+                                            value={
+                                                line.deliver_to_location_id ||
+                                                NONE
+                                            }
+                                            options={locationOptions}
+                                            onChange={(value) =>
+                                                setLine(position, {
+                                                    deliver_to_location_id:
+                                                        value === NONE
+                                                            ? ''
+                                                            : value,
+                                                })
+                                            }
+                                        />
+                                    </Field>
+                                    <Field
+                                        id={id('qty')}
+                                        label="Qty"
+                                        error={err('qty')}
+                                    >
+                                        <Input
+                                            id={id('qty')}
+                                            inputMode="decimal"
+                                            value={line.qty}
+                                            onChange={(event) =>
+                                                setLine(position, {
+                                                    qty: event.target.value,
+                                                })
+                                            }
+                                            aria-invalid={Boolean(err('qty'))}
+                                            className={cn(
+                                                fieldStyle,
+                                                'text-right tabular-nums',
+                                            )}
+                                        />
+                                    </Field>
+                                    <Field
+                                        id={id('unit')}
+                                        label="Unit"
+                                        error={
+                                            err('uom_id') ?? err('uom_label')
+                                        }
+                                    >
+                                        {item ? (
+                                            <SelectBox
+                                                id={id('unit')}
+                                                className="h-10"
+                                                value={line.uom_id}
+                                                invalid={Boolean(err('uom_id'))}
+                                                options={item.uoms.map(
+                                                    (uom) => ({
+                                                        value: String(uom.id),
+                                                        label: uom.symbol,
+                                                    }),
+                                                )}
+                                                onChange={(value) =>
+                                                    setLine(position, {
+                                                        uom_id: value,
+                                                    })
+                                                }
+                                            />
+                                        ) : (
+                                            <Input
+                                                id={id('unit')}
+                                                value={line.uom_label}
+                                                maxLength={20}
+                                                placeholder="job, rolls, unit"
+                                                onChange={(event) =>
+                                                    setLine(position, {
+                                                        uom_label:
+                                                            event.target.value,
+                                                    })
+                                                }
+                                                className={fieldStyle}
+                                            />
+                                        )}
+                                    </Field>
+                                    <Field
+                                        id={id('unit_price')}
+                                        label="Unit price"
+                                        error={err('unit_price')}
+                                    >
+                                        <Input
+                                            id={id('unit_price')}
+                                            inputMode="decimal"
+                                            value={line.unit_price}
+                                            onChange={(event) =>
+                                                setLine(position, {
+                                                    unit_price:
+                                                        event.target.value,
+                                                })
+                                            }
+                                            aria-invalid={Boolean(
+                                                err('unit_price'),
+                                            )}
+                                            className={cn(
+                                                fieldStyle,
+                                                'text-right tabular-nums',
+                                            )}
+                                        />
+                                    </Field>
+                                    <Field
+                                        id={id('vat_type')}
+                                        label="VAT"
+                                        error={err('vat_type')}
+                                    >
+                                        <SelectBox
+                                            id={id('vat_type')}
+                                            className="h-10"
+                                            value={line.vat_type}
+                                            options={options.vatTypes}
+                                            onChange={(value) =>
+                                                setLine(position, {
+                                                    vat_type: value,
+                                                })
+                                            }
+                                        />
+                                    </Field>
+                                    {settings.ewt_enabled && (
+                                        <Field
+                                            id={id('ewt_atc')}
+                                            label="EWT"
+                                            error={err('ewt_atc')}
+                                        >
+                                            <SelectBox
+                                                id={id('ewt_atc')}
+                                                className="h-10"
+                                                value={line.ewt_atc || NONE}
+                                                options={ewtOptions}
+                                                onChange={(value) =>
+                                                    setLine(position, {
+                                                        ewt_atc:
+                                                            value === NONE
+                                                                ? ''
+                                                                : value,
+                                                    })
+                                                }
+                                            />
+                                        </Field>
+                                    )}
+                                </div>
+                            </fieldset>
+                        );
+                    })}
+                </section>
+
+                <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
+                    <div className="grid content-start gap-4">
+                        {amending && (
+                            <Field
+                                id="change_note"
+                                label="What changes and why"
+                                error={errors.change_note}
+                            >
+                                <Input
+                                    id="change_note"
+                                    value={data.change_note}
+                                    maxLength={500}
+                                    placeholder="e.g. bottles 15,000 → 18,000 for the Q1 run"
+                                    onChange={(event) =>
+                                        set('change_note', event.target.value)
+                                    }
+                                    className={fieldStyle}
+                                />
+                            </Field>
+                        )}
+                    </div>
+                    <section
+                        aria-labelledby="po-preview"
+                        className="grid content-start gap-2 rounded-lg border border-border p-4"
+                    >
+                        <h2
+                            id="po-preview"
+                            className="text-[15px] font-semibold"
+                        >
+                            Totals (preview)
+                        </h2>
+                        <dl className="grid gap-1.5 text-sm">
+                            <PreviewRow label="Net of VAT">
+                                {pesos.format(preview.base)}
+                            </PreviewRow>
+                            <PreviewRow label="VAT 12%">
+                                {pesos.format(preview.vat)}
+                            </PreviewRow>
+                            <PreviewRow label="Total" strong>
+                                {pesos.format(total)}
+                            </PreviewRow>
+                            {settings.ewt_enabled && (
+                                <PreviewRow label="EWT to withhold" minus>
+                                    {pesos.format(preview.ewt)}
+                                </PreviewRow>
+                            )}
+                            <PreviewRow label="Net payable" strong>
+                                {pesos.format(total - preview.ewt)}
+                            </PreviewRow>
+                        </dl>
+                        <p className="text-xs text-muted-foreground">
+                            {settings.prices_include_vat
+                                ? 'Prices include VAT.'
+                                : 'Prices exclude VAT.'}{' '}
+                            Final amounts are calculated when you save.
+                        </p>
+                    </section>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2">
+                    <Button asChild variant="outline" size="sm">
+                        <Link href={order ? show(order.id).url : index().url}>
+                            Cancel
+                        </Link>
+                    </Button>
+                    <Button type="submit" size="sm" disabled={form.processing}>
+                        {amending
+                            ? 'Submit amendment for approval'
+                            : 'Save draft'}
+                    </Button>
+                </div>
+            </form>
+        </AppLayout>
+    );
+}
+
+function Field({
+    id,
+    label,
+    error,
+    className,
+    children,
+}: {
+    id: string;
+    label: string;
+    error?: string;
+    className?: string;
+    children: ReactNode;
+}) {
+    return (
+        <div className={cn('grid min-w-0 content-start gap-1.5', className)}>
+            <Label htmlFor={id} data-invalid={error ? true : undefined}>
+                {label}
+            </Label>
+            {children}
+            <FieldError id={id + '-error'} message={error} />
+        </div>
+    );
+}
+
+function PreviewRow({
+    label,
+    strong,
+    minus,
+    children,
+}: {
+    label: string;
+    strong?: boolean;
+    minus?: boolean;
+    children: ReactNode;
+}) {
+    return (
+        <div
+            className={cn(
+                'flex justify-between gap-3',
+                strong && 'border-t border-border pt-1.5 font-semibold',
+            )}
+        >
+            <dt className={strong ? '' : 'text-muted-foreground'}>{label}</dt>
+            <dd className="whitespace-nowrap tabular-nums">
+                {minus ? '−₱' : '₱'}
+                {children}
+            </dd>
+        </div>
+    );
+}
