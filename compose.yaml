@@ -1,0 +1,125 @@
+# Local development with the PHP 8.5 runtime provided by Laravel Sail.
+# Prerequisites: Docker Compose v2 and Composer dependencies (composer install).
+# On a fresh checkout, copy .env.example to .env before running these commands.
+# For an existing .env, use the MySQL settings from .env.example.
+# DB_USERNAME must be a non-root application user (for example, sail).
+#
+# First-time setup (run npm inside Docker to install Linux native packages).
+# Only generate an application key for a new .env; preserve existing keys.
+#   docker compose build
+#   docker compose up -d --wait mysql
+#   docker compose run --rm laravel.test php artisan key:generate --no-interaction
+#   docker compose run --rm laravel.test php artisan migrate --no-interaction
+#   docker compose run --rm laravel.test npm ci
+#   docker compose up -d
+#
+# Daily use: docker compose up -d / docker compose down
+# Artisan: docker compose exec --user sail laravel.test php artisan <command>
+# Tests: docker compose exec --user sail laravel.test php artisan test --compact
+# MySQL data persists in the sail-mysql volume; uploads stay in the project.
+# After lockfile changes, run composer install / npm ci inside laravel.test,
+# then restart the services. Rebuild after changes to the Sail runtime.
+
+x-sail: &sail
+    build:
+        context: ./vendor/laravel/sail/runtimes/8.5
+        dockerfile: Dockerfile
+        args:
+            WWWGROUP: '${WWWGROUP:-1000}'
+            NODE_VERSION: '24'
+    image: erp-prototype-sail-8.5/app
+    extra_hosts:
+        - 'host.docker.internal:host-gateway'
+    environment: &sail-environment
+        WWWUSER: '${WWWUSER:-1000}'
+        LARAVEL_SAIL: '1'
+        XDEBUG_MODE: '${SAIL_XDEBUG_MODE:-off}'
+        XDEBUG_CONFIG: '${SAIL_XDEBUG_CONFIG:-client_host=host.docker.internal}'
+        DB_CONNECTION: mysql
+        DB_HOST: mysql
+        DB_PORT: '3306'
+        DB_DATABASE: '${DB_DATABASE:-erp_prototype}'
+        DB_USERNAME: '${DB_USERNAME:-sail}'
+        DB_PASSWORD: '${DB_PASSWORD:-password}'
+    volumes:
+        - '.:/var/www/html'
+
+services:
+    laravel.test:
+        <<: *sail
+        depends_on:
+            mysql:
+                condition: service_healthy
+        ports:
+            - '127.0.0.1:${APP_PORT:-8000}:80'
+        healthcheck:
+            test:
+                - CMD
+                - php
+                - -r
+                - "exit(@file_get_contents('http://127.0.0.1/up') === false ? 1 : 0);"
+            interval: 10s
+            timeout: 5s
+            retries: 5
+            start_period: 20s
+
+    vite:
+        <<: *sail
+        command:
+            - npm
+            - run
+            - dev
+            - --
+            - --port
+            - '${VITE_PORT:-5173}'
+            - --strictPort
+        ports:
+            - '127.0.0.1:${VITE_PORT:-5173}:${VITE_PORT:-5173}'
+        environment:
+            <<: *sail-environment
+            CHOKIDAR_USEPOLLING: '${CHOKIDAR_USEPOLLING:-true}'
+        depends_on:
+            laravel.test:
+                condition: service_healthy
+
+    queue:
+        <<: *sail
+        command:
+            - php
+            - artisan
+            - queue:work
+            - --sleep=3
+            - --tries=3
+            - --timeout=60
+        restart: unless-stopped
+        depends_on:
+            laravel.test:
+                condition: service_healthy
+
+    mysql:
+        image: mysql:8.4
+        ports:
+            - '127.0.0.1:${FORWARD_DB_PORT:-3307}:3306'
+        environment:
+            MYSQL_ROOT_PASSWORD: '${DB_ROOT_PASSWORD:-password}'
+            MYSQL_DATABASE: '${DB_DATABASE:-erp_prototype}'
+            MYSQL_USER: '${DB_USERNAME:-sail}'
+            MYSQL_PASSWORD: '${DB_PASSWORD:-password}'
+        volumes:
+            - 'sail-mysql:/var/lib/mysql'
+            - './vendor/laravel/sail/database/mysql/create-testing-database.sh:/docker-entrypoint-initdb.d/10-create-testing-database.sh:ro'
+        healthcheck:
+            test:
+                - CMD-SHELL
+                - >-
+                    MYSQL_PWD="$${MYSQL_PASSWORD}"
+                    mysql --protocol=TCP --host=127.0.0.1
+                    --user="$${MYSQL_USER}" --database="$${MYSQL_DATABASE}"
+                    --execute="SELECT 1" > /dev/null
+            interval: 10s
+            timeout: 5s
+            retries: 10
+            start_period: 30s
+
+volumes:
+    sail-mysql:
