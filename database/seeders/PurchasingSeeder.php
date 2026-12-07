@@ -53,6 +53,7 @@ class PurchasingSeeder extends Seeder
 
         if (app()->environment('local')) {
             $this->call(PurchasingDemoDocumentsSeeder::class);
+            $this->call(PurchasingDemoBillingSeeder::class);
         }
     }
 

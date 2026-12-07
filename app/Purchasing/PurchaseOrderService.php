@@ -512,6 +512,11 @@ class PurchaseOrderService
             'notes' => $header['notes'],
         ]);
 
+        // The VAT basis is a snapshot taken while the order is a draft; it is frozen once the order is sent.
+        if (! $order->exists || $order->isDraft()) {
+            $order->prices_include_vat = PurchasingSetting::current()->prices_include_vat;
+        }
+
         foreach ($totals as $field => $value) {
             $order->{$field} = $value;
         }
@@ -676,7 +681,9 @@ class PurchaseOrderService
             throw ValidationException::withMessages($errors);
         }
 
-        [$priced, $totals] = $this->price($lines, $settings);
+        // A draft is priced under today's setting; a sent order keeps the basis it was priced under.
+        $includesVat = $order !== null && $order->exists && ! $order->isDraft() ? $order->prices_include_vat : $settings->prices_include_vat;
+        [$priced, $totals] = $this->price($lines, $settings, $includesVat);
 
         return [
             'header' => [
@@ -697,14 +704,14 @@ class PurchaseOrderService
     }
 
     /**
-     * Line amounts and order totals under the given settings.
+     * Line amounts and order totals under the given VAT basis and the settings' EWT switch.
      *
      * @param  list<LineSnapshot>  $lines
      * @return array{list<LineSnapshot>, Totals}
      */
-    private function price(array $lines, PurchasingSetting $settings): array
+    private function price(array $lines, PurchasingSetting $settings, bool $pricesIncludeVat): array
     {
-        $calculation = PurchaseOrderCalculator::forSettings($settings)->calculate(array_map(fn (array $line): array => [
+        $calculation = (new PurchaseOrderCalculator($pricesIncludeVat, $settings->ewt_enabled))->calculate(array_map(fn (array $line): array => [
             'qty' => $line['qty_ordered'],
             'unit_price' => $line['unit_price'],
             'vat_type' => $line['vat_type'],
@@ -754,7 +761,7 @@ class PurchaseOrderService
             $snapshot['header']['fx_rate'] = '1';
         }
 
-        [$snapshot['lines'], $snapshot['totals']] = $this->price($snapshot['lines'], $settings);
+        [$snapshot['lines'], $snapshot['totals']] = $this->price($snapshot['lines'], $settings, $order->prices_include_vat);
 
         return $snapshot;
     }

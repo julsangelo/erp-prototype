@@ -322,14 +322,13 @@ class SupplierInvoiceService
             }
 
             $settings = PurchasingSetting::current();
-            $calculator = PurchaseOrderCalculator::forSettings($settings);
             $grni = BigDecimal::zero();
             $orders = [];
 
             foreach ($this->lines($invoice) as $line) {
                 $orderLine = PurchaseOrderLine::query()->whereKey($line->purchase_order_line_id)->lockForUpdate()->firstOrFail();
                 $grniQty = $this->grniQty($invoice, $line, $orderLine);
-                $grniNet = $calculator->line(['qty' => $grniQty, 'unit_price' => $orderLine->unit_price, 'vat_type' => $orderLine->vat_type])['base'];
+                $grniNet = $this->grniNet($orderLine, $grniQty);
                 $grni = $grni->plus($grniNet);
                 $line->variance_amount = (string) BigDecimal::of($line->net_amount)->minus($grniNet);
                 $line->save();
@@ -378,6 +377,8 @@ class SupplierInvoiceService
             $invoice = $this->lock($invoice);
             $this->assertOpen($invoice);
 
+            $this->debitMemos->releaseForInvoice($invoice, $user);
+
             return $this->markVoided($invoice, $user, $reason, 'supplier_invoice.cancelled', "Cancelled supplier invoice {$invoice->number}.");
         }, attempts: 3);
     }
@@ -391,6 +392,8 @@ class SupplierInvoiceService
             if ($invoice->status !== SupplierInvoiceStatus::Posted) {
                 throw new DocumentStateException('Only posted invoices are voided this way; cancel an unposted invoice instead.');
             }
+
+            $this->debitMemos->releaseForInvoice($invoice, $user);
 
             $date = now()->toDateString();
 
@@ -487,7 +490,6 @@ class SupplierInvoiceService
      */
     private function adjustments(SupplierInvoice $invoice, Collection $lines): array
     {
-        $calculator = PurchaseOrderCalculator::forSettings(PurchasingSetting::current());
         $results = $this->results($invoice, $lines);
         $adjustments = [];
 
@@ -510,7 +512,7 @@ class SupplierInvoiceService
                 'line' => $line,
                 'qty' => $qty,
                 'unit_price' => $price,
-                'amounts' => $calculator->line([
+                'amounts' => PurchaseOrderCalculator::forOrder($this->order($orderLine), PurchasingSetting::current())->line([
                     'qty' => $qty,
                     'unit_price' => $price,
                     'vat_type' => $line->vat_type,
@@ -595,12 +597,7 @@ class SupplierInvoiceService
      */
     private function variance(SupplierInvoice $invoice, SupplierInvoiceLine $line, PurchaseOrderLine $orderLine): string
     {
-        $calculator = PurchaseOrderCalculator::forSettings(PurchasingSetting::current());
-        $grniNet = $calculator->line([
-            'qty' => $this->grniQty($invoice, $line, $orderLine),
-            'unit_price' => $orderLine->unit_price,
-            'vat_type' => $orderLine->vat_type,
-        ])['base'];
+        $grniNet = $this->grniNet($orderLine, $this->grniQty($invoice, $line, $orderLine));
 
         return (string) BigDecimal::of($line->net_amount)->minus($grniNet);
     }
@@ -631,7 +628,10 @@ class SupplierInvoiceService
     private function build(array $data, ?SupplierInvoice $invoice): array
     {
         $companyId = Company::current()->id;
-        $calculator = PurchaseOrderCalculator::forSettings(PurchasingSetting::current());
+        $settings = PurchasingSetting::current();
+        /** @var PurchaseOrderCalculator|null $calculator the VAT basis of the first order; one invoice cannot mix bases */
+        $calculator = null;
+        $basis = null;
         /** @var list<array{purchase_order_line_id: int|string, qty: int|float|string, unit_price: int|float|string}> $input */
         $input = is_array($data['lines'] ?? null) ? array_values($data['lines']) : [];
         $errors = [];
@@ -680,6 +680,16 @@ class SupplierInvoiceService
 
                 continue;
             }
+
+            $basis ??= $order->prices_include_vat;
+
+            if ($order->prices_include_vat !== $basis) {
+                $errors["lines.{$index}.purchase_order_line_id"] = "{$order->number} prices ".($order->prices_include_vat ? 'include' : 'exclude').' VAT, unlike the other purchase orders on this invoice; invoice them separately.';
+
+                continue;
+            }
+
+            $calculator ??= PurchaseOrderCalculator::forOrder($order, $settings);
 
             $qty = BigDecimal::of((string) $row['qty'])->toScale(4, RoundingMode::HalfUp);
 
@@ -734,7 +744,7 @@ class SupplierInvoiceService
         $given = $data['fx_rate'] ?? null;
         $rate = ! $foreign ? '1' : ((is_string($given) || is_numeric($given)) && (string) $given !== '' ? (string) $given : (string) $fxRate);
 
-        $totals = $calculator->calculate(array_map(fn (array $line): array => [
+        $totals = ($calculator ?? PurchaseOrderCalculator::forSettings($settings))->calculate(array_map(fn (array $line): array => [
             'qty' => $line['qty'],
             'unit_price' => $line['unit_price'],
             'vat_type' => $line['vat_type'],
@@ -861,6 +871,19 @@ class SupplierInvoiceService
     private function lines(SupplierInvoice $invoice): Collection
     {
         return SupplierInvoiceLine::query()->where('supplier_invoice_id', $invoice->id)->orderBy('line_no')->with('orderLine')->get();
+    }
+
+    /** Net value (4 dp) of a qty at the PO's net price: the same price receiving values goods at. */
+    private function grniNet(PurchaseOrderLine $orderLine, string $qty): string
+    {
+        return (string) BigDecimal::of($qty)
+            ->multipliedBy($orderLine->netUnitPrice($this->order($orderLine)->prices_include_vat))
+            ->toScale(4, RoundingMode::HalfUp);
+    }
+
+    private function order(PurchaseOrderLine $orderLine): PurchaseOrder
+    {
+        return $orderLine->order ?? PurchaseOrder::query()->findOrFail($orderLine->purchase_order_id);
     }
 
     private function orderLine(SupplierInvoiceLine $line): PurchaseOrderLine

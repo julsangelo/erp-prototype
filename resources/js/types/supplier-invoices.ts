@@ -10,7 +10,7 @@ export type SupplierInvoiceStatus =
 
 export type MatchStatusKey = 'ok' | 'price' | 'qty' | 'no_receipt';
 
-export type DebitMemoStatus = 'draft' | 'posted' | 'applied';
+export type DebitMemoStatus = 'draft' | 'posted' | 'applied' | 'cancelled';
 
 export type OrderRef = { id: number; number: string };
 

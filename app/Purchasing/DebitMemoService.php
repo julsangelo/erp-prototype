@@ -103,6 +103,36 @@ class DebitMemoService
         }, attempts: 3);
     }
 
+    /**
+     * An invoice is being voided: its draft debit memos are cancelled (the claim they carried is gone with
+     * the invoice); a posted or applied memo was already sent to the supplier, so it blocks the void.
+     * Runs inside the caller's transaction.
+     */
+    public function releaseForInvoice(SupplierInvoice $invoice, User $user): void
+    {
+        $memos = DebitMemo::query()->where('supplier_invoice_id', $invoice->id)->orderBy('id')->lockForUpdate()->get();
+        $sent = $memos->first(fn (DebitMemo $memo): bool => in_array($memo->status, [DebitMemoStatus::Posted, DebitMemoStatus::Applied], true));
+
+        if ($sent !== null) {
+            throw new DocumentStateException("Debit memo {$sent->number} raised from {$invoice->number} is already {$sent->status->label()}; it cannot be undone here, so the invoice cannot be voided.", 'reason');
+        }
+
+        foreach ($memos as $memo) {
+            if ($memo->status !== DebitMemoStatus::Draft) {
+                continue;
+            }
+
+            $memo->status = DebitMemoStatus::Cancelled;
+            $memo->updated_by = $user->id;
+            $memo->save();
+
+            ActivityLogger::record('debit_memo.cancelled', $memo, "Cancelled draft debit memo {$memo->number}: invoice {$invoice->number} was voided.", [
+                'before' => ['status' => DebitMemoStatus::Draft->value],
+                'after' => ['status' => DebitMemoStatus::Cancelled->value],
+            ]);
+        }
+    }
+
     private function peso(string $amount, string $rate): string
     {
         return (string) BigDecimal::of($amount)->multipliedBy($rate)->toScale(4, RoundingMode::HalfUp);

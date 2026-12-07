@@ -304,7 +304,7 @@ class SupplierInvoicePresenter
             'pickableOrders' => $supplier === null ? $this->invoiceableOrders(null, []) : [],
             'defaults' => ['invoice_date' => now()->toDateString()],
             'settings' => [
-                'prices_include_vat' => $settings->prices_include_vat,
+                'prices_include_vat' => $first->prices_include_vat ?? $settings->prices_include_vat,
                 'ewt_enabled' => $settings->ewt_enabled,
             ],
             'canViewPrices' => $prices,

@@ -9,6 +9,7 @@ use App\Inventory\Format;
 use App\Models\ActivityLog;
 use App\Models\ApprovalStep;
 use App\Models\Company;
+use App\Models\DebitMemo;
 use App\Models\Department;
 use App\Models\Item;
 use App\Models\Location;
@@ -19,6 +20,7 @@ use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestLine;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\Uom;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ApprovalStepStatus;
@@ -112,7 +114,7 @@ class PurchaseOrderPresenter
                     'ewt' => $this->money($order->ewt_amount, $prices),
                     'net_payable' => $this->money($order->net_payable, $prices),
                     'ewt_note' => $this->ewtNote($order),
-                    'prices_include_vat' => $settings->prices_include_vat,
+                    'prices_include_vat' => $order->prices_include_vat,
                     'ewt_enabled' => $settings->ewt_enabled,
                 ],
                 'has_receipts' => $received,
@@ -126,6 +128,7 @@ class PurchaseOrderPresenter
             'revisions' => $this->revisions($order, $prices),
             'activity' => $this->activity($order),
             'receiving' => $this->receiving->forOrder($order),
+            'billing' => $this->billing($order, $prices),
             'can' => [...$this->abilities($order, $received), 'view_prices' => $prices],
         ];
     }
@@ -276,6 +279,43 @@ class PurchaseOrderPresenter
             'vatTypes' => array_map(fn (VatType $type): array => ['value' => $type->value, 'label' => $type->label()], VatType::cases()),
             'ewtCodes' => array_map(fn (array $code): array => [...$code, 'rate' => (string) Format::raw($code['rate'])], EwtCode::all()),
             'currencies' => ['PHP', 'USD', 'EUR', 'JPY', 'CNY', 'SGD', 'AUD'],
+        ];
+    }
+
+    /**
+     * Supplier invoices that bill this order's lines and the debit memos raised from them, for the document
+     * chain next to the receipts. Amounts are null without purchasing.prices.view.
+     *
+     * @return array{invoices: list<array<string, mixed>>, debit_memos: list<array<string, mixed>>}
+     */
+    private function billing(PurchaseOrder $order, bool $prices): array
+    {
+        $invoices = SupplierInvoice::query()
+            ->whereHas('lines', fn (Builder $query) => $query->whereIn('purchase_order_line_id', PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->select('id')))
+            ->orderBy('id')
+            ->get();
+        $memos = $invoices->isEmpty() ? collect() : DebitMemo::query()->whereIn('supplier_invoice_id', $invoices->modelKeys())->orderBy('id')->get();
+
+        return [
+            'invoices' => array_values($invoices->map(fn (SupplierInvoice $invoice): array => [
+                'id' => $invoice->id,
+                'number' => $invoice->number,
+                'supplier_invoice_no' => $invoice->supplier_invoice_no,
+                'invoice_date' => $invoice->invoice_date->toDateString(),
+                'status' => $invoice->status->value,
+                'status_label' => $invoice->status->label(),
+                'total' => $this->money($invoice->total, $prices),
+                'currency' => $invoice->currency,
+            ])->all()),
+            'debit_memos' => array_values($memos->map(fn (DebitMemo $memo): array => [
+                'id' => $memo->id,
+                'number' => $memo->number,
+                'invoice_number' => $invoices->firstWhere('id', $memo->supplier_invoice_id)?->number,
+                'status' => $memo->status->value,
+                'status_label' => $memo->status->label(),
+                'total' => $this->money($memo->total, $prices),
+                'currency' => $memo->currency,
+            ])->all()),
         ];
     }
 

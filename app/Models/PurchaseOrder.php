@@ -33,6 +33,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $buyer_id
  * @property string $currency
  * @property string $fx_rate
+ * @property bool $prices_include_vat
  * @property int $payment_terms_days
  * @property MatchMode $match_mode
  * @property string|null $notes
@@ -80,6 +81,7 @@ class PurchaseOrder extends Model implements Approvable
         'revision' => 1,
         'currency' => 'PHP',
         'fx_rate' => '1',
+        'prices_include_vat' => false,
     ];
 
     public function isDraft(): bool
@@ -260,6 +262,7 @@ class PurchaseOrder extends Model implements Approvable
             'ship_to_location_id' => 'integer',
             'buyer_id' => 'integer',
             'fx_rate' => 'decimal:6',
+            'prices_include_vat' => 'boolean',
             'payment_terms_days' => 'integer',
             'match_mode' => MatchMode::class,
             'subtotal' => 'decimal:4',

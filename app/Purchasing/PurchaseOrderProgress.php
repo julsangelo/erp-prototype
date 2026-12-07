@@ -9,6 +9,7 @@ use App\Models\PurchaseOrderLine;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Illuminate\Support\Collection;
 
 /**
  * Receipt rules shared by goods receipts, delivery confirmations and service acceptances: which orders
@@ -16,7 +17,11 @@ use Brick\Math\RoundingMode;
  */
 class PurchaseOrderProgress
 {
-    /** Statuses a receipt may be recorded against. */
+    /**
+     * Statuses a receipt may be recorded against. Billed is deliberately absent: an order is only billed when
+     * every line is fully received and invoiced, so nothing is left to receive until an invoice is voided
+     * (which reopens the order) or the receipt is reversed.
+     */
     public const array RECEIVABLE = [
         PurchaseOrderStatus::Sent,
         PurchaseOrderStatus::PartiallyReceived,
@@ -36,6 +41,7 @@ class PurchaseOrderProgress
 
         throw new DocumentStateException(match ($order->status) {
             PurchaseOrderStatus::Draft, PurchaseOrderStatus::ForApproval, PurchaseOrderStatus::Approved => "Purchase order {$order->number} is {$order->status->label()}; send it to the supplier before receiving against it.",
+            PurchaseOrderStatus::Billed => "Purchase order {$order->number} is fully received and billed; void the supplier invoice to reopen it before receiving more.",
             default => "Purchase order {$order->number} is {$order->status->label()}; receipts against it are refused.",
         }, $field);
     }
@@ -69,29 +75,47 @@ class PurchaseOrderProgress
     }
 
     /**
-     * Sent → partially received → received from the lines' received qty (and back when a receipt is
-     * reversed). Orders outside the receivable statuses keep their status.
+     * The status the lines' received qty give an order that is open for receiving: sent → partially
+     * received → received. The one place that derives it; PurchaseOrderBilling reuses it when an order
+     * leaves billed.
+     *
+     * @param  Collection<int, PurchaseOrderLine>  $lines
+     */
+    public function receivedStatus(Collection $lines): PurchaseOrderStatus
+    {
+        $all = $lines->isNotEmpty() && $lines->every(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isGreaterThanOrEqualTo($line->qty_ordered));
+        $any = $lines->contains(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isPositive());
+
+        return $all ? PurchaseOrderStatus::Received : ($any ? PurchaseOrderStatus::PartiallyReceived : PurchaseOrderStatus::Sent);
+    }
+
+    /**
+     * Sent → partially received → received → billed from the lines' received and invoiced qty, and back when
+     * a receipt is reversed or an invoice voided. Receiving sets the received statuses; PurchaseOrderBilling
+     * is then asked to settle billed, so every receipt path (goods receipts and their reversals, delivery
+     * confirmations, service acceptances, amendments) leaves a consistent status. Orders outside
+     * these statuses keep theirs.
      *
      * @return PurchaseOrderStatus|null the new status when it changed
      */
     public function refreshStatus(PurchaseOrder $order): ?PurchaseOrderStatus
     {
-        if (! $this->isReceivable($order)) {
+        $before = $order->status;
+
+        if ($this->isReceivable($order)) {
+            $status = $this->receivedStatus(PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->get());
+
+            if ($status !== $order->status) {
+                $order->status = $status;
+                $order->save();
+            }
+        } elseif ($order->status !== PurchaseOrderStatus::Billed) {
             return null;
         }
 
-        $lines = PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->get();
-        $all = $lines->isNotEmpty() && $lines->every(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isGreaterThanOrEqualTo($line->qty_ordered));
-        $any = $lines->contains(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isPositive());
-        $status = $all ? PurchaseOrderStatus::Received : ($any ? PurchaseOrderStatus::PartiallyReceived : PurchaseOrderStatus::Sent);
+        app(PurchaseOrderBilling::class)->refresh($order);
+        $order->refresh();
 
-        if ($status === $order->status) {
-            return null;
-        }
-
-        $order->status = $status;
-        $order->save();
-
-        return $status;
+        return $order->status === $before ? null : $order->status;
     }
 }

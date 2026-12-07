@@ -38,7 +38,12 @@ import { useCan } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { show as documentShow } from '@/routes/inventory/documents';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
-import { create as createInvoice } from '@/routes/purchasing/invoices';
+import { debitMemoTones, invoiceStatusTones } from '@/lib/supplier-invoices';
+import { show as debitMemoShow } from '@/routes/purchasing/debit-memos';
+import {
+    create as createInvoice,
+    show as invoiceShow,
+} from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import { show as requestShow } from '@/routes/purchasing/requests';
@@ -69,6 +74,7 @@ export default function PurchaseOrderShow({
     revisions,
     activity,
     receiving,
+    billing,
     can,
 }: PurchaseOrderShowProps) {
     const { purchasing } = usePage().props;
@@ -700,6 +706,74 @@ export default function PurchaseOrderShow({
                                 {acceptance.note && (
                                     <span className="text-muted-foreground">
                                         “{acceptance.note}”
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
+            {(billing.invoices.length > 0 ||
+                billing.debit_memos.length > 0) && (
+                <section
+                    aria-labelledby="po-invoices"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2 id="po-invoices" className="text-[15px] font-semibold">
+                        Supplier invoices and debit memos
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {billing.invoices.map((invoice) => (
+                            <li
+                                key={'inv-' + invoice.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={invoiceShow(invoice.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {invoice.number}
+                                </Link>
+                                <span className="text-muted-foreground">
+                                    {invoice.supplier_invoice_no} ·{' '}
+                                    {formatDate(invoice.invoice_date)}
+                                </span>
+                                <StatusBadge
+                                    tone={invoiceStatusTones[invoice.status]}
+                                >
+                                    {invoice.status_label}
+                                </StatusBadge>
+                                {invoice.total !== null && (
+                                    <span className="tabular-nums">
+                                        {invoice.currency} {invoice.total}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                        {billing.debit_memos.map((memo) => (
+                            <li
+                                key={'dm-' + memo.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={debitMemoShow(memo.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {memo.number}
+                                </Link>
+                                <span className="text-muted-foreground">
+                                    debit memo
+                                    {memo.invoice_number
+                                        ? ' for ' + memo.invoice_number
+                                        : ''}
+                                </span>
+                                <StatusBadge tone={debitMemoTones[memo.status]}>
+                                    {memo.status_label}
+                                </StatusBadge>
+                                {memo.total !== null && (
+                                    <span className="tabular-nums">
+                                        {memo.currency} {memo.total}
                                     </span>
                                 )}
                             </li>

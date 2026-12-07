@@ -26,6 +26,8 @@ class PurchaseOrderBilling
         PurchaseOrderStatus::Billed,
     ];
 
+    public function __construct(private readonly PurchaseOrderProgress $progress) {}
+
     public function refresh(PurchaseOrder $order): void
     {
         $order = PurchaseOrder::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
@@ -36,7 +38,6 @@ class PurchaseOrderBilling
 
         $lines = PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->get();
         $fullyReceived = $lines->every(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isGreaterThanOrEqualTo($line->qty_ordered));
-        $anyReceived = $lines->contains(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isPositive());
         $fullyInvoiced = $lines->every(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_invoiced)->isGreaterThanOrEqualTo(
             $order->match_mode === MatchMode::ThreeWay ? $line->qty_received : $line->qty_ordered,
         ));
@@ -46,7 +47,7 @@ class PurchaseOrderBilling
         if ($lines->isNotEmpty() && $fullyReceived && $fullyInvoiced) {
             $after = PurchaseOrderStatus::Billed;
         } elseif ($before === PurchaseOrderStatus::Billed) {
-            $after = $fullyReceived ? PurchaseOrderStatus::Received : ($anyReceived ? PurchaseOrderStatus::PartiallyReceived : PurchaseOrderStatus::Sent);
+            $after = $this->progress->receivedStatus($lines);
         } else {
             return;
         }

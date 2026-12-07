@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\VatType;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
@@ -83,6 +85,24 @@ class PurchaseOrderLine extends Model
     public function requestLine(): BelongsTo
     {
         return $this->belongsTo(PurchaseRequestLine::class, 'request_line_id');
+    }
+
+    /**
+     * VAT-exclusive unit price in the order's currency (12 dp, unrounded): the single net price receiving
+     * and invoicing both use. When the order's prices include VAT, a vatable line's stored amount is gross,
+     * so the net price is (amount − VAT) ÷ qty; otherwise it is the unit price itself.
+     */
+    public function netUnitPrice(?bool $pricesIncludeVat = null): BigDecimal
+    {
+        $includesVat = $pricesIncludeVat ?? (bool) $this->order?->prices_include_vat;
+
+        if ($includesVat && $this->vat_type === VatType::Vatable && BigDecimal::of($this->qty_ordered)->isPositive()) {
+            return BigDecimal::of($this->amount)
+                ->minus($this->vat_amount)
+                ->dividedBy($this->qty_ordered, 12, RoundingMode::HalfUp);
+        }
+
+        return BigDecimal::of($this->unit_price)->toScale(12, RoundingMode::HalfUp);
     }
 
     /** Unit shown next to the quantity: the UoM symbol, else the free-text unit. */

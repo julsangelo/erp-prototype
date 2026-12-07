@@ -1,4 +1,8 @@
 import type { Paginator } from '@/types/inventory';
+import type {
+    DebitMemoStatus,
+    SupplierInvoiceStatus,
+} from '@/types/supplier-invoices';
 
 export type PurchaseOrderStatus =
     | 'draft'
@@ -171,6 +175,27 @@ export type PurchaseOrderShowProps = {
         total: string | null;
     }[];
     activity: { at: string | null; user: string; description: string }[];
+    billing: {
+        invoices: {
+            id: number;
+            number: string;
+            supplier_invoice_no: string;
+            invoice_date: string;
+            status: SupplierInvoiceStatus;
+            status_label: string;
+            total: string | null;
+            currency: string;
+        }[];
+        debit_memos: {
+            id: number;
+            number: string;
+            invoice_number: string | null;
+            status: DebitMemoStatus;
+            status_label: string;
+            total: string | null;
+            currency: string;
+        }[];
+    };
     receiving: PurchaseOrderReceiving;
     can: {
         update: boolean;

@@ -25,4 +25,5 @@ export const debitMemoTones: Record<DebitMemoStatus, StatusTone> = {
     draft: 'draft',
     posted: 'success',
     applied: 'muted',
+    cancelled: 'muted',
 };
