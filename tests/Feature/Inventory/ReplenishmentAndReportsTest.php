@@ -66,7 +66,8 @@ class ReplenishmentAndReportsTest extends TestCase
                 ->where('rows.1.suggested', '775')
                 ->where('rows.1.source', 'make')
                 ->where('sourceCounts', ['all' => 2, 'buy' => 1, 'make' => 1])
-                ->where('can.purchase', false)
+                // True only once the Purchasing module (PurchaseRequestService) is installed.
+                ->where('can.purchase', class_exists('App\Purchasing\PurchaseRequestService'))
                 ->where('navBadges.replen', 2));
 
         $this->actingAs($this->clerk)->get(route('inventory.replenishment.index', ['source' => 'make']))

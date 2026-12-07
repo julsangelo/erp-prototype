@@ -35,7 +35,8 @@ class Phase23CostLeakTest extends TestCase
 
                 $named = is_string($key) && (preg_match('/cost(?!ing)|amount|(?<!with_)variance|price|rollup|applied|nrv|allowance|wip_value|inventory_value|write_down|gl_balance|slow_value|per_hour/i', $key) === 1 || $here === '.total');
 
-                if ($named && $value !== null && $value !== false && $value !== []) {
+                // Booleans are feature switches / flags (e.g. purchasing.features.supplier_price_lists), never amounts.
+                if ($named && $value !== null && ! is_bool($value) && $value !== []) {
                     $found[] = $here.' = '.json_encode($value);
                 }
 
