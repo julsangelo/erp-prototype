@@ -232,12 +232,12 @@ This installs `vendor`, including the Sail Dockerfile required by the next step.
 
 The Ubuntu Compose configuration defines:
 
-| Service | Purpose |
-|---|---|
-| `app` | Laravel application running PHP 8.5 |
-| `mysql` | MySQL 8.4 with persistent database storage |
-| `vite` | Frontend development server and live updates |
-| `queue` | Processes background jobs |
+| Service | Purpose                                      |
+| ------- | -------------------------------------------- |
+| `app`   | Laravel application running PHP 8.5          |
+| `mysql` | MySQL 8.4 with persistent database storage   |
+| `vite`  | Frontend development server and live updates |
+| `queue` | Processes background jobs                    |
 
 Build the images:
 
