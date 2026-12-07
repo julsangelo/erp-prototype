@@ -6,6 +6,7 @@ use App\Http\Controllers\Purchasing\DepartmentController;
 use App\Http\Controllers\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Purchasing\PurchaseRequestController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
+use App\Http\Controllers\Purchasing\ReceivingController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
 use Illuminate\Support\Facades\Route;
@@ -36,6 +37,11 @@ Route::post('purchasing/orders/{order}/submit', [PurchaseOrderController::class,
 Route::post('purchasing/orders/{order}/send', [PurchaseOrderController::class, 'send'])->name('purchasing.orders.send');
 Route::post('purchasing/orders/{order}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchasing.orders.cancel');
 Route::post('purchasing/orders/{order}/amend', [PurchaseOrderController::class, 'amend'])->name('purchasing.orders.amend');
+Route::get('purchasing/orders/{order}/receive', [ReceivingController::class, 'create'])->name('purchasing.orders.receive.create');
+Route::post('purchasing/orders/{order}/receive', [ReceivingController::class, 'store'])->name('purchasing.orders.receive.store');
+Route::post('purchasing/orders/{order}/deliveries', [ReceivingController::class, 'confirmDelivery'])->name('purchasing.orders.deliveries.store');
+Route::post('purchasing/orders/{order}/acceptances', [ReceivingController::class, 'acceptService'])->name('purchasing.orders.acceptances.store');
+Route::post('purchasing/orders/{order}/close', [ReceivingController::class, 'close'])->name('purchasing.orders.close');
 Route::resource('purchasing/orders', PurchaseOrderController::class)
     ->except('destroy')
     ->names('purchasing.orders')

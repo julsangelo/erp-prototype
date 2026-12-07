@@ -6,6 +6,11 @@ import {
     FieldError,
     numCell,
 } from '@/components/inventory/shared';
+import {
+    AcceptServiceButton,
+    CloseOrderButton,
+    ConfirmDeliveryButton,
+} from '@/components/purchasing/receiving-dialogs';
 import StatusBadge from '@/components/status-badge';
 import {
     AlertDialog,
@@ -28,9 +33,12 @@ import {
     TableRow,
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
+import { documentStatusTones } from '@/lib/inventory-format';
 import { cn } from '@/lib/utils';
+import { show as documentShow } from '@/routes/inventory/documents';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
+import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import { show as requestShow } from '@/routes/purchasing/requests';
 import { show as supplierShow } from '@/routes/purchasing/suppliers';
 import type { PurchaseOrderShowProps } from '@/types/purchase-orders';
@@ -43,7 +51,10 @@ const receiptNotes = [
         'receipt confirms delivery, Dr expense account / Cr GRNI, no stock.',
     ],
     ['Service', 'an acceptance (who, when, % done) replaces the receipt.'],
-    ['Asset', 'receipt creates a draft asset card in the asset register.'],
+    [
+        'Asset',
+        'confirming delivery posts Dr asset clearing / Cr GRNI; the asset register comes later.',
+    ],
 ] as const;
 
 export default function PurchaseOrderShow({
@@ -55,6 +66,7 @@ export default function PurchaseOrderShow({
     pendingAmendment,
     revisions,
     activity,
+    receiving,
     can,
 }: PurchaseOrderShowProps) {
     const { purchasing } = usePage().props;
@@ -62,10 +74,12 @@ export default function PurchaseOrderShow({
     const [busy, setBusy] = useState(false);
     const errors = usePage().props.errors as Record<string, string | undefined>;
     const hasStock = order.lines.some((line) => line.line_type === 'stock');
-    const hasService = order.lines.some((line) => line.line_type === 'service');
+    const receiveActions =
+        receiving.can.receive ||
+        receiving.can.confirm_delivery ||
+        receiving.can.accept_service;
     const nextRevision =
         Math.max(order.revision, ...revisions.map((row) => row.revision)) + 1;
-    const open = !['draft', 'for_approval', 'cancelled'].includes(order.status);
 
     function act(route: { url: string; method: 'post' }) {
         router.visit(route.url, {
@@ -114,6 +128,9 @@ export default function PurchaseOrderShow({
                         Print
                     </Button>
                     {can.cancel && <CancelButton orderId={order.id} />}
+                    {receiving.can.close && (
+                        <CloseOrderButton orderId={order.id} />
+                    )}
                     {can.update && (
                         <Button asChild variant="outline" size="sm">
                             <Link href={edit(order.id).url}>Edit</Link>
@@ -214,19 +231,27 @@ export default function PurchaseOrderShow({
 
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3">
                 <p className="text-sm">{nextStep}</p>
-                {open && order.status !== 'approved' && (
+                {receiveActions && (
                     <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-muted-foreground">
-                            Receipts arrive in Phase 2
-                        </span>
-                        {hasService && (
-                            <Button size="sm" variant="outline" disabled>
-                                Accept service
+                        {receiving.can.accept_service && (
+                            <AcceptServiceButton
+                                orderId={order.id}
+                                lines={receiving.service_lines}
+                            />
+                        )}
+                        {receiving.can.confirm_delivery && (
+                            <ConfirmDeliveryButton
+                                orderId={order.id}
+                                lines={receiving.delivery_lines}
+                            />
+                        )}
+                        {receiving.can.receive && (
+                            <Button asChild size="sm">
+                                <Link href={receiveCreate(order.id).url}>
+                                    Receive goods
+                                </Link>
                             </Button>
                         )}
-                        <Button size="sm" disabled>
-                            Receive goods
-                        </Button>
                     </div>
                 )}
             </div>
@@ -248,6 +273,15 @@ export default function PurchaseOrderShow({
                     {order.cancelled_at
                         ? ' on ' + formatDate(order.cancelled_at)
                         : ''}
+                </Notice>
+            )}
+
+            {receiving.closed && (
+                <Notice tone="warning" title="Closed">
+                    {receiving.closed.reason ?? 'No reason given'}
+                    {receiving.closed.by ? ' · by ' + receiving.closed.by : ''}
+                    {' on ' + formatDate(receiving.closed.at)}. The remaining
+                    qty is no longer expected.
                 </Notice>
             )}
 
@@ -321,7 +355,54 @@ export default function PurchaseOrderShow({
                 <span aria-hidden="true" className="text-muted-foreground">
                     →
                 </span>
-                <ChainItem label="Goods receipt" value="Phase 2" />
+                {receiving.receipts.length === 0 &&
+                receiving.acceptances.length === 0 &&
+                receiving.deliveries.length === 0 ? (
+                    <ChainItem label="Goods receipt" value="Not yet" />
+                ) : (
+                    <>
+                        {receiving.receipts.map((receipt) => (
+                            <Link
+                                key={receipt.id}
+                                href={documentShow(receipt.id).url}
+                                className="hover:underline"
+                            >
+                                <ChainItem
+                                    label={receipt.number}
+                                    value={
+                                        receipt.line_count +
+                                        (receipt.line_count === 1
+                                            ? ' line · '
+                                            : ' lines · ') +
+                                        (receipt.reversed
+                                            ? 'reversed'
+                                            : receipt.status_label.toLowerCase())
+                                    }
+                                />
+                            </Link>
+                        ))}
+                        {receiving.deliveries.length > 0 && (
+                            <ChainItem
+                                label="Deliveries"
+                                value={
+                                    receiving.deliveries.length +
+                                    ' confirmed, no stock move'
+                                }
+                            />
+                        )}
+                        {receiving.acceptances.length > 0 && (
+                            <ChainItem
+                                label="Service acceptance"
+                                value={
+                                    receiving.acceptances.length +
+                                    (receiving.acceptances.length === 1
+                                        ? ' acceptance'
+                                        : ' acceptances')
+                                }
+                            />
+                        )}
+                    </>
+                )}
                 <span aria-hidden="true" className="text-muted-foreground">
                     →
                 </span>
@@ -504,6 +585,109 @@ export default function PurchaseOrderShow({
                     </Table>
                 </div>
             </section>
+
+            {(receiving.receipts.length > 0 ||
+                receiving.deliveries.length > 0 ||
+                receiving.acceptances.length > 0) && (
+                <section
+                    aria-labelledby="po-receipts"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2 id="po-receipts" className="text-[15px] font-semibold">
+                        Receipts
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {receiving.receipts.map((receipt) => (
+                            <li
+                                key={'gr-' + receipt.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={documentShow(receipt.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {receipt.number}
+                                </Link>
+                                <span className="text-muted-foreground">
+                                    {formatDate(receipt.posting_date)}
+                                </span>
+                                <StatusBadge
+                                    tone={
+                                        documentStatusTones[receipt.status] ??
+                                        'muted'
+                                    }
+                                >
+                                    {receipt.reversed
+                                        ? 'Reversed'
+                                        : receipt.status_label}
+                                </StatusBadge>
+                                <span className="text-muted-foreground">
+                                    {receipt.is_reversal
+                                        ? 'reversal'
+                                        : 'goods receipt'}{' '}
+                                    · {receipt.line_count}{' '}
+                                    {receipt.line_count === 1
+                                        ? 'line'
+                                        : 'lines'}
+                                </span>
+                            </li>
+                        ))}
+                        {receiving.deliveries.map((delivery) => (
+                            <li
+                                key={'dl-' + delivery.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <span className="font-medium">
+                                    Delivery confirmed
+                                </span>
+                                <span className="text-muted-foreground">
+                                    {formatDate(delivery.date)}
+                                </span>
+                                <span>
+                                    {delivery.qty} · {delivery.line}
+                                </span>
+                                {delivery.by && (
+                                    <span className="text-muted-foreground">
+                                        · {delivery.by}
+                                    </span>
+                                )}
+                                {delivery.note && (
+                                    <span className="text-muted-foreground">
+                                        “{delivery.note}”
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                        {receiving.acceptances.map((acceptance) => (
+                            <li
+                                key={'sa-' + acceptance.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <span className="font-medium">
+                                    Service accepted
+                                </span>
+                                <span className="text-muted-foreground">
+                                    {formatDate(acceptance.date)}
+                                </span>
+                                <span>
+                                    {acceptance.line} · +{acceptance.pct}% (
+                                    {acceptance.cumulative_pct}% in total)
+                                </span>
+                                {acceptance.by && (
+                                    <span className="text-muted-foreground">
+                                        · {acceptance.by}
+                                    </span>
+                                )}
+                                {acceptance.note && (
+                                    <span className="text-muted-foreground">
+                                        “{acceptance.note}”
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
                 <section

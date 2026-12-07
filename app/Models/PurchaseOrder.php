@@ -51,6 +51,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property CarbonInterface|null $sent_at
  * @property CarbonInterface|null $cancelled_at
  * @property int|null $cancelled_by
+ * @property CarbonInterface|null $closed_at
+ * @property int|null $closed_by
+ * @property string|null $close_reason
  * @property int|null $created_by
  * @property int|null $updated_by
  * @property CarbonInterface|null $created_at
@@ -61,6 +64,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property-read User|null $buyer
  * @property-read User|null $creator
  * @property-read User|null $canceller
+ * @property-read User|null $closer
  * @property-read Collection<int, PurchaseOrderLine> $lines
  * @property-read Collection<int, PurchaseOrderRevision> $revisions
  * @property-read PurchaseOrderRevision|null $pendingRevision
@@ -213,6 +217,12 @@ class PurchaseOrder extends Model implements Approvable
         return $this->belongsTo(User::class, 'cancelled_by');
     }
 
+    /** @return BelongsTo<User, $this> */
+    public function closer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'closed_by');
+    }
+
     /** @return HasMany<PurchaseOrderLine, $this> */
     public function lines(): HasMany
     {
@@ -266,6 +276,8 @@ class PurchaseOrder extends Model implements Approvable
             'sent_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'cancelled_by' => 'integer',
+            'closed_at' => 'datetime',
+            'closed_by' => 'integer',
             'created_by' => 'integer',
             'updated_by' => 'integer',
         ];

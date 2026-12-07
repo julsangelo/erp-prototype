@@ -171,6 +171,7 @@ export type PurchaseOrderShowProps = {
         total: string | null;
     }[];
     activity: { at: string | null; user: string; description: string }[];
+    receiving: PurchaseOrderReceiving;
     can: {
         update: boolean;
         submit: boolean;
@@ -267,4 +268,85 @@ export type PurchaseOrderPrefill = {
         price_source: 'price_list' | 'estimate' | null;
         needed_by: string | null;
     }[];
+};
+
+export type PurchaseOrderReceiving = {
+    receipts: {
+        id: number;
+        number: string;
+        status: string;
+        status_label: string;
+        posting_date: string;
+        line_count: number;
+        is_reversal: boolean;
+        reversed: boolean;
+    }[];
+    deliveries: {
+        id: number;
+        line: string | null;
+        qty: string;
+        date: string;
+        by: string | null;
+        note: string | null;
+    }[];
+    acceptances: {
+        id: number;
+        line: string | null;
+        pct: string;
+        cumulative_pct: string;
+        date: string;
+        by: string | null;
+        note: string | null;
+    }[];
+    closed: { at: string; by: string | null; reason: string | null } | null;
+    tolerance_pct: string;
+    delivery_lines: {
+        id: number;
+        label: string;
+        line_type: LineTypeKey;
+        open: string;
+        unit: string;
+    }[];
+    service_lines: { id: number; label: string; accepted_pct: string }[];
+    can: {
+        receive: boolean;
+        confirm_delivery: boolean;
+        accept_service: boolean;
+        close: boolean;
+    };
+};
+
+export type ReceiveLine = {
+    id: number;
+    line_no: number;
+    item_id: number;
+    item_label: string;
+    tracking: 'none' | 'lot' | 'serial';
+    has_expiry: boolean;
+    ordered: string;
+    received: string;
+    open: string;
+    uom_id: number;
+    unit: string;
+    uoms: { id: number; symbol: string }[];
+    deliver_to_location_id: number | null;
+    /** Net PO price in pesos per order unit; null without purchasing.prices.view. */
+    unit_cost: string | null;
+};
+
+export type ReceiveGoodsProps = {
+    order: {
+        id: number;
+        number: string;
+        status_label: string;
+        supplier_name: string | null;
+        currency: string;
+        fx_rate: string;
+    };
+    lines: ReceiveLine[];
+    locations: { id: number; label: string }[];
+    defaults: { posting_date: string; location_id: number | null };
+    tolerancePct: string;
+    idempotencyKey: string;
+    can: { post: boolean; view_prices: boolean };
 };

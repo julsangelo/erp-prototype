@@ -7,13 +7,16 @@ use App\Approvals\ApprovalService;
 use App\Models\ApprovalStep;
 use App\Models\Department;
 use App\Models\Item;
+use App\Models\Location;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
 use App\Models\Role;
 use App\Models\Supplier;
 use App\Models\SupplierPrice;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
+use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseRequestService;
@@ -23,6 +26,8 @@ use App\Purchasing\PurchaseRequestService;
  */
 final class PurchasingRouteFixtures
 {
+    private static ?PurchaseOrder $receivingOrder = null;
+
     /** @return array<string, array{string, string}> route name => [method, permission key] */
     public static function matrix(): array
     {
@@ -63,6 +68,11 @@ final class PurchasingRouteFixtures
             'purchasing.orders.cancel' => ['post', 'purchasing.orders.create'],
             'purchasing.orders.amend' => ['post', 'purchasing.orders.create'],
             'purchasing.orders.send' => ['post', 'purchasing.orders.send'],
+            'purchasing.orders.receive.create' => ['get', 'inventory.documents.create'],
+            'purchasing.orders.receive.store' => ['post', 'inventory.documents.create'],
+            'purchasing.orders.deliveries.store' => ['post', 'inventory.documents.create'],
+            'purchasing.orders.acceptances.store' => ['post', 'inventory.documents.create'],
+            'purchasing.orders.close' => ['post', 'purchasing.orders.create'],
         ];
     }
 
@@ -78,6 +88,8 @@ final class PurchasingRouteFixtures
             'purchasing.orders.show', 'purchasing.orders.edit', 'purchasing.orders.update', 'purchasing.orders.submit', 'purchasing.orders.cancel' => route($name, self::order(PurchaseOrderStatus::Draft)),
             'purchasing.orders.send' => route($name, self::order(PurchaseOrderStatus::Approved)),
             'purchasing.orders.amend' => route($name, self::order(PurchaseOrderStatus::Sent)),
+            'purchasing.orders.receive.create', 'purchasing.orders.receive.store', 'purchasing.orders.deliveries.store',
+            'purchasing.orders.acceptances.store', 'purchasing.orders.close' => route($name, self::receivingOrder()),
             default => route($name),
         };
     }
@@ -117,6 +129,26 @@ final class PurchasingRouteFixtures
             'purchasing.orders.store', 'purchasing.orders.update' => self::orderPayload(Supplier::factory()->create()->id),
             'purchasing.orders.amend' => [...self::orderPayload(null), 'change_note' => 'Matrix amendment'],
             'purchasing.orders.cancel' => ['reason' => 'Supplier cannot deliver.'],
+            'purchasing.orders.close' => ['reason' => 'Rest is not coming.'],
+            'purchasing.orders.receive.store' => [
+                'posting_date' => now()->toDateString(),
+                'lines' => [[
+                    'purchase_order_line_id' => self::receivingLine(LineType::Stock)->id,
+                    'qty' => '1',
+                    'uom_id' => self::item()->base_uom_id,
+                    'to_location_id' => Location::query()->where('code', 'MAIN/RCV')->value('id'),
+                ]],
+            ],
+            'purchasing.orders.deliveries.store' => [
+                'purchase_order_line_id' => self::receivingLine(LineType::NonStock)->id,
+                'qty' => '1',
+                'received_at' => now()->toDateString(),
+            ],
+            'purchasing.orders.acceptances.store' => [
+                'purchase_order_line_id' => self::receivingLine(LineType::Service)->id,
+                'pct' => '50',
+                'accepted_at' => now()->toDateString(),
+            ],
             'purchasing.suppliers.prices.store', 'purchasing.supplier-prices.update' => [
                 'item_id' => self::item()->id,
                 'uom_id' => self::item()->base_uom_id,
@@ -162,6 +194,30 @@ final class PurchasingRouteFixtures
         $order->save();
 
         return $order;
+    }
+
+    /**
+     * A sent order with a stock, a non-stock and a service line, kept for the payload of the same request.
+     */
+    private static function receivingOrder(): PurchaseOrder
+    {
+        $item = self::item();
+        $payload = self::orderPayload(Supplier::factory()->create()->id);
+        $payload['lines'][] = ['line_type' => 'stock', 'item_id' => $item->id, 'qty' => '10', 'uom_id' => $item->base_uom_id, 'unit_price' => '5', 'vat_type' => 'vatable'];
+        $payload['lines'][] = ['line_type' => 'service', 'description' => 'Calibration', 'expense_account' => '6420', 'qty' => '1', 'uom_label' => 'job', 'unit_price' => '1000', 'vat_type' => 'vatable'];
+        $order = app(PurchaseOrderService::class)->createDraft(User::factory()->withRole('buyer')->create(), $payload);
+        $order->status = PurchaseOrderStatus::Sent;
+        $order->save();
+
+        return self::$receivingOrder = $order;
+    }
+
+    private static function receivingLine(LineType $type): PurchaseOrderLine
+    {
+        return PurchaseOrderLine::query()
+            ->where('purchase_order_id', self::$receivingOrder?->id)
+            ->where('line_type', $type)
+            ->firstOrFail();
     }
 
     /**

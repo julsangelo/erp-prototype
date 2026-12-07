@@ -28,6 +28,7 @@ use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RevisionStatus;
 use App\Purchasing\Enums\VatType;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 
@@ -49,12 +50,15 @@ class PurchaseOrderPresenter
         PurchaseOrderStatus::Closed,
     ];
 
-    public function __construct(private readonly ApprovalService $approvals) {}
+    public function __construct(
+        private readonly ApprovalService $approvals,
+        private readonly ReceivingPresenter $receiving,
+    ) {}
 
     /** @return array<string, mixed> */
     public function show(PurchaseOrder $order): array
     {
-        $order->loadMissing(['supplier', 'department', 'shipTo', 'buyer:id,name', 'creator:id,name', 'canceller:id,name', 'lines.item:id,sku,name', 'lines.uom:id,symbol', 'lines.deliverTo']);
+        $order->loadMissing(['supplier', 'department', 'shipTo', 'buyer:id,name', 'creator:id,name', 'canceller:id,name', 'closer:id,name', 'lines.item:id,sku,name', 'lines.uom:id,symbol', 'lines.deliverTo']);
         $settings = PurchasingSetting::current();
         $supplier = $order->supplier;
         $tolerance = $supplier?->effectiveTolerance($settings);
@@ -121,6 +125,7 @@ class PurchaseOrderPresenter
             'pendingAmendment' => $this->pendingAmendment($order, $prices),
             'revisions' => $this->revisions($order, $prices),
             'activity' => $this->activity($order),
+            'receiving' => $this->receiving->forOrder($order),
             'can' => [...$this->abilities($order, $received), 'view_prices' => $prices],
         ];
     }
@@ -328,6 +333,12 @@ class PurchaseOrderPresenter
             };
         }
 
+        if ($received->isPositive() && $line->line_type === LineType::Service) {
+            $pct = $received->multipliedBy(100)->dividedBy($line->qty_ordered, 2, RoundingMode::HalfUp)->strippedOfTrailingZeros();
+
+            return "{$pct}% accepted";
+        }
+
         if ($received->isPositive()) {
             return $this->qty((string) $received).' received';
         }
@@ -413,10 +424,10 @@ class PurchaseOrderPresenter
             PurchaseOrderStatus::Sent => $order->pending_revision !== null
                 ? "Amendment Rev {$order->pending_revision} is waiting for approval by {$approver}. The order stays as sent until it is approved."
                 : 'Next step: receive the goods or accept the service when they arrive.',
-            PurchaseOrderStatus::PartiallyReceived => 'Next step: receive the remaining qty.',
+            PurchaseOrderStatus::PartiallyReceived => 'Next step: receive the remaining qty, or close the order if no more will come.',
             PurchaseOrderStatus::Received => 'Next step: match the supplier invoice.',
             PurchaseOrderStatus::Billed => 'Billed. Close the order once payment is settled.',
-            PurchaseOrderStatus::Closed => 'Closed. No further action.',
+            PurchaseOrderStatus::Closed => 'Closed'.($order->close_reason === null ? '. No further action.' : ': '.$order->close_reason),
             PurchaseOrderStatus::Cancelled => 'Cancelled'.($order->void_reason === null ? '.' : ': '.$order->void_reason),
         };
     }
