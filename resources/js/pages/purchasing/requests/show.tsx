@@ -32,6 +32,10 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import {
+    create as createOrder,
+    show as showOrder,
+} from '@/routes/purchasing/orders';
+import {
     cancel as cancelRequest,
     index,
     store,
@@ -63,6 +67,7 @@ type Line = {
     source_type: string | null;
     source_id: number | null;
     notes: string | null;
+    orders: { id: number; number: string }[];
 };
 
 type PurchaseRequest = {
@@ -81,6 +86,7 @@ type PurchaseRequest = {
     approved_at: string | null;
     rejection_comment: string | null;
     est_total: string;
+    orders: { id: number; number: string }[];
     lines: Line[];
 };
 
@@ -235,15 +241,22 @@ export default function RequestShow({
             sum + Number(line.qty || 0) * Number(line.est_unit_cost || 0),
         0,
     );
-    const selectedLines = picked ?? request?.lines.map((line) => line.id) ?? [];
+    const openLines =
+        request?.lines.filter((line) => line.orders.length === 0) ?? [];
+    const selectedLines = (picked ?? openLines.map((line) => line.id)).filter(
+        (id) => openLines.some((line) => line.id === id),
+    );
     const purchaseOrderUrl =
         request === null
             ? '#'
-            : '/purchasing/orders/create?request=' +
-              request.id +
-              (selectedLines.length === request.lines.length
-                  ? ''
-                  : '&lines=' + selectedLines.join(','));
+            : createOrder({
+                  query: {
+                      request: request.id,
+                      ...(selectedLines.length === openLines.length
+                          ? {}
+                          : { lines: selectedLines.join(',') }),
+                  },
+              }).url;
 
     return (
         <AppLayout
@@ -363,13 +376,18 @@ export default function RequestShow({
                                 Submit for approval
                             </Button>
                         )}
-                        {can.create_po && (
-                            <Button asChild size="sm">
-                                <a href={purchaseOrderUrl}>
+                        {can.create_po &&
+                            (selectedLines.length > 0 ? (
+                                <Button asChild size="sm">
+                                    <a href={purchaseOrderUrl}>
+                                        Create PO from selected
+                                    </a>
+                                </Button>
+                            ) : (
+                                <Button size="sm" disabled>
                                     Create PO from selected
-                                </a>
-                            </Button>
-                        )}
+                                </Button>
+                            ))}
                     </div>
                 )}
             </div>
@@ -382,6 +400,34 @@ export default function RequestShow({
                     <p className="font-medium">Sent back by an approver</p>
                     <p>{request.rejection_comment}</p>
                 </div>
+            )}
+
+            {request && request.orders.length > 0 && (
+                <section
+                    aria-label="Document chain"
+                    className="flex flex-wrap items-center gap-2 text-sm"
+                >
+                    <div className="grid rounded-md border border-primary px-3 py-1.5">
+                        <span className="font-medium tabular-nums">
+                            {request.number}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                            {request.status_label.toLowerCase()}
+                        </span>
+                    </div>
+                    <span aria-hidden="true" className="text-muted-foreground">
+                        →
+                    </span>
+                    {request.orders.map((order) => (
+                        <Link
+                            key={order.id}
+                            href={showOrder(order.id)}
+                            className="rounded-md border border-border px-3 py-1.5 font-medium tabular-nums hover:underline"
+                        >
+                            {order.number}
+                        </Link>
+                    ))}
+                </section>
             )}
 
             {errors.document && (
@@ -597,6 +643,9 @@ export default function RequestShow({
                                         <TableHead scope="col">
                                             Source
                                         </TableHead>
+                                        <TableHead scope="col">
+                                            Purchase order
+                                        </TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
@@ -613,6 +662,10 @@ export default function RequestShow({
                                                         checked={selectedLines.includes(
                                                             line.id,
                                                         )}
+                                                        disabled={
+                                                            line.orders.length >
+                                                            0
+                                                        }
                                                         onChange={(event) =>
                                                             setPicked(
                                                                 event.target
@@ -663,6 +716,11 @@ export default function RequestShow({
                                                             line.source_id
                                                           : '')
                                                     : '—'}
+                                            </TableCell>
+                                            <TableCell>
+                                                <OrderLinks
+                                                    orders={line.orders}
+                                                />
                                             </TableCell>
                                         </TableRow>
                                     ))}
@@ -866,5 +924,25 @@ function LineRow({
                 </Button>
             </TableCell>
         </TableRow>
+    );
+}
+
+function OrderLinks({ orders }: { orders: { id: number; number: string }[] }) {
+    if (orders.length === 0) {
+        return <span className="text-muted-foreground">—</span>;
+    }
+
+    return (
+        <span className="flex flex-wrap gap-x-2">
+            {orders.map((order) => (
+                <Link
+                    key={order.id}
+                    href={showOrder(order.id)}
+                    className="font-medium tabular-nums hover:underline"
+                >
+                    {order.number}
+                </Link>
+            ))}
+        </span>
     );
 }

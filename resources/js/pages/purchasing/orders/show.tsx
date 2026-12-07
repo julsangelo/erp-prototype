@@ -31,6 +31,7 @@ import AppLayout from '@/layouts/app-layout';
 import { cn } from '@/lib/utils';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
+import { show as requestShow } from '@/routes/purchasing/requests';
 import { show as supplierShow } from '@/routes/purchasing/suppliers';
 import type { PurchaseOrderShowProps } from '@/types/purchase-orders';
 import { formatDate } from '../format';
@@ -273,7 +274,22 @@ export default function PurchaseOrderShow({
                 aria-label="Document chain"
                 className="flex flex-wrap items-center gap-2 text-sm"
             >
-                <ChainItem label="Purchase request" value="—" />
+                {order.requests.length === 0 ? (
+                    <ChainItem label="Purchase request" value="—" />
+                ) : (
+                    order.requests.map((source) => (
+                        <Link
+                            key={source.id}
+                            href={requestShow(source.id)}
+                            className="hover:underline"
+                        >
+                            <ChainItem
+                                label={source.number}
+                                value="Purchase request"
+                            />
+                        </Link>
+                    ))
+                )}
                 <span aria-hidden="true" className="text-muted-foreground">
                     →
                 </span>

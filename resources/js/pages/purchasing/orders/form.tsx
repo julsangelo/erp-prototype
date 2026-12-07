@@ -1,4 +1,4 @@
-import { Link, useForm, usePage } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import type { ReactNode, SubmitEvent } from 'react';
 import {
     FieldError,
@@ -11,7 +11,15 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/app-layout';
 import { cn } from '@/lib/utils';
-import { amend, index, show, store, update } from '@/routes/purchasing/orders';
+import {
+    amend,
+    create,
+    index,
+    show,
+    store,
+    update,
+} from '@/routes/purchasing/orders';
+import { show as showRequest } from '@/routes/purchasing/requests';
 import type {
     LineTypeKey,
     PurchaseOrderFormProps,
@@ -22,6 +30,8 @@ const NONE = 'none';
 type LineForm = {
     key: string;
     id: number | null;
+    request_line_id: number | null;
+    price_source: 'price_list' | 'estimate' | null;
     line_type: LineTypeKey;
     item_id: string;
     description: string;
@@ -69,6 +79,7 @@ export default function PurchaseOrderFormPage({
     defaults,
     options,
     settings,
+    prefill,
 }: PurchaseOrderFormProps) {
     const { purchasing } = usePage().props;
     const multiCurrency = purchasing?.features.multi_currency ?? false;
@@ -84,6 +95,16 @@ export default function PurchaseOrderFormPage({
         options.ewtCodes.map((code) => [code.code, Number(code.rate)]),
     );
 
+    function ewtFor(supplierId: string, type: LineTypeKey): string {
+        const supplier = supplierById.get(supplierId);
+
+        return (
+            (type === 'service'
+                ? supplier?.service_ewt_atc
+                : supplier?.default_ewt_atc) ?? ''
+        );
+    }
+
     function blankLine(supplierId: string): LineForm {
         const supplier = supplierById.get(supplierId);
         const type: LineTypeKey = supplier?.default_line_type ?? 'non_stock';
@@ -91,6 +112,8 @@ export default function PurchaseOrderFormPage({
         return {
             key: newKey(),
             id: null,
+            request_line_id: null,
+            price_source: null,
             line_type: type,
             item_id: '',
             description: '',
@@ -102,29 +125,35 @@ export default function PurchaseOrderFormPage({
             uom_label: '',
             unit_price: '',
             vat_type: supplier?.vat_status === 'non_vat' ? 'exempt' : 'vatable',
-            ewt_atc:
-                (type === 'service'
-                    ? supplier?.service_ewt_atc
-                    : supplier?.default_ewt_atc) ?? '',
+            ewt_atc: ewtFor(supplierId, type),
             qty_received: null,
         };
     }
 
     const form = useForm<OrderForm>({
-        supplier_id: toId(order?.supplier_id),
+        supplier_id: toId(order?.supplier_id ?? prefill?.supplier_id),
         order_date: order?.order_date ?? defaults.order_date,
         expected_date: order?.expected_date ?? '',
-        department_id: toId(order?.department_id),
+        department_id: toId(
+            order?.department_id ?? prefill?.request.department_id,
+        ),
         ship_to_location_id: toId(order?.ship_to_location_id),
         currency: order?.currency ?? 'PHP',
         fx_rate: order?.fx_rate ?? '1',
-        payment_terms_days: order ? String(order.payment_terms_days) : '',
+        payment_terms_days: order
+            ? String(order.payment_terms_days)
+            : toId(
+                  supplierById.get(toId(prefill?.supplier_id))
+                      ?.payment_terms_days,
+              ),
         notes: order?.notes ?? '',
         change_note: '',
         lines: order?.lines.length
             ? order.lines.map((line) => ({
                   key: newKey(),
                   id: line.id,
+                  request_line_id: line.request_line_id ?? null,
+                  price_source: null,
                   line_type: line.line_type,
                   item_id: toId(line.item_id),
                   description: line.description ?? '',
@@ -139,7 +168,20 @@ export default function PurchaseOrderFormPage({
                   ewt_atc: line.ewt_atc ?? '',
                   qty_received: line.qty_received,
               }))
-            : [blankLine(toId(order?.supplier_id))],
+            : prefill
+              ? prefill.lines.map((line) => ({
+                    ...blankLine(toId(prefill.supplier_id)),
+                    request_line_id: line.request_line_id,
+                    price_source: line.price_source,
+                    line_type: line.line_type,
+                    item_id: String(line.item_id),
+                    description: line.description,
+                    qty: line.qty ?? '',
+                    uom_id: String(line.uom_id),
+                    unit_price: line.unit_price ?? '',
+                    ewt_atc: ewtFor(toId(prefill.supplier_id), line.line_type),
+                }))
+              : [blankLine(toId(order?.supplier_id))],
     });
     const data = form.data;
     const errors = form.errors as Record<string, string | undefined>;
@@ -197,6 +239,56 @@ export default function PurchaseOrderFormPage({
             ),
         }));
         form.clearErrors('supplier_id');
+
+        if (prefill && supplier) {
+            // The price list depends on the supplier: ask the server for the matching prices.
+            router.get(
+                create({
+                    query: {
+                        request: prefill.request.id,
+                        lines: prefill.lines
+                            .map((line) => line.request_line_id)
+                            .join(','),
+                        supplier_id: supplier.id,
+                    },
+                }),
+                {},
+                {
+                    only: ['prefill'],
+                    preserveState: true,
+                    preserveScroll: true,
+                    replace: true,
+                    onSuccess: (page) => {
+                        const fresh = (
+                            page.props as unknown as PurchaseOrderFormProps
+                        ).prefill;
+
+                        if (!fresh) {
+                            return;
+                        }
+
+                        form.setData((previous) => ({
+                            ...previous,
+                            lines: previous.lines.map((line) => {
+                                const match = fresh.lines.find(
+                                    (row) =>
+                                        row.request_line_id ===
+                                        line.request_line_id,
+                                );
+
+                                return match
+                                    ? {
+                                          ...line,
+                                          unit_price: match.unit_price ?? '',
+                                          price_source: match.price_source,
+                                      }
+                                    : line;
+                            }),
+                        }));
+                    },
+                },
+            );
+        }
     }
 
     function pickType(position: number, type: LineTypeKey) {
@@ -287,6 +379,7 @@ export default function PurchaseOrderFormPage({
             change_note: amending ? values.change_note || null : null,
             lines: values.lines.map((line) => ({
                 id: line.id,
+                request_line_id: line.request_line_id,
                 line_type: line.line_type,
                 item_id: line.item_id ? Number(line.item_id) : null,
                 description: line.description || null,
@@ -348,6 +441,20 @@ export default function PurchaseOrderFormPage({
                         : 'Draft purchase order. Submit it for approval from the order page once the lines are complete.'
                 }
             />
+
+            {prefill && (
+                <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+                    Lines from{' '}
+                    <Link
+                        href={showRequest(prefill.request.id)}
+                        className="font-medium hover:underline"
+                    >
+                        {prefill.request.number}
+                    </Link>
+                    . Choose the supplier to fill in prices from its price list;
+                    lines without a list price use the estimated cost.
+                </p>
+            )}
 
             {(pageErrors.document || pageErrors.lines) && (
                 <p
@@ -896,6 +1003,7 @@ export default function PurchaseOrderFormPage({
                                                 setLine(position, {
                                                     unit_price:
                                                         event.target.value,
+                                                    price_source: null,
                                                 })
                                             }
                                             aria-invalid={Boolean(
@@ -906,6 +1014,14 @@ export default function PurchaseOrderFormPage({
                                                 'text-right tabular-nums',
                                             )}
                                         />
+                                        {line.price_source && (
+                                            <p className="text-xs text-muted-foreground">
+                                                {line.price_source ===
+                                                'price_list'
+                                                    ? 'From the supplier price list'
+                                                    : 'Estimated cost from the request'}
+                                            </p>
+                                        )}
                                     </Field>
                                     <Field
                                         id={id('vat_type')}

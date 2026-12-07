@@ -8,6 +8,7 @@ use App\Inventory\Format;
 use App\Models\Company;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\PurchaseRequest;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
 use App\Models\User;
@@ -16,6 +17,7 @@ use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\PurchaseOrderPresenter;
 use App\Purchasing\PurchaseOrderService;
+use App\Purchasing\PurchaseRequestConversion;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
@@ -125,11 +127,48 @@ class PurchaseOrderController extends Controller
         }, 'purchase-orders-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    public function create(): Response
+    /**
+     * New purchase order; with ?request=ID[&lines=1,2][&supplier_id=N] it is prefilled from the open
+     * lines of an approved purchase request.
+     */
+    public function create(Request $request, PurchaseRequestConversion $conversion): Response|RedirectResponse
     {
         Gate::authorize('purchasing.orders.create');
 
-        return Inertia::render('purchasing/orders/form', $this->presenter->form(null, 'create'));
+        $requestId = filter_var($request->query('request'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        if ($requestId === false) {
+            return Inertia::render('purchasing/orders/form', $this->presenter->form(null, 'create'));
+        }
+
+        Gate::authorize('purchasing.requests.view');
+
+        $purchaseRequest = PurchaseRequest::query()->where('company_id', Company::current()->id)->findOrFail($requestId);
+
+        if (! $conversion->isConvertible($purchaseRequest)) {
+            Inertia::flash('message', "Only approved purchase requests can be converted; {$purchaseRequest->number} is {$purchaseRequest->status->label()}.");
+
+            return to_route('purchasing.requests.show', $purchaseRequest);
+        }
+
+        $lineIds = $request->query('lines');
+        $only = is_string($lineIds) && $lineIds !== ''
+            ? array_values(array_filter(array_map(intval(...), explode(',', $lineIds)), fn (int $id): bool => $id > 0))
+            : null;
+        $supplierId = filter_var($request->query('supplier_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $supplier = $supplierId === false ? null : Supplier::query()->where('company_id', Company::current()->id)->find($supplierId);
+        $prefill = $conversion->prefill($purchaseRequest, $only, $supplier);
+
+        if ($prefill['lines'] === []) {
+            Inertia::flash('message', "{$purchaseRequest->number} has no open lines to order.");
+
+            return to_route('purchasing.requests.show', $purchaseRequest);
+        }
+
+        return Inertia::render('purchasing/orders/form', [
+            ...$this->presenter->form(null, 'create'),
+            'prefill' => $prefill,
+        ]);
     }
 
     public function store(SavePurchaseOrderRequest $request): RedirectResponse

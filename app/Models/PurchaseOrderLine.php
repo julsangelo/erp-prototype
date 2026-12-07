@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * @property int $id
  * @property int $purchase_order_id
+ * @property int|null $request_line_id
  * @property int $line_no
  * @property LineType $line_type
  * @property int|null $item_id
@@ -39,6 +40,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Item|null $item
  * @property-read Uom|null $uom
  * @property-read Location|null $deliverTo
+ * @property-read PurchaseRequestLine|null $requestLine
  */
 #[Fillable([
     'line_no', 'line_type', 'item_id', 'description', 'expense_account', 'asset_class', 'deliver_to_location_id',
@@ -77,6 +79,12 @@ class PurchaseOrderLine extends Model
         return $this->belongsTo(Location::class, 'deliver_to_location_id');
     }
 
+    /** @return BelongsTo<PurchaseRequestLine, $this> */
+    public function requestLine(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseRequestLine::class, 'request_line_id');
+    }
+
     /** Unit shown next to the quantity: the UoM symbol, else the free-text unit. */
     public function unitLabel(): string
     {
@@ -88,6 +96,7 @@ class PurchaseOrderLine extends Model
     {
         return [
             'purchase_order_id' => 'integer',
+            'request_line_id' => 'integer',
             'line_no' => 'integer',
             'line_type' => LineType::class,
             'item_id' => 'integer',

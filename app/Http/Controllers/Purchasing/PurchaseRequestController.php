@@ -8,10 +8,12 @@ use App\Http\Requests\Purchasing\SavePurchaseRequestRequest;
 use App\Models\ApprovalStep;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestLine;
 use App\Models\User;
 use App\Purchasing\Decimal;
+use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchaseRequestStatus;
 use App\Purchasing\Enums\RecordStatus;
 use App\Purchasing\PurchasableItemOptions;
@@ -59,7 +61,9 @@ class PurchaseRequestController extends Controller
             $statusCounts[$status->value] = (int) ($counts[$status->value] ?? 0);
         }
 
-        $totals = $this->totals($requests->getCollection()->map(fn (PurchaseRequest $row): int => $row->id)->all());
+        $ids = $requests->getCollection()->map(fn (PurchaseRequest $row): int => $row->id)->all();
+        $totals = $this->totals($ids);
+        $orders = $this->ordersByRequest($ids);
 
         return Inertia::render('purchasing/requests/index', [
             'filters' => $filters,
@@ -78,6 +82,7 @@ class PurchaseRequestController extends Controller
                 'line_count' => (int) $row->getAttribute('lines_count'),
                 'est_value' => (string) Decimal::trim($totals[$row->id] ?? '0'),
                 'needed_by' => $row->needed_by?->toDateString(),
+                'orders' => array_values($orders[$row->id] ?? []),
                 'status' => $row->status->value,
                 'status_label' => $row->status->label(),
             ]),
@@ -167,7 +172,8 @@ class PurchaseRequestController extends Controller
                     && Gate::allows('purchasing.requests.create'),
                 'create_po' => $purchaseRequest !== null
                     && $purchaseRequest->status === PurchaseRequestStatus::Approved
-                    && Gate::allows('purchasing.orders.create'),
+                    && Gate::allows('purchasing.orders.create')
+                    && Gate::allows('purchasing.requests.view'),
             ],
         ]);
     }
@@ -177,6 +183,7 @@ class PurchaseRequestController extends Controller
     {
         $purchaseRequest->load(['lines.item', 'lines.uom', 'requester:id,name', 'department:id,name']);
         $approver = $purchaseRequest->approved_by === null ? null : User::query()->find($purchaseRequest->approved_by);
+        $lineOrders = $this->ordersByLine($purchaseRequest->lines->pluck('id')->all());
 
         return [
             'id' => $purchaseRequest->id,
@@ -194,6 +201,7 @@ class PurchaseRequestController extends Controller
             'approved_at' => $purchaseRequest->approved_at?->toDateString(),
             'rejection_comment' => $purchaseRequest->rejection_comment,
             'est_total' => (string) Decimal::trim($purchaseRequest->estimatedTotal()),
+            'orders' => array_values($this->ordersByRequest([$purchaseRequest->id])[$purchaseRequest->id] ?? []),
             'lines' => $purchaseRequest->lines->map(fn (PurchaseRequestLine $line): array => [
                 'id' => $line->id,
                 'item_id' => $line->item_id,
@@ -209,6 +217,7 @@ class PurchaseRequestController extends Controller
                 'source_type' => $line->source_type,
                 'source_id' => $line->source_id,
                 'notes' => $line->notes,
+                'orders' => $lineOrders[$line->id] ?? [],
             ])->all(),
         ];
     }
@@ -247,6 +256,53 @@ class PurchaseRequestController extends Controller
         }
 
         return $totals;
+    }
+
+    /**
+     * Non-cancelled purchase orders per request line.
+     *
+     * @param  array<int, int>  $lineIds
+     * @return array<int, list<array{id: int, number: string}>>
+     */
+    private function ordersByLine(array $lineIds): array
+    {
+        $map = [];
+
+        foreach (PurchaseOrderLine::query()
+            ->whereIn('request_line_id', $lineIds)
+            ->whereHas('order', fn (Builder $order) => $order->where('status', '!=', PurchaseOrderStatus::Cancelled))
+            ->with('order:id,number')
+            ->get(['id', 'purchase_order_id', 'request_line_id']) as $line) {
+            if ($line->order !== null && $line->request_line_id !== null) {
+                $map[$line->request_line_id][$line->order->id] = ['id' => $line->order->id, 'number' => $line->order->number];
+            }
+        }
+
+        return array_map(array_values(...), $map);
+    }
+
+    /**
+     * Distinct non-cancelled purchase orders per request.
+     *
+     * @param  array<int, int>  $requestIds
+     * @return array<int, array<int, array{id: int, number: string}>>
+     */
+    private function ordersByRequest(array $requestIds): array
+    {
+        $lineRequest = PurchaseRequestLine::query()->whereIn('request_id', $requestIds)->pluck('request_id', 'id')->all();
+        $map = [];
+
+        foreach ($this->ordersByLine(array_keys($lineRequest)) as $lineId => $orders) {
+            foreach ($orders as $order) {
+                $map[$lineRequest[$lineId]][$order['id']] = $order;
+            }
+        }
+
+        foreach ($map as &$orders) {
+            usort($orders, fn (array $a, array $b): int => strcmp($a['number'], $b['number']));
+        }
+
+        return $map;
     }
 
     /** @return Builder<PurchaseRequest> */

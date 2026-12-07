@@ -15,6 +15,8 @@ use App\Models\Location;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseOrderRevision;
+use App\Models\PurchaseRequest;
+use App\Models\PurchaseRequestLine;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
 use App\Models\Uom;
@@ -109,6 +111,7 @@ class PurchaseOrderPresenter
                     'ewt_enabled' => $settings->ewt_enabled,
                 ],
                 'has_receipts' => $received,
+                'requests' => $this->requests($order),
             ],
             'steps' => $this->stepBar($order),
             'nextStep' => $this->nextStep($order, $steps),
@@ -142,6 +145,24 @@ class PurchaseOrderPresenter
         ];
     }
 
+    /**
+     * Purchase requests behind the order's lines, for the document chain.
+     *
+     * @return list<array{id: int, number: string}>
+     */
+    private function requests(PurchaseOrder $order): array
+    {
+        return array_values(PurchaseRequest::query()
+            ->where('company_id', $order->company_id)
+            ->whereIn('id', PurchaseRequestLine::query()
+                ->whereIn('id', PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->whereNotNull('request_line_id')->select('request_line_id'))
+                ->select('request_id'))
+            ->orderBy('number')
+            ->get(['id', 'number'])
+            ->map(fn (PurchaseRequest $request): array => ['id' => $request->id, 'number' => $request->number])
+            ->all());
+    }
+
     /** @return array<string, mixed> */
     private function formValues(PurchaseOrder $order): array
     {
@@ -166,6 +187,7 @@ class PurchaseOrderPresenter
             'notes' => $order->notes,
             'lines' => $order->lines->map(fn (PurchaseOrderLine $line): array => [
                 'id' => $line->id,
+                'request_line_id' => $line->request_line_id,
                 'line_type' => $line->line_type->value,
                 'item_id' => $line->item_id,
                 'description' => $line->description,

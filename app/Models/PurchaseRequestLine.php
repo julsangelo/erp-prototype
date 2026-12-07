@@ -4,8 +4,10 @@ namespace App\Models;
 
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property int $id
@@ -25,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read PurchaseRequest|null $request
  * @property-read Item|null $item
  * @property-read Uom|null $uom
+ * @property-read Collection<int, PurchaseOrderLine> $orderLines
  */
 #[Fillable([
     'line_no', 'item_id', 'qty', 'uom_id', 'needed_by', 'est_unit_cost',
@@ -48,6 +51,12 @@ class PurchaseRequestLine extends Model
     public function uom(): BelongsTo
     {
         return $this->belongsTo(Uom::class);
+    }
+
+    /** @return HasMany<PurchaseOrderLine, $this> */
+    public function orderLines(): HasMany
+    {
+        return $this->hasMany(PurchaseOrderLine::class, 'request_line_id');
     }
 
     /** @return array<string, string> */

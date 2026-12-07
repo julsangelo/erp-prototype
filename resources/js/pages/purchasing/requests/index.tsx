@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
+import { show as showOrder } from '@/routes/purchasing/orders';
 import { create, index, show } from '@/routes/purchasing/requests';
 import { formatDate, pesoExact } from '../format';
 import { requestTone } from './tone';
@@ -41,6 +42,7 @@ type RequestRow = {
     line_count: number;
     est_value: string;
     needed_by: string | null;
+    orders: { id: number; number: string }[];
     status: string;
     status_label: string;
 };
@@ -169,6 +171,9 @@ export default function RequestsIndex({
                                     Est. value
                                 </TableHead>
                                 <TableHead scope="col">Needed by</TableHead>
+                                <TableHead scope="col">
+                                    Purchase order
+                                </TableHead>
                                 <TableHead scope="col">Status</TableHead>
                             </TableRow>
                         </TableHeader>
@@ -202,6 +207,27 @@ export default function RequestsIndex({
                                         {formatDate(row.needed_by)}
                                     </TableCell>
                                     <TableCell>
+                                        {row.orders.length === 0 ? (
+                                            <span className="text-muted-foreground">
+                                                —
+                                            </span>
+                                        ) : (
+                                            <span className="flex flex-wrap gap-x-2">
+                                                {row.orders.map((order) => (
+                                                    <Link
+                                                        key={order.id}
+                                                        href={showOrder(
+                                                            order.id,
+                                                        )}
+                                                        className="font-medium tabular-nums hover:underline"
+                                                    >
+                                                        {order.number}
+                                                    </Link>
+                                                ))}
+                                            </span>
+                                        )}
+                                    </TableCell>
+                                    <TableCell>
                                         <StatusBadge
                                             tone={
                                                 requestTone[row.status] ??
@@ -216,7 +242,7 @@ export default function RequestsIndex({
                             {requests.data.length === 0 && (
                                 <TableRow>
                                     <TableCell
-                                        colSpan={6}
+                                        colSpan={7}
                                         className="py-8 text-center text-muted-foreground"
                                     >
                                         {filters.search ||

@@ -16,6 +16,7 @@ use App\Models\Location;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseOrderRevision;
+use App\Models\PurchaseRequestLine;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
 use App\Models\Uom;
@@ -24,6 +25,7 @@ use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
+use App\Purchasing\Enums\PurchaseRequestStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RevisionStatus;
 use App\Purchasing\Enums\VatStatus;
@@ -42,10 +44,10 @@ use Illuminate\Validation\ValidationException;
  *
  * Payload (create, update, amend):
  * {supplier_id, order_date, expected_date?, department_id?, ship_to_location_id?, currency?, fx_rate?,
- *  payment_terms_days?, notes?, lines: [{id?, line_type, item_id?, description?, expense_account?, asset_class?,
+ *  payment_terms_days?, notes?, lines: [{id?, request_line_id?, line_type, item_id?, description?, expense_account?, asset_class?,
  *  deliver_to_location_id?, qty, uom_id?, uom_label?, unit_price, vat_type?, ewt_atc?, expected_date?}]}
  *
- * @phpstan-type LineSnapshot array{id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
+ * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
  * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null}
  * @phpstan-type Totals array{subtotal: string, vatable_amount: string, zero_rated_amount: string, exempt_amount: string, vat_amount: string, total: string, ewt_amount: string, net_payable: string}
  * @phpstan-type Snapshot array{header: Header, lines: list<LineSnapshot>, totals: Totals}
@@ -62,6 +64,7 @@ class PurchaseOrderService
         private readonly ApprovalService $approvals,
         private readonly PurchasingNumberer $numberer,
         private readonly UomConverter $converter,
+        private readonly PurchaseRequestConversion $conversion,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -83,6 +86,7 @@ class PurchaseOrderService
             $this->applyHeader($order, $snapshot);
             $order->save();
             $this->syncLines($order, $snapshot['lines']);
+            $this->conversion->refresh($this->conversion->requestIdsOfOrder($order->id));
 
             ActivityLogger::record('purchase_order.created', $order, "Created purchase order {$order->number}.", [
                 'after' => ['total' => $order->total, 'lines' => count($snapshot['lines'])],
@@ -99,12 +103,14 @@ class PurchaseOrderService
             $order = $this->lock($order);
             $this->assertDraft($order);
             $before = ['total' => $order->total, 'supplier_id' => $order->supplier_id];
+            $requestIds = $this->conversion->requestIdsOfOrder($order->id);
 
             $snapshot = $this->build($data, PurchasingSetting::current(), $order);
             $this->applyHeader($order, $snapshot);
             $order->updated_by = $user->id;
             $order->save();
             $this->syncLines($order, $snapshot['lines']);
+            $this->conversion->refresh([...$requestIds, ...$this->conversion->requestIdsOfOrder($order->id)]);
 
             ActivityLogger::record('purchase_order.updated', $order, "Updated purchase order {$order->number}.", [
                 'before' => $before,
@@ -332,6 +338,7 @@ class PurchaseOrderService
             $order->cancelled_by = $user->id;
             $order->updated_by = $user->id;
             $order->save();
+            $this->conversion->refresh($this->conversion->requestIdsOfOrder($order->id));
 
             ActivityLogger::record('purchase_order.cancelled', $order, "Cancelled purchase order {$order->number}.", [
                 'before' => ['status' => $before->value],
@@ -355,6 +362,7 @@ class PurchaseOrderService
         foreach ($order->lines()->get() as $line) {
             $lines[] = [
                 'id' => $line->id,
+                'request_line_id' => $line->request_line_id,
                 'line_no' => $line->line_no,
                 'line_type' => $line->line_type->value,
                 'item_id' => $line->item_id,
@@ -411,12 +419,14 @@ class PurchaseOrderService
         $before = $order->total;
 
         $this->assertReceiptsKept($order, $snapshot['lines']);
+        $requestIds = $this->conversion->requestIdsOfOrder($order->id);
         $this->applyHeader($order, $snapshot);
         $order->revision = $revision->revision;
         $order->pending_revision = null;
         $order->save();
         $order->unsetRelation('pendingRevision');
         $this->syncLines($order, $snapshot['lines']);
+        $this->conversion->refresh([...$requestIds, ...$this->conversion->requestIdsOfOrder($order->id)]);
 
         $revision->status = RevisionStatus::Approved;
         $revision->snapshot = $this->snapshot($order);
@@ -497,6 +507,7 @@ class PurchaseOrderService
             $line = $values['id'] !== null ? $existing->get($values['id']) : null;
             $line ??= new PurchaseOrderLine;
             $line->purchase_order_id = $order->id;
+            $line->request_line_id = $values['request_line_id'] ?? null;
             $line->fill([
                 'line_no' => $position + 1,
                 'line_type' => $values['line_type'],
@@ -604,7 +615,21 @@ class PurchaseOrderService
         $lines = [];
 
         foreach ($rawLines as $position => $raw) {
-            $lines[] = $this->line(is_array($raw) ? $raw : [], $position, $settings, $supplier, $existing, $amending, $errors);
+            $lines[] = $this->line(is_array($raw) ? $raw : [], $position, $settings, $supplier, $existing, $amending, $errors, $order);
+        }
+
+        $linked = [];
+
+        foreach ($lines as $position => $line) {
+            if ($line['request_line_id'] === null) {
+                continue;
+            }
+
+            if (isset($linked[$line['request_line_id']])) {
+                $errors["lines.{$position}.request_line_id"] = 'This purchase request line is already on another line of this order.';
+            }
+
+            $linked[$line['request_line_id']] = true;
         }
 
         if ($amending && $existing !== null) {
@@ -707,7 +732,7 @@ class PurchaseOrderService
      * @param  array<string, string>  $errors
      * @return LineSnapshot
      */
-    private function line(array $raw, int $position, PurchasingSetting $settings, Supplier $supplier, $existing, bool $amending, array &$errors): array
+    private function line(array $raw, int $position, PurchasingSetting $settings, Supplier $supplier, $existing, bool $amending, array &$errors, ?PurchaseOrder $order = null): array
     {
         $key = "lines.{$position}";
         $companyId = Company::current()->id;
@@ -724,6 +749,27 @@ class PurchaseOrderService
             $type = LineType::NonStock;
         } elseif ($type === LineType::Stock && ! $settings->enabled(PurchasingFeature::StockLines)) {
             $errors["{$key}.line_type"] = 'Stock lines are switched off in Purchasing settings. Use non-stock, service or asset.';
+        }
+
+        $requestLineId = $live !== null ? $live->request_line_id : $this->intOrNull($raw['request_line_id'] ?? null);
+        $requestLine = null;
+
+        if ($live === null && $requestLineId !== null) {
+            $requestLine = PurchaseRequestLine::query()
+                ->with('request')
+                ->where('company_id', $companyId)
+                ->whereKey($requestLineId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($requestLine === null) {
+                $errors["{$key}.request_line_id"] = 'This purchase request line does not exist.';
+                $requestLineId = null;
+            } elseif (! in_array($requestLine->request->status, [PurchaseRequestStatus::Approved, PurchaseRequestStatus::Converted], true)) {
+                $errors["{$key}.request_line_id"] = "Only approved purchase requests can be converted; {$requestLine->request->number} is not approved.";
+            } elseif ($this->conversion->orderedLineIds([$requestLine->id], $order?->id) !== []) {
+                $errors["{$key}.request_line_id"] = "This line of {$requestLine->request->number} is already on another purchase order.";
+            }
         }
 
         $qty = $this->decimalOrNull($raw['qty'] ?? null);
@@ -768,6 +814,10 @@ class PurchaseOrderService
             }
         } else {
             $uomId = null;
+        }
+
+        if ($requestLine !== null && $item?->id !== $requestLine->item_id && ! isset($errors["{$key}.request_line_id"])) {
+            $errors["{$key}.item_id"] = 'This line comes from a purchase request line; keep its item.';
         }
 
         $description = $this->stringOrNull($raw['description'] ?? null, 255) ?? $item?->name;
@@ -821,6 +871,7 @@ class PurchaseOrderService
 
         return [
             'id' => $live?->id,
+            'request_line_id' => $requestLineId,
             'line_no' => $position + 1,
             'line_type' => $type->value,
             'item_id' => $item?->id,

@@ -130,6 +130,7 @@ export type PurchaseOrderShowProps = {
             ewt_enabled: boolean;
         };
         has_receipts: boolean;
+        requests: { id: number; number: string }[];
     };
     steps: {
         status: string;
@@ -177,6 +178,7 @@ export type PurchaseOrderShowProps = {
 
 export type PurchaseOrderFormLine = {
     id: number | null;
+    request_line_id?: number | null;
     line_type: LineTypeKey;
     item_id: number | null;
     description: string | null;
@@ -242,4 +244,22 @@ export type PurchaseOrderFormProps = {
         currencies: string[];
     };
     settings: { prices_include_vat: boolean; ewt_enabled: boolean };
+    prefill?: PurchaseOrderPrefill;
+};
+
+/** Open lines of an approved purchase request, to start a purchase order from. */
+export type PurchaseOrderPrefill = {
+    request: { id: number; number: string; department_id: number | null };
+    supplier_id: number | null;
+    lines: {
+        request_line_id: number;
+        line_type: LineTypeKey;
+        item_id: number;
+        description: string;
+        qty: string | null;
+        uom_id: number;
+        unit_price: string | null;
+        price_source: 'price_list' | 'estimate' | null;
+        needed_by: string | null;
+    }[];
 };
