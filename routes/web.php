@@ -22,6 +22,7 @@ use App\Http\Controllers\Inventory\StockDocumentController;
 use App\Http\Controllers\Inventory\UomController;
 use App\Http\Controllers\Inventory\WarehouseController;
 use App\Http\Controllers\Manufacturing\BomController;
+use App\Http\Controllers\Manufacturing\MaterialPlanningController;
 use App\Http\Controllers\Manufacturing\ProductionOrderController;
 use App\Http\Controllers\Manufacturing\WorkCenterController;
 use App\Http\Controllers\RoleController;
@@ -133,6 +134,13 @@ Route::middleware('auth')->group(function (): void {
         Route::get('work-centers', [WorkCenterController::class, 'index'])->name('work-centers.index');
         Route::post('work-centers', [WorkCenterController::class, 'store'])->name('work-centers.store');
         Route::put('work-centers/{workCenter}', [WorkCenterController::class, 'update'])->name('work-centers.update');
+
+        // Phase 4B – material planning (MRP-lite).
+        Route::get('planning', [MaterialPlanningController::class, 'index'])->name('planning.index');
+        Route::post('planning/run', [MaterialPlanningController::class, 'run'])->name('planning.run');
+        Route::post('planning/firm', [MaterialPlanningController::class, 'firm'])->name('planning.firm');
+        Route::put('planning/forecasts', [MaterialPlanningController::class, 'updateForecast'])->name('planning.forecasts.update');
+        Route::put('planning/items/{item}', [MaterialPlanningController::class, 'updateItem'])->name('planning.items.update');
     });
 
     Route::middleware('can:inventory.settings.manage')->group(function (): void {

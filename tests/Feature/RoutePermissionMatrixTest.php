@@ -158,6 +158,11 @@ class RoutePermissionMatrixTest extends TestCase
             'manufacturing.work-centers.index' => ['get', 'manufacturing.view'],
             'manufacturing.work-centers.store' => ['post', 'manufacturing.bom.manage'],
             'manufacturing.work-centers.update' => ['put', 'manufacturing.bom.manage'],
+            'manufacturing.planning.index' => ['get', 'manufacturing.view'],
+            'manufacturing.planning.run' => ['post', 'manufacturing.planning.run'],
+            'manufacturing.planning.firm' => ['post', 'manufacturing.planning.run'],
+            'manufacturing.planning.forecasts.update' => ['put', 'manufacturing.planning.run'],
+            'manufacturing.planning.items.update' => ['put', 'manufacturing.planning.run'],
         ];
     }
 
@@ -386,6 +391,10 @@ class RoutePermissionMatrixTest extends TestCase
             'manufacturing.orders.hours' => ['operations' => [['id' => 0, 'actual_hours' => '0']]],
             'manufacturing.work-centers.store' => ['code' => 'WC-NEW', 'name' => 'New', 'cost_per_hour' => '1', 'overhead_per_hour' => '1', 'capacity_hours_per_day' => '8', 'efficiency_pct' => '100'],
             'manufacturing.work-centers.update' => ['code' => 'WC-M', 'name' => 'Renamed', 'capacity_hours_per_day' => '8', 'efficiency_pct' => '100'],
+            'manufacturing.planning.run' => ['horizon_weeks' => 4, 'demand_source' => 'forecast_and_orders', 'warehouse_id' => $this->inventoryFixtures()['location']->warehouse_id],
+            'manufacturing.planning.firm' => ['type' => 'make', 'ids' => [0]],
+            'manufacturing.planning.forecasts.update' => ['item_id' => $this->manufacturingFixtures()['product']->id, 'weeks' => [['week_start' => now()->startOfWeek()->toDateString(), 'qty' => '5']]],
+            'manufacturing.planning.items.update' => ['lead_time_days' => 7, 'safety_stock' => '0', 'lot_sizing' => 'lot_for_lot'],
             'inventory.settings.update' => [
                 'business_profile' => 'manufacturing',
                 'features' => ['lots'],
@@ -542,6 +551,7 @@ class RoutePermissionMatrixTest extends TestCase
             in_array($name, ['manufacturing.boms.show', 'manufacturing.boms.update', 'manufacturing.boms.new-version', 'manufacturing.boms.activate'], true) => route($name, $fixtures['draft']),
             str_starts_with($name, 'manufacturing.orders.') && ! in_array($name, ['manufacturing.orders.index', 'manufacturing.orders.create', 'manufacturing.orders.store'], true) => route($name, $fixtures['order']),
             $name === 'manufacturing.work-centers.update' => route($name, $fixtures['center']),
+            $name === 'manufacturing.planning.items.update' => route($name, $fixtures['product']),
             default => route($name),
         };
     }

@@ -8,6 +8,7 @@ use App\Inventory\Enums\ItemType;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Enums\RemovalStrategy;
 use App\Inventory\Enums\Tracking;
+use App\Inventory\Planning\LotSizing;
 use Carbon\CarbonInterface;
 use Database\Factories\ItemFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -46,6 +47,13 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property RecordStatus $status
  * @property CarbonInterface|null $costing_locked_at
  * @property CarbonInterface|null $base_uom_locked_at
+ * @property int $low_level_code
+ * @property int $lead_time_days
+ * @property string $safety_stock
+ * @property LotSizing $lot_sizing
+ * @property string|null $lot_size
+ * @property string|null $moq
+ * @property string|null $order_multiple
  * @property int|null $created_by
  * @property int|null $updated_by
  * @property CarbonInterface|null $created_at
@@ -77,6 +85,10 @@ class Item extends Model
         'costing_method' => 'moving_average',
         'average_cost' => '0',
         'status' => 'active',
+        'low_level_code' => 0,
+        'lead_time_days' => 0,
+        'safety_stock' => '0',
+        'lot_sizing' => 'lot_for_lot',
     ];
 
     public function isLotTracked(): bool
@@ -168,6 +180,13 @@ class Item extends Model
             'status' => RecordStatus::class,
             'costing_locked_at' => 'datetime',
             'base_uom_locked_at' => 'datetime',
+            'low_level_code' => 'integer',
+            'lead_time_days' => 'integer',
+            'safety_stock' => 'decimal:4',
+            'lot_sizing' => LotSizing::class,
+            'lot_size' => 'decimal:4',
+            'moq' => 'decimal:4',
+            'order_multiple' => 'decimal:4',
             'created_by' => 'integer',
             'updated_by' => 'integer',
         ];

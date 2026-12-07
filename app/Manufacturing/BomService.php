@@ -4,6 +4,7 @@ namespace App\Manufacturing;
 
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Exceptions\UomConversionException;
+use App\Inventory\Planning\LowLevelCodeService;
 use App\Inventory\UomConverter;
 use App\Manufacturing\Enums\BomStatus;
 use App\Manufacturing\Enums\Consumption;
@@ -32,7 +33,10 @@ use Illuminate\Support\Facades\DB;
  */
 class BomService
 {
-    public function __construct(private readonly UomConverter $converter) {}
+    public function __construct(
+        private readonly UomConverter $converter,
+        private readonly LowLevelCodeService $lowLevelCodes,
+    ) {}
 
     /** @param  BomInput  $data */
     public function create(User $user, array $data): Bom
@@ -153,6 +157,8 @@ class BomService
             $bom->save();
 
             ActivityLogger::record('bom.activated', $bom, "Activated {$bom->code} v{$bom->version}.");
+            // Activation archives the previous version: planning's low-level codes follow the active structure.
+            $this->lowLevelCodes->recompute($bom->company_id);
 
             return $bom;
         }, attempts: 3);
