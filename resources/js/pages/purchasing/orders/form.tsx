@@ -34,7 +34,8 @@ type LineForm = {
     key: string;
     id: number | null;
     request_line_id: number | null;
-    price_source: 'price_list' | 'estimate' | null;
+    agreement_line_id: number | null;
+    price_source: 'agreement' | 'price_list' | 'estimate' | null;
     line_type: LineTypeKey;
     item_id: string;
     description: string;
@@ -114,6 +115,7 @@ export default function PurchaseOrderFormPage({
             key: newKey(),
             id: null,
             request_line_id: null,
+            agreement_line_id: null,
             price_source: null,
             line_type: type,
             item_id: '',
@@ -154,6 +156,7 @@ export default function PurchaseOrderFormPage({
                   key: newKey(),
                   id: line.id,
                   request_line_id: line.request_line_id ?? null,
+                  agreement_line_id: line.agreement_line_id ?? null,
                   price_source: null,
                   line_type: line.line_type,
                   item_id: toId(line.item_id),
@@ -173,6 +176,7 @@ export default function PurchaseOrderFormPage({
               ? prefill.lines.map((line) => ({
                     ...blankLine(toId(prefill.supplier_id)),
                     request_line_id: line.request_line_id,
+                    agreement_line_id: line.agreement_line_id ?? null,
                     price_source: line.price_source,
                     line_type: line.line_type,
                     item_id: String(line.item_id),
@@ -282,6 +286,8 @@ export default function PurchaseOrderFormPage({
                                           ...line,
                                           unit_price: match.unit_price ?? '',
                                           price_source: match.price_source,
+                                          agreement_line_id:
+                                              match.agreement_line_id ?? null,
                                       }
                                     : line;
                             }),
@@ -308,6 +314,36 @@ export default function PurchaseOrderFormPage({
                           : supplier?.default_ewt_atc) ?? '')
                     : line.ewt_atc,
         });
+    }
+
+    /** Active agreement lines of the chosen supplier for a stock line's item and unit. */
+    function agreementsFor(line: LineForm) {
+        return line.line_type === 'stock' && line.item_id && line.uom_id
+            ? options.agreements.filter(
+                  (option) =>
+                      String(option.supplier_id) === data.supplier_id &&
+                      String(option.item_id) === line.item_id &&
+                      String(option.uom_id) === line.uom_id,
+              )
+            : [];
+    }
+
+    function pickAgreement(position: number, value: string) {
+        const option = options.agreements.find(
+            (entry) => String(entry.id) === value,
+        );
+
+        setLine(
+            position,
+            option
+                ? {
+                      agreement_line_id: option.id,
+                      unit_price:
+                          option.unit_price ?? data.lines[position].unit_price,
+                      price_source: 'agreement',
+                  }
+                : { agreement_line_id: null, price_source: null },
+        );
     }
 
     function pickItem(position: number, value: string) {
@@ -359,6 +395,15 @@ export default function PurchaseOrderFormPage({
             lines: values.lines.map((line) => ({
                 id: line.id,
                 request_line_id: line.request_line_id,
+                agreement_line_id:
+                    line.id !== null && amending
+                        ? line.agreement_line_id
+                        : agreementsFor(line).some(
+                                (option) =>
+                                    option.id === line.agreement_line_id,
+                            )
+                          ? line.agreement_line_id
+                          : null,
                 line_type: line.line_type,
                 item_id: line.item_id ? Number(line.item_id) : null,
                 description: line.description || null,
@@ -996,11 +1041,54 @@ export default function PurchaseOrderFormPage({
                                         {line.price_source && (
                                             <p className="text-xs text-muted-foreground">
                                                 {line.price_source ===
-                                                'price_list'
-                                                    ? 'From the supplier price list'
-                                                    : 'Estimated cost from the request'}
+                                                'agreement'
+                                                    ? 'Agreement price'
+                                                    : line.price_source ===
+                                                        'price_list'
+                                                      ? 'From the supplier price list'
+                                                      : 'Estimated cost from the request'}
                                             </p>
                                         )}
+                                        {(line.id === null || !amending) &&
+                                            agreementsFor(line).length > 0 && (
+                                                <SelectBox
+                                                    label="Blanket agreement"
+                                                    className="h-10"
+                                                    value={
+                                                        line.agreement_line_id
+                                                            ? String(
+                                                                  line.agreement_line_id,
+                                                              )
+                                                            : NONE
+                                                    }
+                                                    options={[
+                                                        {
+                                                            value: NONE,
+                                                            label: 'No agreement',
+                                                        },
+                                                        ...agreementsFor(
+                                                            line,
+                                                        ).map((option) => ({
+                                                            value: String(
+                                                                option.id,
+                                                            ),
+                                                            label:
+                                                                option.number +
+                                                                (option.remaining
+                                                                    ? ' · ' +
+                                                                      option.remaining +
+                                                                      ' left'
+                                                                    : ''),
+                                                        })),
+                                                    ]}
+                                                    onChange={(value) =>
+                                                        pickAgreement(
+                                                            position,
+                                                            value,
+                                                        )
+                                                    }
+                                                />
+                                            )}
                                     </Field>
                                     <Field
                                         id={id('vat_type')}

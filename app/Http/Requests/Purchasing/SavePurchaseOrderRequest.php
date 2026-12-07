@@ -40,6 +40,7 @@ class SavePurchaseOrderRequest extends FormRequest
             'lines.*' => ['array'],
             'lines.*.id' => ['nullable', 'integer'],
             'lines.*.request_line_id' => ['nullable', 'integer'],
+            'lines.*.agreement_line_id' => ['nullable', 'integer'],
             'lines.*.line_type' => ['required', Rule::enum(LineType::class)],
             'lines.*.item_id' => ['nullable', 'integer'],
             'lines.*.description' => ['nullable', 'string', 'max:255'],

@@ -51,7 +51,7 @@ use Illuminate\Validation\ValidationException;
  *  payment_terms_days?, notes?, lines: [{id?, request_line_id?, line_type, item_id?, description?, expense_account?, asset_class?,
  *  deliver_to_location_id?, qty, uom_id?, uom_label?, unit_price, vat_type?, ewt_atc?, expected_date?}]}
  *
- * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
+ * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, agreement_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
  * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null}
  * @phpstan-type Totals array{subtotal: string, vatable_amount: string, zero_rated_amount: string, exempt_amount: string, vat_amount: string, total: string, ewt_amount: string, net_payable: string}
  * @phpstan-type Snapshot array{header: Header, lines: list<LineSnapshot>, totals: Totals}
@@ -69,6 +69,7 @@ class PurchaseOrderService
         private readonly PurchasingNumberer $numberer,
         private readonly UomConverter $converter,
         private readonly PurchaseRequestConversion $conversion,
+        private readonly AgreementCallOffs $callOffs,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -175,6 +176,7 @@ class PurchaseOrderService
         $order->status = PurchaseOrderStatus::Approved;
         $order->approved_at = now();
         $order->save();
+        $this->callOffs->onApproved($order);
 
         $revision = new PurchaseOrderRevision([
             'revision' => $order->revision,
@@ -349,6 +351,7 @@ class PurchaseOrderService
             }
 
             $before = $order->status;
+            $this->callOffs->onCancelled($order);
 
             ApprovalStep::query()
                 ->where('company_id', $order->company_id)
@@ -395,6 +398,7 @@ class PurchaseOrderService
             $lines[] = [
                 'id' => $line->id,
                 'request_line_id' => $line->request_line_id,
+                'agreement_line_id' => $line->agreement_line_id,
                 'line_no' => $line->line_no,
                 'line_type' => $line->line_type->value,
                 'item_id' => $line->item_id,
@@ -452,6 +456,7 @@ class PurchaseOrderService
         $before = $order->total;
 
         $this->assertReceiptsKept($order, $snapshot['lines']);
+        $this->callOffs->onAmended($order, $snapshot['lines']);
         $requestIds = $this->conversion->requestIdsOfOrder($order->id);
         $this->applyHeader($order, $snapshot);
         $order->revision = $revision->revision;
@@ -562,6 +567,7 @@ class PurchaseOrderService
             $line ??= new PurchaseOrderLine;
             $line->purchase_order_id = $order->id;
             $line->request_line_id = $values['request_line_id'] ?? null;
+            $line->agreement_line_id = $values['agreement_line_id'] ?? null;
             $line->fill([
                 'line_no' => $position + 1,
                 'line_type' => $values['line_type'],
@@ -672,6 +678,7 @@ class PurchaseOrderService
             $lines[] = $this->line(is_array($raw) ? $raw : [], $position, $settings, $supplier, $existing, $amending, $errors, $order);
         }
 
+        $lines = $this->callOffs->check($lines, $supplier, $currency, is_string($orderDate) ? $orderDate : now()->toDateString(), $order, $amending, $errors);
         $linked = [];
 
         foreach ($lines as $position => $line) {
@@ -972,9 +979,12 @@ class PurchaseOrderService
             }
         }
 
+        $agreementLineId = $live !== null && $amending ? $live->agreement_line_id : $this->intOrNull($raw['agreement_line_id'] ?? null);
+
         return [
             'id' => $live?->id,
             'request_line_id' => $requestLineId,
+            'agreement_line_id' => $agreementLineId,
             'line_no' => $position + 1,
             'line_type' => $type->value,
             'item_id' => $item?->id,

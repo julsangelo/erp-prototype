@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $id
  * @property int $purchase_order_id
  * @property int|null $request_line_id
+ * @property int|null $agreement_line_id
  * @property int $line_no
  * @property LineType $line_type
  * @property int|null $item_id
@@ -100,6 +101,12 @@ class PurchaseOrderLine extends Model
         return $this->belongsTo(PurchaseRequestLine::class, 'request_line_id');
     }
 
+    /** @return BelongsTo<BlanketAgreementLine, $this> */
+    public function agreementLine(): BelongsTo
+    {
+        return $this->belongsTo(BlanketAgreementLine::class, 'agreement_line_id');
+    }
+
     /**
      * VAT-exclusive unit price in the order's currency (12 dp, unrounded): the single net price receiving
      * and invoicing both use. When the order's prices include VAT, a vatable line's stored amount is gross,
@@ -130,6 +137,7 @@ class PurchaseOrderLine extends Model
         return [
             'purchase_order_id' => 'integer',
             'request_line_id' => 'integer',
+            'agreement_line_id' => 'integer',
             'line_no' => 'integer',
             'line_type' => LineType::class,
             'item_id' => 'integer',

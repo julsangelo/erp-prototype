@@ -11,10 +11,12 @@ use App\Models\Department;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestLine;
+use App\Models\PurchasingSetting;
 use App\Models\User;
 use App\Purchasing\Decimal;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchaseRequestStatus;
+use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RecordStatus;
 use App\Purchasing\PurchasableItemOptions;
 use App\Purchasing\PurchaseRequestService;
@@ -183,6 +185,10 @@ class PurchaseRequestController extends Controller
                     && $purchaseRequest->status === PurchaseRequestStatus::Approved
                     && Gate::allows('purchasing.orders.create')
                     && Gate::allows('purchasing.requests.view'),
+                'request_quotes' => $purchaseRequest !== null
+                    && $purchaseRequest->status === PurchaseRequestStatus::Approved
+                    && Gate::allows('purchasing.rfq.manage')
+                    && PurchasingSetting::current()->enabled(PurchasingFeature::Rfq),
             ],
         ]);
     }

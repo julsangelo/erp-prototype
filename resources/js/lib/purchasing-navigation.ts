@@ -4,8 +4,10 @@ import { index as debitMemos } from '@/routes/purchasing/debit-memos';
 import { index as exceptions } from '@/routes/purchasing/exceptions';
 import { index as invoices } from '@/routes/purchasing/invoices';
 import { index as orders } from '@/routes/purchasing/orders';
+import { index as agreements } from '@/routes/purchasing/agreements';
 import { index as requests } from '@/routes/purchasing/requests';
 import { index as returns } from '@/routes/purchasing/returns';
+import { index as rfqs } from '@/routes/purchasing/rfqs';
 import { edit as purchasingSettings } from '@/routes/purchasing/settings';
 import { index as suppliers } from '@/routes/purchasing/suppliers';
 
@@ -17,7 +19,9 @@ export type PurchasingNavIcon =
     | 'invoices'
     | 'exceptions'
     | 'memos'
-    | 'returns';
+    | 'returns'
+    | 'rfqs'
+    | 'agreements';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -78,6 +82,24 @@ export const purchasingNavItems: NavItem[] = [
         purchasingFeature: 'vendor_returns',
     },
     {
+        key: 'purchasing-rfqs',
+        label: 'RFQs',
+        group: 'Purchasing',
+        href: () => rfqs().url,
+        icon: 'rfqs',
+        permission: ['purchasing.rfq.manage', 'purchasing.orders.view'],
+        purchasingFeature: 'rfq',
+    },
+    {
+        key: 'purchasing-agreements',
+        label: 'Blanket agreements',
+        group: 'Purchasing',
+        href: () => agreements().url,
+        icon: 'agreements',
+        permission: ['purchasing.agreements.manage', 'purchasing.orders.view'],
+        purchasingFeature: 'blanket_agreements',
+    },
+    {
         key: 'purchasing-approvals',
         label: 'Approvals',
         group: 'Purchasing',
@@ -112,4 +134,6 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
     exceptions: ['M12 3 2 20h20Z', 'M12 10v4M12 17h.01'],
     memos: ['M5 3h14v18H5Z', 'M9 8h6M9 12h6', 'M9 16h3'],
     returns: ['M9 14 4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
+    rfqs: ['M4 4h16v16H4Z', 'M8 9h8M8 13h8M8 17h4'],
+    agreements: ['M6 2h9l5 5v15H6Z', 'M14 2v6h6', 'm9 15 2 2 4-4'],
 };

@@ -31,6 +31,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int|null $department_id
  * @property int|null $ship_to_location_id
  * @property int $buyer_id
+ * @property int|null $rfq_quote_id
  * @property string $currency
  * @property string $fx_rate
  * @property bool $prices_include_vat
@@ -255,6 +256,7 @@ class PurchaseOrder extends Model implements Approvable
             'supplier_id' => 'integer',
             'revision' => 'integer',
             'pending_revision' => 'integer',
+            'rfq_quote_id' => 'integer',
             'status' => PurchaseOrderStatus::class,
             'order_date' => 'date',
             'expected_date' => 'date',

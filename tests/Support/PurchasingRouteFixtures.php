@@ -6,6 +6,7 @@ use App\Approvals\ApprovalRegistry;
 use App\Approvals\ApprovalService;
 use App\Inventory\InventoryBootstrapper;
 use App\Models\ApprovalStep;
+use App\Models\BlanketAgreement;
 use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Department;
@@ -14,6 +15,8 @@ use App\Models\Location;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
+use App\Models\Rfq;
+use App\Models\RfqQuote;
 use App\Models\Role;
 use App\Models\StockDocumentLine;
 use App\Models\Supplier;
@@ -21,6 +24,7 @@ use App\Models\SupplierInvoice;
 use App\Models\SupplierPrice;
 use App\Models\User;
 use App\Models\VendorReturn;
+use App\Purchasing\BlanketAgreementService;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
@@ -28,6 +32,7 @@ use App\Purchasing\Enums\VendorReturnStatus;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseRequestService;
 use App\Purchasing\ReceivingService;
+use App\Purchasing\RfqService;
 use App\Purchasing\SupplierInvoiceService;
 use App\Purchasing\VendorReturnService;
 use Illuminate\Support\Str;
@@ -111,6 +116,28 @@ final class PurchasingRouteFixtures
             'purchasing.returns.ship' => ['post', 'purchasing.returns.manage'],
             'purchasing.returns.cancel' => ['post', 'purchasing.returns.manage'],
             'purchasing.returns.refunded' => ['post', 'purchasing.returns.manage'],
+            'purchasing.rfqs.index' => ['get', ['purchasing.rfq.manage', 'purchasing.orders.view']],
+            'purchasing.rfqs.show' => ['get', ['purchasing.rfq.manage', 'purchasing.orders.view']],
+            'purchasing.rfqs.compare' => ['get', ['purchasing.rfq.manage', 'purchasing.orders.view']],
+            'purchasing.rfqs.export' => ['get', ['purchasing.rfq.manage', 'purchasing.orders.view']],
+            'purchasing.rfqs.create' => ['get', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.store' => ['post', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.edit' => ['get', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.update' => ['put', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.send' => ['post', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.reply' => ['post', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.decline' => ['post', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.close' => ['post', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.award' => ['post', 'purchasing.rfq.manage'],
+            'purchasing.rfqs.cancel' => ['post', 'purchasing.rfq.manage'],
+            'purchasing.agreements.index' => ['get', ['purchasing.agreements.manage', 'purchasing.orders.view']],
+            'purchasing.agreements.show' => ['get', ['purchasing.agreements.manage', 'purchasing.orders.view']],
+            'purchasing.agreements.create' => ['get', 'purchasing.agreements.manage'],
+            'purchasing.agreements.store' => ['post', 'purchasing.agreements.manage'],
+            'purchasing.agreements.edit' => ['get', 'purchasing.agreements.manage'],
+            'purchasing.agreements.update' => ['put', 'purchasing.agreements.manage'],
+            'purchasing.agreements.activate' => ['post', 'purchasing.agreements.manage'],
+            'purchasing.agreements.close' => ['post', 'purchasing.agreements.manage'],
         ];
     }
 
@@ -137,6 +164,12 @@ final class PurchasingRouteFixtures
             'purchasing.returns.show', 'purchasing.returns.submit', 'purchasing.returns.cancel' => route($name, self::vendorReturn(VendorReturnStatus::Draft)),
             'purchasing.returns.ship' => route($name, self::vendorReturn(VendorReturnStatus::Approved)),
             'purchasing.returns.refunded' => route($name, self::vendorReturn(VendorReturnStatus::Shipped)),
+            'purchasing.rfqs.show', 'purchasing.rfqs.compare', 'purchasing.rfqs.export', 'purchasing.rfqs.edit', 'purchasing.rfqs.update', 'purchasing.rfqs.send', 'purchasing.rfqs.cancel' => route($name, self::rfq('draft')),
+            'purchasing.rfqs.close' => route($name, self::rfq('sent')),
+            'purchasing.rfqs.reply', 'purchasing.rfqs.decline' => route($name, ['rfq' => self::rfq('sent'), 'quote' => self::$rfqQuote]),
+            'purchasing.rfqs.award' => route($name, self::rfq('replied')),
+            'purchasing.agreements.show', 'purchasing.agreements.edit', 'purchasing.agreements.update', 'purchasing.agreements.activate' => route($name, self::agreement('draft')),
+            'purchasing.agreements.close' => route($name, self::agreement('active')),
             default => route($name),
         };
     }
@@ -182,6 +215,15 @@ final class PurchasingRouteFixtures
                 'lines' => [['stock_document_line_id' => StockDocumentLine::query()->where('purchase_order_line_id', self::$returnOrder?->lines()->value('id'))->value('id'), 'qty' => '2']],
             ],
             'purchasing.returns.cancel' => ['reason' => 'Supplier took it back.'],
+            'purchasing.rfqs.store', 'purchasing.rfqs.update' => self::rfqPayload(),
+            'purchasing.rfqs.cancel' => ['reason' => 'Not needed any more.'],
+            'purchasing.rfqs.reply' => [
+                'lead_time_days' => 5,
+                'lines' => [['rfq_line_id' => (int) self::$rfqQuote?->lines()->value('rfq_line_id'), 'unit_price' => '9.5']],
+            ],
+            'purchasing.rfqs.award' => ['quote_id' => self::$rfqQuote?->id],
+            'purchasing.agreements.store', 'purchasing.agreements.update' => self::agreementPayload(),
+            'purchasing.agreements.close' => ['reason' => 'Fully used.'],
             'purchasing.orders.close' => ['reason' => 'Rest is not coming.'],
             'purchasing.orders.receive.store' => [
                 'posting_date' => now()->toDateString(),
@@ -421,5 +463,61 @@ final class PurchasingRouteFixtures
             [['item_id' => $item->id, 'qty' => '5', 'uom_id' => $item->base_uom_id, 'est_unit_cost' => '10']],
             User::factory()->withRole('buyer')->create(),
         );
+    }
+
+    private static ?RfqQuote $rfqQuote = null;
+
+    /** @return array<string, mixed> */
+    private static function rfqPayload(): array
+    {
+        $item = self::item();
+
+        return [
+            'supplier_ids' => [Supplier::factory()->create()->id],
+            'lines' => [['item_id' => $item->id, 'qty' => '10', 'uom_id' => $item->base_uom_id]],
+        ];
+    }
+
+    /** A request in the given state: draft, sent (invited supplier) or replied (one reply recorded). */
+    private static function rfq(string $state): Rfq
+    {
+        $buyer = User::factory()->withRole('buyer')->create();
+        $service = app(RfqService::class);
+        $rfq = $service->create($buyer, self::rfqPayload());
+        self::$rfqQuote = $rfq->quotes()->firstOrFail();
+
+        if ($state !== 'draft') {
+            $rfq = $service->send($rfq, $buyer);
+        }
+
+        if ($state === 'replied') {
+            $service->recordReply(self::$rfqQuote, $buyer, [
+                'lines' => [['rfq_line_id' => (int) $rfq->lines()->value('id'), 'unit_price' => '9.5']],
+            ]);
+        }
+
+        return $rfq->refresh();
+    }
+
+    /** @return array<string, mixed> */
+    private static function agreementPayload(): array
+    {
+        $item = self::item();
+
+        return [
+            'supplier_id' => Supplier::factory()->create()->id,
+            'valid_from' => '2026-01-01',
+            'valid_to' => '2026-12-31',
+            'lines' => [['item_id' => $item->id, 'uom_id' => $item->base_uom_id, 'qty_agreed' => '1000', 'unit_price' => '8.5', 'min_call_off_qty' => '10', 'overrun_pct' => '5']],
+        ];
+    }
+
+    private static function agreement(string $state): BlanketAgreement
+    {
+        $buyer = User::factory()->withRole('buyer')->create();
+        $service = app(BlanketAgreementService::class);
+        $agreement = $service->create($buyer, self::agreementPayload());
+
+        return $state === 'draft' ? $agreement : $service->activate($agreement, $buyer);
     }
 }

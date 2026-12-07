@@ -51,7 +51,9 @@ import {
     create as returnCreate,
     show as returnShow,
 } from '@/routes/purchasing/returns';
+import { show as agreementShow } from '@/routes/purchasing/agreements';
 import { show as requestShow } from '@/routes/purchasing/requests';
+import { show as rfqShow } from '@/routes/purchasing/rfqs';
 import { show as supplierShow } from '@/routes/purchasing/suppliers';
 import type { PurchaseOrderShowProps } from '@/types/purchase-orders';
 import { formatDate } from '../format';
@@ -360,6 +362,37 @@ export default function PurchaseOrderShow({
                 aria-label="Document chain"
                 className="flex flex-wrap items-center gap-2 text-sm"
             >
+                {order.rfq && (
+                    <>
+                        <Link
+                            href={rfqShow(order.rfq.id).url}
+                            className="hover:underline"
+                        >
+                            <ChainItem
+                                label={order.rfq.number}
+                                value="Quotation request"
+                            />
+                        </Link>
+                        <span
+                            aria-hidden="true"
+                            className="text-muted-foreground"
+                        >
+                            →
+                        </span>
+                    </>
+                )}
+                {order.agreements.map((agreement) => (
+                    <Link
+                        key={agreement.id}
+                        href={agreementShow(agreement.id).url}
+                        className="hover:underline"
+                    >
+                        <ChainItem
+                            label={agreement.number}
+                            value="Blanket agreement"
+                        />
+                    </Link>
+                ))}
                 {order.requests.length === 0 ? (
                     <ChainItem label="Purchase request" value="—" />
                 ) : (

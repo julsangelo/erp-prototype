@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Purchasing\ApprovalController;
 use App\Http\Controllers\Purchasing\ApprovalRuleController;
+use App\Http\Controllers\Purchasing\BlanketAgreementController;
 use App\Http\Controllers\Purchasing\DebitMemoController;
 use App\Http\Controllers\Purchasing\DepartmentController;
 use App\Http\Controllers\Purchasing\MatchingExceptionController;
@@ -9,6 +10,7 @@ use App\Http\Controllers\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Purchasing\PurchaseRequestController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
 use App\Http\Controllers\Purchasing\ReceivingController;
+use App\Http\Controllers\Purchasing\RfqController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierInvoiceController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
@@ -87,3 +89,23 @@ Route::post('purchasing/returns/{vendorReturn}/submit', [VendorReturnController:
 Route::post('purchasing/returns/{vendorReturn}/ship', [VendorReturnController::class, 'ship'])->name('purchasing.returns.ship');
 Route::post('purchasing/returns/{vendorReturn}/cancel', [VendorReturnController::class, 'cancel'])->name('purchasing.returns.cancel');
 Route::post('purchasing/returns/{vendorReturn}/refunded', [VendorReturnController::class, 'refunded'])->name('purchasing.returns.refunded');
+
+Route::get('purchasing/rfqs/{rfq}/compare', [RfqController::class, 'compare'])->name('purchasing.rfqs.compare');
+Route::get('purchasing/rfqs/{rfq}/export', [RfqController::class, 'export'])->name('purchasing.rfqs.export');
+Route::post('purchasing/rfqs/{rfq}/send', [RfqController::class, 'send'])->name('purchasing.rfqs.send');
+Route::post('purchasing/rfqs/{rfq}/quotes/{quote}/reply', [RfqController::class, 'reply'])->name('purchasing.rfqs.reply');
+Route::post('purchasing/rfqs/{rfq}/quotes/{quote}/decline', [RfqController::class, 'decline'])->name('purchasing.rfqs.decline');
+Route::post('purchasing/rfqs/{rfq}/close', [RfqController::class, 'close'])->name('purchasing.rfqs.close');
+Route::post('purchasing/rfqs/{rfq}/award', [RfqController::class, 'award'])->name('purchasing.rfqs.award');
+Route::post('purchasing/rfqs/{rfq}/cancel', [RfqController::class, 'cancel'])->name('purchasing.rfqs.cancel');
+Route::resource('purchasing/rfqs', RfqController::class)
+    ->except('destroy')
+    ->names('purchasing.rfqs')
+    ->parameters(['rfqs' => 'rfq']);
+
+Route::post('purchasing/agreements/{agreement}/activate', [BlanketAgreementController::class, 'activate'])->name('purchasing.agreements.activate');
+Route::post('purchasing/agreements/{agreement}/close', [BlanketAgreementController::class, 'close'])->name('purchasing.agreements.close');
+Route::resource('purchasing/agreements', BlanketAgreementController::class)
+    ->except('destroy')
+    ->names('purchasing.agreements')
+    ->parameters(['agreements' => 'agreement']);

@@ -140,6 +140,8 @@ export type PurchaseOrderShowProps = {
         };
         has_receipts: boolean;
         requests: { id: number; number: string }[];
+        rfq: { id: number; number: string } | null;
+        agreements: { id: number; number: string }[];
     };
     steps: {
         status: string;
@@ -212,6 +214,7 @@ export type PurchaseOrderShowProps = {
 export type PurchaseOrderFormLine = {
     id: number | null;
     request_line_id?: number | null;
+    agreement_line_id?: number | null;
     line_type: LineTypeKey;
     item_id: number | null;
     description: string | null;
@@ -275,9 +278,24 @@ export type PurchaseOrderFormProps = {
         vatTypes: Option[];
         ewtCodes: { code: string; label: string; rate: string }[];
         currencies: string[];
+        agreements: AgreementOption[];
     };
     settings: { prices_include_vat: boolean; ewt_enabled: boolean };
     prefill?: PurchaseOrderPrefill;
+};
+
+/** An active, in-date blanket agreement line a stock line can be called off from. */
+export type AgreementOption = {
+    id: number;
+    agreement_id: number;
+    number: string;
+    supplier_id: number;
+    currency: string;
+    item_id: number;
+    uom_id: number;
+    unit_price: string | null;
+    min_call_off_qty: string | null;
+    remaining: string | null;
 };
 
 /** Open lines of an approved purchase request, to start a purchase order from. */
@@ -292,7 +310,8 @@ export type PurchaseOrderPrefill = {
         qty: string | null;
         uom_id: number;
         unit_price: string | null;
-        price_source: 'price_list' | 'estimate' | null;
+        price_source: 'agreement' | 'price_list' | 'estimate' | null;
+        agreement_line_id?: number | null;
         needed_by: string | null;
     }[];
 };
