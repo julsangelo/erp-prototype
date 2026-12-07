@@ -251,7 +251,7 @@ class LandedCostService
                     $allocation->stock_document_line_id = $row['line_id'];
                     $allocation->amount = $row['amount'];
                     $allocation->on_hand_share = $row['to_inventory'];
-                    $allocation->consumed_share = (string) BigDecimal::of($row['to_wip'])->plus($row['to_cogs'])->plus($row['to_other'])->toScale(4);
+                    $allocation->consumed_share = (string) BigDecimal::of($row['to_wip'])->plus($row['to_cogs'])->plus($row['to_other'])->toScale(4, RoundingMode::HalfUp);
                     $allocation->to_wip = $row['to_wip'];
                     $allocation->to_cogs = $row['to_cogs'];
                     $allocation->to_other = $row['to_other'];

@@ -197,7 +197,7 @@ class RfqPresenter
                 'expired' => $quote->valid_until !== null && $quote->valid_until->toDateString() < $today,
                 'total' => $prices && isset($totals[$quote->id]) ? Format::money($totals[$quote->id]) : null,
                 'complete' => $complete[$quote->id] ?? false,
-                'can_award' => $awardable && $quote->status === RfqQuoteStatus::Replied && ($complete[$quote->id] ?? false),
+                'can_award' => $awardable && Gate::allows('purchasing.orders.create') && $quote->status === RfqQuoteStatus::Replied && ($complete[$quote->id] ?? false) && ($quote->valid_until === null || $quote->valid_until->toDateString() >= $today),
             ])->values()->all(),
             'can' => ['view_prices' => $prices],
         ];
