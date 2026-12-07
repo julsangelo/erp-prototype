@@ -4,11 +4,17 @@ use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordSetupController;
 use App\Http\Controllers\Inventory\InventorySettingsController;
+use App\Http\Controllers\Inventory\ItemCategoryController;
 use App\Http\Controllers\Inventory\ItemController;
+use App\Http\Controllers\Inventory\LocationController;
 use App\Http\Controllers\Inventory\MovementController;
+use App\Http\Controllers\Inventory\OpeningBalanceController;
 use App\Http\Controllers\Inventory\OverviewController;
+use App\Http\Controllers\Inventory\ReasonCodeController;
 use App\Http\Controllers\Inventory\StockController;
 use App\Http\Controllers\Inventory\StockDocumentController;
+use App\Http\Controllers\Inventory\UomController;
+use App\Http\Controllers\Inventory\WarehouseController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
 use Illuminate\Http\RedirectResponse;
@@ -67,6 +73,34 @@ Route::middleware('auth')->group(function (): void {
     Route::middleware('can:inventory.settings.manage')->group(function (): void {
         Route::get('settings/inventory', [InventorySettingsController::class, 'edit'])->name('inventory.settings.edit');
         Route::put('settings/inventory', [InventorySettingsController::class, 'update'])->name('inventory.settings.update');
+
+        Route::get('settings/inventory/warehouses', [WarehouseController::class, 'index'])->name('inventory.warehouses.index');
+        Route::post('settings/inventory/warehouses', [WarehouseController::class, 'store'])->name('inventory.warehouses.store');
+        Route::put('settings/inventory/warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('inventory.warehouses.update');
+        Route::post('settings/inventory/locations', [LocationController::class, 'store'])->name('inventory.locations.store');
+        Route::put('settings/inventory/locations/{location}', [LocationController::class, 'update'])->name('inventory.locations.update');
+        Route::post('settings/inventory/locations/{location}/deactivate', [LocationController::class, 'deactivate'])->name('inventory.locations.deactivate');
+
+        Route::get('settings/inventory/uoms', [UomController::class, 'index'])->name('inventory.uoms.index');
+        Route::post('settings/inventory/uoms', [UomController::class, 'store'])->name('inventory.uoms.store');
+        Route::put('settings/inventory/uoms/{uom}', [UomController::class, 'update'])->name('inventory.uoms.update');
+        Route::post('settings/inventory/conversions', [UomController::class, 'storeConversion'])->name('inventory.conversions.store');
+        Route::put('settings/inventory/conversions/{conversion}', [UomController::class, 'updateConversion'])->name('inventory.conversions.update');
+
+        Route::get('settings/inventory/categories', [ItemCategoryController::class, 'index'])->name('inventory.categories.index');
+        Route::post('settings/inventory/categories', [ItemCategoryController::class, 'store'])->name('inventory.categories.store');
+        Route::put('settings/inventory/categories/{category}', [ItemCategoryController::class, 'update'])->name('inventory.categories.update');
+
+        Route::get('settings/inventory/reason-codes', [ReasonCodeController::class, 'index'])->name('inventory.reason-codes.index');
+        Route::post('settings/inventory/reason-codes', [ReasonCodeController::class, 'store'])->name('inventory.reason-codes.store');
+        Route::put('settings/inventory/reason-codes/{reasonCode}', [ReasonCodeController::class, 'update'])->name('inventory.reason-codes.update');
+
+        Route::get('settings/inventory/opening-balances', [OpeningBalanceController::class, 'index'])->name('inventory.opening-balances.index');
+        Route::get('settings/inventory/opening-balances/template', [OpeningBalanceController::class, 'template'])->name('inventory.opening-balances.template');
+        Route::post('settings/inventory/opening-balances', [OpeningBalanceController::class, 'upload'])->name('inventory.opening-balances.upload');
+        Route::get('settings/inventory/opening-balances/{import}', [OpeningBalanceController::class, 'show'])->name('inventory.opening-balances.show');
+        Route::get('settings/inventory/opening-balances/{import}/errors', [OpeningBalanceController::class, 'errors'])->name('inventory.opening-balances.errors');
+        Route::post('settings/inventory/opening-balances/{import}/post', [OpeningBalanceController::class, 'post'])->name('inventory.opening-balances.post');
     });
 
     require __DIR__.'/purchasing.php';

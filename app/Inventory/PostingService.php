@@ -48,6 +48,9 @@ use Illuminate\Support\Facades\DB;
  */
 class PostingService
 {
+    /** Memo prefix of revaluation residual entries; a reversal recomputes its own instead of mirroring them. */
+    public const RESIDUAL_MEMO = 'Revaluation difference';
+
     public function __construct(
         private readonly AccountResolver $accounts,
         private readonly DocumentNumberer $numberer,
@@ -344,15 +347,28 @@ class PostingService
             }
 
             [$unitCost, $totalCost] = $this->costOf($document, $leg, $valuation);
-            $this->revalue($valuation, $leg, $unitCost, $totalCost);
+
+            if ($leg->costFrom === null && $leg->from->holdsStock() && $leg->to->holdsStock()) {
+                // A transfer that empties its source location carries that location's whole value along,
+                // so location values keep adding up to the item's stock value.
+                $source = $balances[$this->balanceKey($item->id, $leg->from->id, $leg->lotId)];
+
+                if (BigDecimal::of($source->qty_on_hand)->isEqualTo($qty)) {
+                    $totalCost = BigDecimal::of($source->value)->toScale(4, RoundingMode::HalfUp);
+                    $unitCost = $totalCost->dividedBy($qty, 6, RoundingMode::HalfUp);
+                }
+            }
+
+            $residual = $this->revalue($valuation, $leg, $unitCost, $totalCost);
             $this->serial($document, $leg);
 
             if ($leg->from->holdsStock()) {
-                $this->changeBalance($balances[$this->balanceKey($item->id, $leg->from->id, $leg->lotId)], $qty->negated(), $totalCost->negated());
+                // A residual written off below leaves the stock side of the leg too.
+                $this->changeBalance($balances[$this->balanceKey($item->id, $leg->from->id, $leg->lotId)], $qty->negated(), $totalCost->negated()->minus($residual));
             }
 
             if ($leg->to->holdsStock()) {
-                $this->changeBalance($balances[$this->balanceKey($item->id, $leg->to->id, $leg->lotId)], $qty, $totalCost);
+                $this->changeBalance($balances[$this->balanceKey($item->id, $leg->to->id, $leg->lotId)], $qty, $leg->from->holdsStock() ? $totalCost : $totalCost->minus($residual));
             }
 
             $move = StockMove::query()->create([
@@ -374,6 +390,7 @@ class PostingService
 
             $this->costLayers($document, $leg, $move, $unitCost);
             $this->journal($document, $leg, $move, $totalCost, $reasonAccount, $originalJournals, $postedAt);
+            $this->residualJournal($document, $leg, $move, $residual, $postedAt);
         }
 
         foreach ($valuations as $valuation) {
@@ -451,6 +468,10 @@ class PostingService
         sort($itemIds);
         $now = now();
 
+        // Insert only the missing rows: INSERT IGNORE on an existing row takes a shared lock on MySQL, and two posts
+        // upgrading that shared lock with FOR UPDATE below would deadlock each other.
+        $missing = array_values(array_diff($itemIds, ItemValuation::query()->whereIn('item_id', $itemIds)->pluck('item_id')->all()));
+
         DB::table('item_valuations')->insertOrIgnore(array_map(fn (int $itemId): array => [
             'company_id' => $companyId,
             'item_id' => $itemId,
@@ -459,7 +480,7 @@ class PostingService
             'average_cost' => 0,
             'created_at' => $now,
             'updated_at' => $now,
-        ], $itemIds));
+        ], $missing));
 
         $valuations = [];
 
@@ -492,7 +513,25 @@ class PostingService
 
         uasort($keys, fn (array $a, array $b): int => [$a[0], $a[1], $a[2] ?? 0] <=> [$b[0], $b[1], $b[2] ?? 0]);
         $now = now();
+        $query = fn (): Builder => StockBalance::query()
+            ->where(function (Builder $query) use ($keys): void {
+                foreach ($keys as [$itemId, $locationId, $lotId]) {
+                    $query->orWhere(fn (Builder $tuple) => $tuple
+                        ->where('item_id', $itemId)
+                        ->where('location_id', $locationId)
+                        ->where('lot_key', $lotId ?? 0));
+                }
+            })
+            ->orderBy('item_id')
+            ->orderBy('location_id')
+            ->orderBy('lot_key');
+        $existing = [];
 
+        foreach ($query()->get(['item_id', 'location_id', 'lot_key']) as $row) {
+            $existing[$this->balanceKey($row->item_id, $row->location_id, $row->lot_key === 0 ? null : $row->lot_key)] = true;
+        }
+
+        // Missing rows only (see lockValuations), still in key order.
         DB::table('stock_balances')->insertOrIgnore(array_values(array_map(fn (array $key): array => [
             'company_id' => $companyId,
             'item_id' => $key[0],
@@ -504,22 +543,9 @@ class PostingService
             'value' => 0,
             'created_at' => $now,
             'updated_at' => $now,
-        ], $keys)));
+        ], array_diff_key($keys, $existing))));
 
-        $rows = StockBalance::query()
-            ->where(function (Builder $query) use ($keys): void {
-                foreach ($keys as [$itemId, $locationId, $lotId]) {
-                    $query->orWhere(fn (Builder $tuple) => $tuple
-                        ->where('item_id', $itemId)
-                        ->where('location_id', $locationId)
-                        ->where('lot_key', $lotId ?? 0));
-                }
-            })
-            ->orderBy('item_id')
-            ->orderBy('location_id')
-            ->orderBy('lot_key')
-            ->lockForUpdate()
-            ->get();
+        $rows = $query()->lockForUpdate()->get();
 
         $balances = [];
 
@@ -578,8 +604,7 @@ class PostingService
 
         if ($leg->isInbound() && $document->doc_type->unitCostIsOptional() && $leg->line->unit_cost === null) {
             // Blank cost: current item cost per base unit (standard cost when set, else the moving average).
-            $standard = BigDecimal::of($leg->item->standard_cost ?? '0');
-            $unit = ($standard->isPositive() ? $standard : BigDecimal::of($valuation->average_cost))->toScale(6, RoundingMode::HalfUp);
+            $unit = $this->fallbackUnitCost($leg->item, $valuation->average_cost);
 
             return [$unit, $leg->qty->multipliedBy($unit)->toScale(4, RoundingMode::HalfUp)];
         }
@@ -598,19 +623,46 @@ class PostingService
             return [$total->dividedBy($leg->qty, 6, RoundingMode::HalfUp), $total];
         }
 
+        if ($leg->isOutbound() && BigDecimal::of($valuation->qty_on_hand)->isEqualTo($leg->qty)) {
+            // The last units take the remaining value, so qty 0 means value 0 without an unbooked rounding residue.
+            $total = BigDecimal::of($valuation->total_value)->toScale(4, RoundingMode::HalfUp);
+
+            return [$total->dividedBy($leg->qty, 6, RoundingMode::HalfUp), $total];
+        }
+
         $unit = BigDecimal::of($valuation->average_cost)->toScale(6, RoundingMode::HalfUp);
 
         return [$unit, $leg->qty->multipliedBy($unit)->toScale(4, RoundingMode::HalfUp)];
     }
 
-    /** Moving average: inbound value moves re-average, outbound moves take value out at the current average. */
-    private function revalue(ItemValuation $valuation, Leg $leg, BigDecimal $unitCost, BigDecimal $totalCost): void
+    /** Item cost used for a blank inbound unit cost: the standard cost when set, else the moving average (per base unit). */
+    public function fallbackUnitCost(Item $item, string|int|null $averageCost = null): BigDecimal
     {
-        if (! $leg->crossesBoundary()) {
-            return;
+        $standard = BigDecimal::of($item->standard_cost ?? '0');
+
+        if ($standard->isPositive()) {
+            return $standard->toScale(6, RoundingMode::HalfUp);
         }
 
-        $qty = BigDecimal::of($valuation->qty_on_hand);
+        return BigDecimal::of($averageCost ?? $item->valuation->average_cost ?? $item->average_cost ?? '0')->toScale(6, RoundingMode::HalfUp);
+    }
+
+    /**
+     * Moving average: inbound value moves re-average, outbound moves take value out at the current average.
+     *
+     * Returns the residual (4 dp) that had to be taken out of the stock value to keep it consistent with the
+     * quantity: value left at qty 0, a negative value left on positive stock after a reversal, or the
+     * re-costing of units issued short under negative stock. The caller books it to the adjustment account so
+     * the journal still reconciles with item_valuations.
+     */
+    private function revalue(ItemValuation $valuation, Leg $leg, BigDecimal $unitCost, BigDecimal $totalCost): BigDecimal
+    {
+        if (! $leg->crossesBoundary()) {
+            return BigDecimal::zero();
+        }
+
+        $before = BigDecimal::of($valuation->qty_on_hand);
+        $qty = $before;
         $total = BigDecimal::of($valuation->total_value);
         $average = BigDecimal::of($valuation->average_cost);
 
@@ -629,15 +681,41 @@ class PostingService
             $total = $total->minus($totalCost);
         }
 
+        $target = $total;
+
         if ($qty->isZero()) {
-            $total = BigDecimal::zero();
+            $target = BigDecimal::zero();
+        } elseif ($leg->isInbound() && ! $leg->isReversal && $before->isNegative()) {
+            // Stock was short: the new average applies to every unit now on hand.
+            $target = $qty->multipliedBy($average);
         } elseif ($leg->isReversal && $qty->isPositive()) {
-            $average = $total->dividedBy($qty, 6, RoundingMode::HalfUp);
+            if ($total->isNegative()) {
+                $target = BigDecimal::zero();
+            }
+
+            $average = $target->dividedBy($qty, 6, RoundingMode::HalfUp);
         }
 
+        $target = $target->toScale(4, RoundingMode::HalfUp);
         $valuation->qty_on_hand = (string) $qty->toScale(4);
-        $valuation->total_value = (string) $total->toScale(4, RoundingMode::HalfUp);
+        $valuation->total_value = (string) $target;
         $valuation->average_cost = (string) $average->toScale(6, RoundingMode::HalfUp);
+
+        return $total->toScale(4, RoundingMode::HalfUp)->minus($target);
+    }
+
+    /** Book a revaluation residual (see revalue()) against the item's adjustment account, linked to the move. */
+    private function residualJournal(StockDocument $document, Leg $leg, StockMove $move, BigDecimal $residual, CarbonInterface $postedAt): void
+    {
+        if ($residual->isZero()) {
+            return;
+        }
+
+        $inventory = $this->accounts->code($leg->item, AccountRole::Inventory);
+        $adjustment = $this->accounts->code($leg->item, AccountRole::Adjustment);
+        [$debit, $credit] = $residual->isPositive() ? [$adjustment, $inventory] : [$inventory, $adjustment];
+
+        $this->writeJournal($document, $move, $debit, $credit, (string) $residual->abs()->toScale(4), $postedAt, self::RESIDUAL_MEMO." {$document->number} {$leg->item->sku}");
     }
 
     private function changeBalance(StockBalance $balance, BigDecimal $qty, BigDecimal $value): void
@@ -704,9 +782,12 @@ class PostingService
         }
 
         $remaining = $leg->qty;
+        // A reversal of a receipt takes back that receipt's own layer first (matters for FIFO later).
+        $own = $leg->isReversal && $leg->costFrom !== null ? $leg->costFrom->id : 0;
         $layers = CostLayer::query()
             ->where('item_id', $leg->item->id)
             ->where('qty_remaining', '>', 0)
+            ->orderByRaw('case when stock_move_id = ? then 0 else 1 end', [$own])
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
@@ -769,6 +850,10 @@ class PostingService
 
         if ($leg->isReversal) {
             foreach ($originalJournals[(int) $leg->costFrom?->id] ?? [] as $entry) {
+                if (str_starts_with((string) $entry->memo, self::RESIDUAL_MEMO)) {
+                    continue;
+                }
+
                 $this->writeJournal($document, $move, $entry->credit_account, $entry->debit_account, $entry->amount, $postedAt, "Reversal of {$entry->memo}");
             }
 

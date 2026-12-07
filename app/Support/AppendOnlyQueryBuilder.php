@@ -14,9 +14,27 @@ use LogicException;
  */
 class AppendOnlyQueryBuilder extends Builder
 {
-    public function update(array $values): never
+    /** @var list<string> columns that may still change (e.g. a workflow status), never amounts or links */
+    private array $updatable = [];
+
+    /** @param  list<string>  $columns */
+    public function allowUpdatesOf(array $columns): static
     {
-        throw $this->refuse('changed');
+        $this->updatable = $columns;
+
+        return $this;
+    }
+
+    public function update(array $values): int
+    {
+        // Eloquent qualifies the timestamp column ("table.updated_at").
+        $columns = array_map(fn (int|string $column): string => str_contains((string) $column, '.') ? substr((string) $column, strrpos((string) $column, '.') + 1) : (string) $column, array_keys($values));
+
+        if ($this->updatable === [] || array_diff($columns, $this->updatable) !== []) {
+            throw $this->refuse('changed');
+        }
+
+        return parent::update($values);
     }
 
     /** @param  array<string, mixed>  $values */
