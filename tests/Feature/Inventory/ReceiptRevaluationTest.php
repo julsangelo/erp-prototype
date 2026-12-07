@@ -233,7 +233,8 @@ class ReceiptRevaluationTest extends TestCase
 
         $this->assertTrue($second->replayed);
         $this->assertSame($first->journalEntryIds, $second->journalEntryIds);
-        $this->assertSame($first->lines, $second->lines);
+        // The replay comes back from a json column: MySQL re-orders object keys, so compare by key, not position.
+        $this->assertEquals($first->lines, $second->lines);
         $this->assertSame(1, InventoryJournalEntry::query()->where('source_type', self::LC)->count());
         $this->assertSame('1500.0000', $this->valuation($item)->total_value);
 
