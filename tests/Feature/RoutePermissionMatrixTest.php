@@ -6,17 +6,26 @@ use App\Auth\PermissionCatalogue;
 use App\Inventory\DocumentService;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\InventoryBootstrapper;
+use App\Inventory\OpeningBalanceImporter;
 use App\Models\Company;
 use App\Models\Item;
+use App\Models\ItemCategory;
+use App\Models\ItemUomConversion;
 use App\Models\Location;
+use App\Models\OpeningBalanceImport;
 use App\Models\Permission;
+use App\Models\ReasonCode;
 use App\Models\Role;
 use App\Models\StockDocument;
+use App\Models\Uom;
+use App\Models\UomCategory;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Route as LaravelRoute;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -67,8 +76,41 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.approve' => ['post', 'inventory.adjustments.approve'],
             'activity.index' => ['get', 'inventory.audit.view'],
             'activity.export' => ['get', 'inventory.audit.view'],
+            'inventory.warehouses.index' => ['get', 'inventory.settings.manage'],
+            'inventory.warehouses.store' => ['post', 'inventory.settings.manage'],
+            'inventory.warehouses.update' => ['put', 'inventory.settings.manage'],
+            'inventory.locations.store' => ['post', 'inventory.settings.manage'],
+            'inventory.locations.update' => ['put', 'inventory.settings.manage'],
+            'inventory.locations.deactivate' => ['post', 'inventory.settings.manage'],
+            'inventory.uoms.index' => ['get', 'inventory.settings.manage'],
+            'inventory.uoms.store' => ['post', 'inventory.settings.manage'],
+            'inventory.uoms.update' => ['put', 'inventory.settings.manage'],
+            'inventory.conversions.store' => ['post', 'inventory.settings.manage'],
+            'inventory.conversions.update' => ['put', 'inventory.settings.manage'],
+            'inventory.categories.index' => ['get', 'inventory.settings.manage'],
+            'inventory.categories.store' => ['post', 'inventory.settings.manage'],
+            'inventory.categories.update' => ['put', 'inventory.settings.manage'],
+            'inventory.reason-codes.index' => ['get', 'inventory.settings.manage'],
+            'inventory.reason-codes.store' => ['post', 'inventory.settings.manage'],
+            'inventory.reason-codes.update' => ['put', 'inventory.settings.manage'],
+            'inventory.opening-balances.index' => ['get', 'inventory.settings.manage'],
+            'inventory.opening-balances.template' => ['get', 'inventory.settings.manage'],
+            'inventory.opening-balances.upload' => ['post', 'inventory.settings.manage'],
+            'inventory.opening-balances.show' => ['get', 'inventory.settings.manage'],
+            'inventory.opening-balances.errors' => ['get', 'inventory.settings.manage'],
+            'inventory.opening-balances.post' => ['post', 'inventory.settings.manage'],
         ];
     }
+
+    /**
+     * Routes that need a second key on top of the matrix key (checked inside the controller).
+     * The matrix key alone is tested in OpeningBalanceTest.
+     *
+     * @var array<string, list<string>>
+     */
+    private const array EXTRA_KEYS = [
+        'inventory.opening-balances.post' => ['inventory.documents.create'],
+    ];
 
     /** Routes any signed-in user may open; they do their own routing by permission. */
     private const array AUTHENTICATED_WITHOUT_KEY = ['home'];
@@ -106,7 +148,7 @@ class RoutePermissionMatrixTest extends TestCase
     {
         $name = $this->nameFor($method, $key, $this->dataName());
 
-        $this->call(strtoupper($method), $this->url($name), $this->payload($name))->assertRedirectToRoute('login');
+        $this->send($method, $this->url($name), $this->payload($name))->assertRedirectToRoute('login');
         $this->assertGuest();
     }
 
@@ -116,7 +158,8 @@ class RoutePermissionMatrixTest extends TestCase
         $name = $this->nameFor($method, $key, $this->dataName());
         $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key]))->id]);
 
-        $this->actingAs($everythingElse)->call(strtoupper($method), $this->url($name, $everythingElse), $this->payload($name))->assertForbidden();
+        $this->actingAs($everythingElse);
+        $this->send($method, $this->url($name, $everythingElse), $this->payload($name))->assertForbidden();
     }
 
     #[DataProvider('matrix')]
@@ -125,18 +168,18 @@ class RoutePermissionMatrixTest extends TestCase
         Notification::fake();
         $this->withoutVite();
         $name = $this->nameFor($method, $key, $this->dataName());
-        $user = User::factory()->create(['role_id' => $this->roleWith([$key])->id]);
+        $user = User::factory()->create(['role_id' => $this->roleWith([$key, ...(self::EXTRA_KEYS[$name] ?? [])])->id]);
         $this->actingAs($user);
 
-        $response = $this->call(strtoupper($method), $this->url($name, $user), $this->payload($name));
+        $response = $this->send($method, $this->url($name, $user), $this->payload($name));
 
         if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.')) {
             // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
             $this->assertNotSame(403, $response->getStatusCode());
             $method === 'get' && $response->assertOk();
-        } elseif ($method === 'get' && $name !== 'activity.export') {
+        } elseif ($method === 'get' && ! in_array($name, ['activity.export', 'inventory.opening-balances.template', 'inventory.opening-balances.errors'], true)) {
             $response->assertOk();
-        } elseif ($name === 'activity.export') {
+        } elseif (in_array($name, ['activity.export', 'inventory.opening-balances.template', 'inventory.opening-balances.errors'], true)) {
             $response->assertOk()->assertDownload();
         } else {
             $response->assertRedirect();
@@ -150,7 +193,16 @@ class RoutePermissionMatrixTest extends TestCase
         $name = $this->nameFor($method, $key, $this->dataName());
         $pending = User::factory()->admin()->create(['setup_pending' => true]);
 
-        $this->actingAs($pending)->call(strtoupper($method), $this->url($name, $pending), $this->payload($name))->assertForbidden();
+        $this->actingAs($pending);
+        $this->send($method, $this->url($name, $pending), $this->payload($name))->assertForbidden();
+    }
+
+    /** @param  array<string, mixed>  $payload */
+    private function send(string $method, string $url, array $payload): TestResponse
+    {
+        $files = array_filter($payload, fn ($value): bool => $value instanceof UploadedFile);
+
+        return $this->call(strtoupper($method), $url, array_diff_key($payload, $files), [], $files);
     }
 
     private function requiresSignIn(LaravelRoute $route): bool
@@ -181,6 +233,26 @@ class RoutePermissionMatrixTest extends TestCase
             return route($name, $this->inventoryDraft($creator));
         }
 
+        if (str_starts_with($name, 'inventory.')) {
+            $this->inventoryFixtures();
+        }
+
+        $setup = match ($name) {
+            'inventory.warehouses.update' => route($name, $this->inventoryFixtures()['location']->warehouse_id),
+            'inventory.locations.update' => route($name, $this->inventoryFixtures()['location']),
+            'inventory.locations.deactivate' => route($name, $this->spareLocation()),
+            'inventory.uoms.update' => route($name, Uom::query()->where('symbol', 'kg')->firstOrFail()),
+            'inventory.conversions.update' => route($name, $this->conversion()),
+            'inventory.categories.update' => route($name, ItemCategory::factory()->create()),
+            'inventory.reason-codes.update' => route($name, ReasonCode::query()->where('code', 'EXP')->firstOrFail()),
+            'inventory.opening-balances.show', 'inventory.opening-balances.errors', 'inventory.opening-balances.post' => route($name, $this->cleanImport()),
+            default => null,
+        };
+
+        if ($setup !== null) {
+            return $setup;
+        }
+
         return match (true) {
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
@@ -205,6 +277,24 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
             'inventory.documents.update' => $this->documentPayload(),
             'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
+            'inventory.warehouses.store' => ['code' => 'MTX', 'name' => 'Matrix warehouse'],
+            'inventory.warehouses.update' => ['code' => 'MAIN', 'name' => 'Main warehouse', 'status' => 'active'],
+            'inventory.locations.store' => ['warehouse_id' => $this->inventoryFixtures()['location']->warehouse_id, 'code' => 'MTX-1', 'name' => 'Matrix bin', 'type' => 'internal', 'is_bin' => true],
+            'inventory.locations.update' => ['code' => 'STOCK', 'name' => 'Stock', 'type' => 'internal', 'is_bin' => false, 'is_quarantine' => false],
+            'inventory.uoms.store' => ['category_id' => UomCategory::query()->where('name', 'Weight')->value('id'), 'name' => 'Gram', 'symbol' => 'g', 'ratio' => '0.001', 'rounding_precision' => 0],
+            'inventory.uoms.update' => ['name' => 'Kilogram', 'symbol' => 'kg', 'ratio' => '1', 'rounding_precision' => 3, 'status' => 'active'],
+            'inventory.conversions.store' => ['item_id' => $this->inventoryFixtures()['item']->id, 'uom_id' => Uom::query()->where('symbol', 'L')->value('id'), 'factor_to_base' => '12', 'is_purchase' => true],
+            'inventory.conversions.update' => ['factor_to_base' => '24', 'is_sales' => true, 'barcode' => '4800000100015'],
+            'inventory.categories.store' => ['name' => 'Matrix', 'code' => 'MTX'],
+            'inventory.categories.update' => ['name' => 'Renamed', 'code' => 'MTX-2', 'status' => 'active'],
+            'inventory.reason-codes.store' => ['code' => 'MTX', 'name' => 'Matrix reason', 'affects' => 'scrap'],
+            'inventory.reason-codes.update' => ['code' => 'EXP', 'name' => 'Expired stock', 'affects' => 'scrap', 'status' => 'active'],
+            'inventory.opening-balances.upload' => [
+                'file' => UploadedFile::fake()->createWithContent('opening.csv', "sku,location_code,qty,unit_cost\n{$this->inventoryFixtures()['item']->sku},MAIN/STOCK,5,10\n"),
+                'balance_date' => now()->toDateString(),
+                'warehouse_id' => $this->inventoryFixtures()['location']->warehouse_id,
+                'counter_account' => '3900',
+            ],
             'inventory.settings.update' => [
                 'business_profile' => 'manufacturing',
                 'features' => ['lots'],
@@ -253,6 +343,44 @@ class RoutePermissionMatrixTest extends TestCase
             'posting_date' => now()->toDateString(),
             'lines' => [['item_id' => $fixtures['item']->id, 'qty' => '1', 'uom_id' => $fixtures['item']->base_uom_id, 'direction' => 'gain', 'to_location_id' => $fixtures['location']->id]],
         ];
+    }
+
+    private function spareLocation(): Location
+    {
+        $stock = $this->inventoryFixtures()['location'];
+
+        return Location::query()->create(['company_id' => $stock->company_id, 'warehouse_id' => $stock->warehouse_id, 'code' => 'MAIN/SPARE', 'name' => 'Spare']);
+    }
+
+    private function conversion(): ItemUomConversion
+    {
+        $item = $this->inventoryFixtures()['item'];
+
+        return ItemUomConversion::query()->create([
+            'company_id' => $item->company_id,
+            'item_id' => $item->id,
+            'uom_id' => Uom::query()->where('symbol', 'kg')->value('id'),
+            'factor_to_base' => '12',
+        ]);
+    }
+
+    private function cleanImport(): OpeningBalanceImport
+    {
+        $fixtures = $this->inventoryFixtures();
+        $import = new OpeningBalanceImport([
+            'company_id' => $fixtures['item']->company_id,
+            'file_name' => 'matrix.csv',
+            'balance_date' => now()->toDateString(),
+            'warehouse_id' => $fixtures['location']->warehouse_id,
+        ]);
+        $import->save();
+        $path = tempnam(sys_get_temp_dir(), 'ob');
+        file_put_contents((string) $path, "sku,location_code,qty,unit_cost\n{$fixtures['item']->sku},MAIN/STOCK,5,10\n");
+        app(OpeningBalanceImporter::class)->read($import, (string) $path);
+        app(OpeningBalanceImporter::class)->validate($import);
+        @unlink((string) $path);
+
+        return $import;
     }
 
     private function inventoryDraft(User $creator): StockDocument
