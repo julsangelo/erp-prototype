@@ -133,6 +133,7 @@ class PurchaseOrderService
 
             $order->status = PurchaseOrderStatus::ForApproval;
             $order->submitted_at = now();
+            $order->submitted_by = $user->id;
             $order->updated_by = $user->id;
             $order->save();
 
@@ -160,19 +161,24 @@ class PurchaseOrderService
             return;
         }
 
-        if ($order->status !== PurchaseOrderStatus::ForApproval) {
-            throw new DocumentStateException('This purchase order is not waiting for approval.');
+        $this->assertForApproval($order);
+
+        // An approved revision is a permanent record: never overwrite one.
+        if (PurchaseOrderRevision::query()->where('purchase_order_id', $order->id)->where('revision', $order->revision)->exists()) {
+            throw new DocumentStateException("Revision {$order->revision} of {$order->number} is already recorded and cannot be replaced.");
         }
 
         $order->status = PurchaseOrderStatus::Approved;
         $order->approved_at = now();
         $order->save();
 
-        $revision = PurchaseOrderRevision::query()->firstOrNew(['purchase_order_id' => $order->id, 'revision' => $order->revision]);
+        $revision = new PurchaseOrderRevision([
+            'revision' => $order->revision,
+            'status' => RevisionStatus::Approved,
+            'snapshot' => $this->snapshot($order),
+        ]);
         $revision->purchase_order_id = $order->id;
-        $revision->status = RevisionStatus::Approved;
-        $revision->snapshot = $this->snapshot($order);
-        $revision->created_by ??= $order->created_by;
+        $revision->created_by = $order->created_by;
         $revision->approved_by = $approver->id;
         $revision->approved_at = now();
         $revision->save();
@@ -210,6 +216,7 @@ class PurchaseOrderService
             return;
         }
 
+        $this->assertForApproval($order);
         $order->status = PurchaseOrderStatus::Draft;
         $order->save();
 
@@ -414,8 +421,9 @@ class PurchaseOrderService
     private function applyAmendment(PurchaseOrder $order, User $approver): void
     {
         $revision = $this->pendingRevision($order);
-        /** @var Snapshot $snapshot */
-        $snapshot = $revision->snapshot;
+        /** @var Snapshot $proposed */
+        $proposed = $revision->snapshot;
+        $snapshot = $this->repriced($proposed, $order, PurchasingSetting::current());
         $before = $order->total;
 
         $this->assertReceiptsKept($order, $snapshot['lines']);
@@ -443,11 +451,25 @@ class PurchaseOrderService
 
     private function pendingRevision(PurchaseOrder $order): PurchaseOrderRevision
     {
-        return PurchaseOrderRevision::query()
+        $revision = PurchaseOrderRevision::query()
             ->where('purchase_order_id', $order->id)
             ->where('revision', $order->pending_revision)
             ->lockForUpdate()
             ->firstOrFail();
+
+        if ($revision->status !== RevisionStatus::ForApproval) {
+            throw new DocumentStateException("Amendment Rev {$revision->revision} of {$order->number} is not waiting for approval.");
+        }
+
+        return $revision;
+    }
+
+    /** The approval engine only finishes orders that are still waiting for approval. */
+    private function assertForApproval(PurchaseOrder $order): void
+    {
+        if ($order->status !== PurchaseOrderStatus::ForApproval) {
+            throw new DocumentStateException("Purchase order {$order->number} is {$order->status->label()}, not waiting for approval.");
+        }
     }
 
     private function lock(PurchaseOrder $order): PurchaseOrder
@@ -652,6 +674,34 @@ class PurchaseOrderService
             throw ValidationException::withMessages($errors);
         }
 
+        [$priced, $totals] = $this->price($lines, $settings);
+
+        return [
+            'header' => [
+                'supplier_id' => $supplier->id,
+                'order_date' => is_string($orderDate) ? Carbon::parse($orderDate)->toDateString() : now()->toDateString(),
+                'expected_date' => $this->dateOrNull($data['expected_date'] ?? null),
+                'department_id' => $departmentId,
+                'ship_to_location_id' => $shipToId,
+                'currency' => $currency,
+                'fx_rate' => $fxRate,
+                'payment_terms_days' => $terms,
+                'match_mode' => $matchMode,
+                'notes' => $notes,
+            ],
+            'lines' => $priced,
+            'totals' => $totals,
+        ];
+    }
+
+    /**
+     * Line amounts and order totals under the given settings.
+     *
+     * @param  list<LineSnapshot>  $lines
+     * @return array{list<LineSnapshot>, Totals}
+     */
+    private function price(array $lines, PurchasingSetting $settings): array
+    {
         $calculation = PurchaseOrderCalculator::forSettings($settings)->calculate(array_map(fn (array $line): array => [
             'qty' => $line['qty_ordered'],
             'unit_price' => $line['unit_price'],
@@ -671,22 +721,40 @@ class PurchaseOrderService
             ];
         }
 
-        return [
-            'header' => [
-                'supplier_id' => $supplier->id,
-                'order_date' => is_string($orderDate) ? Carbon::parse($orderDate)->toDateString() : now()->toDateString(),
-                'expected_date' => $this->dateOrNull($data['expected_date'] ?? null),
-                'department_id' => $departmentId,
-                'ship_to_location_id' => $shipToId,
-                'currency' => $currency,
-                'fx_rate' => $fxRate,
-                'payment_terms_days' => $terms,
-                'match_mode' => $matchMode,
-                'notes' => $notes,
-            ],
-            'lines' => $priced,
-            'totals' => $calculation['totals'],
-        ];
+        return [$priced, $calculation['totals']];
+    }
+
+    /**
+     * The amendment re-checked and re-priced under today's settings, since settings may have
+     * changed between the request and its approval: no new stock lines while stock lines are
+     * off, pesos at 1 while multi-currency is off, amounts recalculated with the current VAT
+     * and EWT switches.
+     *
+     * @param  Snapshot  $snapshot
+     * @return Snapshot
+     */
+    private function repriced(array $snapshot, PurchaseOrder $order, PurchasingSetting $settings): array
+    {
+        if (! $settings->enabled(PurchasingFeature::StockLines)) {
+            $live = $order->lines()->get()->keyBy('id');
+
+            foreach ($snapshot['lines'] as $position => $line) {
+                $existing = $line['id'] === null ? null : $live->get($line['id']);
+
+                if ($line['line_type'] === LineType::Stock->value && $existing?->line_type !== LineType::Stock) {
+                    throw new DocumentStateException('Line '.($position + 1).' adds a stock line, but stock lines are switched off in Purchasing settings. Reject this amendment and raise a new one.');
+                }
+            }
+        }
+
+        if (! $settings->enabled(PurchasingFeature::MultiCurrency)) {
+            $snapshot['header']['currency'] = 'PHP';
+            $snapshot['header']['fx_rate'] = '1';
+        }
+
+        [$snapshot['lines'], $snapshot['totals']] = $this->price($snapshot['lines'], $settings);
+
+        return $snapshot;
     }
 
     /**
@@ -747,7 +815,8 @@ class PurchaseOrderService
         if ($type === null) {
             $errors["{$key}.line_type"] = 'Choose a line type.';
             $type = LineType::NonStock;
-        } elseif ($type === LineType::Stock && ! $settings->enabled(PurchasingFeature::StockLines)) {
+        } elseif ($type === LineType::Stock && ! $settings->enabled(PurchasingFeature::StockLines) && $live?->line_type !== LineType::Stock) {
+            // Switching stock lines off stops new stock lines; lines that already are stock keep their type.
             $errors["{$key}.line_type"] = 'Stock lines are switched off in Purchasing settings. Use non-stock, service or asset.';
         }
 

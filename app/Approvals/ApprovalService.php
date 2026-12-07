@@ -145,7 +145,7 @@ class ApprovalService
      */
     public function authorize(User $user, ApprovalStep $step, Approvable $document): void
     {
-        if ($document->approvalCreatorId() === $user->id) {
+        if (in_array($user->id, $document->approvalBlockedUserIds(), true)) {
             throw new AuthorizationException(self::CREATOR_MESSAGE);
         }
 

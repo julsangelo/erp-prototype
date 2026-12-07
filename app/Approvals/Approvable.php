@@ -25,7 +25,14 @@ interface Approvable
 
     public function approvalDepartmentId(): ?int;
 
-    public function approvalCreatorId(): int;
+    /**
+     * People who may never approve this document (segregation of duties): whoever created
+     * it and whoever submitted it; for an amendment also its author. The first id is the
+     * requester shown in the approval inbox.
+     *
+     * @return list<int>
+     */
+    public function approvalBlockedUserIds(): array;
 
     /**
      * Short label for the inbox, e.g. "PUR-2026-0147 · Orient Tomato Exports".

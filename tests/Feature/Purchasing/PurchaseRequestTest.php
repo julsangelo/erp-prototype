@@ -3,6 +3,7 @@
 namespace Tests\Feature\Purchasing;
 
 use App\Approvals\ApprovalService;
+use App\Inventory\Exceptions\DocumentStateException;
 use App\Models\ActivityLog;
 use App\Models\ApprovalStep;
 use App\Models\Item;
@@ -171,6 +172,43 @@ class PurchaseRequestTest extends TestCase
         $this->assertSame(ApprovalStepStatus::Waiting, $step->refresh()->status);
     }
 
+    public function test_an_admin_who_submits_someone_elses_request_cannot_approve_it(): void
+    {
+        $buyer = User::factory()->withRole('buyer')->create();
+        $admin = User::factory()->admin()->create();
+        $request = app(PurchaseRequestService::class)->submit($this->draft($buyer), $admin)->refresh();
+        $step = ApprovalStep::query()->where('document_id', $request->id)->sole();
+
+        $this->assertSame($admin->id, $request->submitted_by);
+        $this->assertSame([$buyer->id, $admin->id], $request->approvalBlockedUserIds());
+        $this->actingAs($admin)->post(route('purchasing.approvals.approve', $step))->assertForbidden();
+
+        $this->assertSame(PurchaseRequestStatus::ForApproval, $request->refresh()->status);
+        $this->assertSame(ApprovalStepStatus::Waiting, $step->refresh()->status);
+    }
+
+    public function test_the_engine_callbacks_refuse_requests_that_are_not_waiting_for_approval(): void
+    {
+        $approver = User::factory()->admin()->create();
+        $service = app(PurchaseRequestService::class);
+        $draft = $this->draft(User::factory()->withRole('buyer')->create());
+
+        foreach ([
+            fn () => $service->markApproved($draft, $approver),
+            fn () => $service->markRejected($draft, $approver, 'No'),
+        ] as $callback) {
+            try {
+                $callback();
+                $this->fail('A draft request was finished by the approval engine.');
+            } catch (DocumentStateException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $this->assertSame(PurchaseRequestStatus::Draft, $draft->refresh()->status);
+        $this->assertNull($draft->approved_by);
+    }
+
     public function test_a_rejected_request_returns_to_draft_with_the_reason(): void
     {
         $this->withoutVite();
@@ -267,7 +305,7 @@ class PurchaseRequestTest extends TestCase
         // A person who submits a system-raised draft becomes its creator, so they cannot approve it.
         $submitter = User::factory()->withRole('buyer')->create();
         app(PurchaseRequestService::class)->submit($request, $submitter);
-        $this->assertSame($submitter->id, $request->refresh()->approvalCreatorId());
+        $this->assertSame([$submitter->id], $request->refresh()->approvalBlockedUserIds());
     }
 
     public function test_suggestions_reject_unknown_sources_empty_input_and_bad_lines(): void

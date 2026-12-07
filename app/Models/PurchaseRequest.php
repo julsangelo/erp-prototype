@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $notes
  * @property int|null $requested_by
  * @property CarbonInterface|null $submitted_at
+ * @property int|null $submitted_by
  * @property int|null $approved_by
  * @property CarbonInterface|null $approved_at
  * @property string|null $rejection_comment
@@ -110,9 +111,17 @@ class PurchaseRequest extends Model implements Approvable
         return $this->department_id;
     }
 
-    public function approvalCreatorId(): int
+    /**
+     * The request's creator, requester and submitter.
+     *
+     * @return list<int>
+     */
+    public function approvalBlockedUserIds(): array
     {
-        return $this->created_by ?? $this->requested_by ?? 0;
+        return array_values(array_unique(array_filter(
+            [$this->created_by, $this->requested_by, $this->submitted_by],
+            fn (?int $id): bool => $id !== null,
+        )));
     }
 
     public function approvalLabel(): string
@@ -146,6 +155,7 @@ class PurchaseRequest extends Model implements Approvable
             'needed_by' => 'date',
             'requested_by' => 'integer',
             'submitted_at' => 'datetime',
+            'submitted_by' => 'integer',
             'approved_by' => 'integer',
             'approved_at' => 'datetime',
             'created_by' => 'integer',

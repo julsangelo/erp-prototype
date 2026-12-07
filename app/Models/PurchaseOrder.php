@@ -8,6 +8,8 @@ use App\Purchasing\Enums\MatchMode;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\RevisionStatus;
 use App\Purchasing\PurchaseOrderService;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Collection;
@@ -44,6 +46,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string $net_payable
  * @property string|null $void_reason
  * @property CarbonInterface|null $submitted_at
+ * @property int|null $submitted_by
  * @property CarbonInterface|null $approved_at
  * @property CarbonInterface|null $sent_at
  * @property CarbonInterface|null $cancelled_at
@@ -114,12 +117,22 @@ class PurchaseOrder extends Model implements Approvable
         return $this->pending_revision ?? $this->revision;
     }
 
-    /** VAT-inclusive total; for a pending amendment the NEW total from its snapshot. */
+    /**
+     * VAT-inclusive total in pesos (total × fx rate), so the approval bands apply whatever the
+     * order's currency; for a pending amendment the NEW total from its snapshot.
+     */
     public function approvalAmount(): string
     {
-        $total = $this->pending_revision === null ? null : ($this->pendingRevision->snapshot['totals']['total'] ?? null);
+        $total = $this->total;
+        $rate = $this->fx_rate;
 
-        return is_string($total) ? $total : $this->total;
+        if ($this->pending_revision !== null) {
+            $snapshot = $this->pendingRevision->snapshot ?? null;
+            $total = is_string($snapshot['totals']['total'] ?? null) ? $snapshot['totals']['total'] : $total;
+            $rate = is_string($snapshot['header']['fx_rate'] ?? null) ? $snapshot['header']['fx_rate'] : $rate;
+        }
+
+        return (string) BigDecimal::of($total)->multipliedBy($rate)->toScale(4, RoundingMode::HalfUp);
     }
 
     public function approvalDepartmentId(): ?int
@@ -127,12 +140,19 @@ class PurchaseOrder extends Model implements Approvable
         return $this->department_id;
     }
 
-    /** Whoever raised the order, or the amendment while one waits for approval. */
-    public function approvalCreatorId(): int
+    /**
+     * The order's creator and submitter; while an amendment waits, its author comes first.
+     *
+     * @return list<int>
+     */
+    public function approvalBlockedUserIds(): array
     {
         $amendedBy = $this->pending_revision === null ? null : $this->pendingRevision?->created_by;
 
-        return (int) ($amendedBy ?? $this->created_by ?? $this->buyer_id);
+        return array_values(array_unique(array_filter(
+            [$amendedBy, $this->created_by ?? $this->buyer_id, $this->submitted_by],
+            fn (?int $id): bool => $id !== null,
+        )));
     }
 
     public function approvalLabel(): string
@@ -241,6 +261,7 @@ class PurchaseOrder extends Model implements Approvable
             'ewt_amount' => 'decimal:4',
             'net_payable' => 'decimal:4',
             'submitted_at' => 'datetime',
+            'submitted_by' => 'integer',
             'approved_at' => 'datetime',
             'sent_at' => 'datetime',
             'cancelled_at' => 'datetime',

@@ -4,6 +4,7 @@ namespace App\Purchasing;
 
 use App\Approvals\ApprovalService;
 use App\Inventory\Enums\RecordStatus as ItemStatus;
+use App\Inventory\Exceptions\DocumentStateException;
 use App\Models\ApprovalStep;
 use App\Models\Company;
 use App\Models\Item;
@@ -88,6 +89,7 @@ class PurchaseRequestService
 
             $request->status = PurchaseRequestStatus::ForApproval;
             $request->submitted_at = now();
+            $request->submitted_by = $actor->id;
             $request->rejection_comment = null;
             $request->created_by ??= $actor->id;
             $request->requested_by ??= $actor->id;
@@ -168,6 +170,7 @@ class PurchaseRequestService
     public function markApproved(PurchaseRequest $request, User $approver): void
     {
         $request = $this->lock($request);
+        $this->ensureForApproval($request);
         $request->status = PurchaseRequestStatus::Approved;
         $request->approved_by = $approver->id;
         $request->approved_at = now();
@@ -182,6 +185,7 @@ class PurchaseRequestService
     public function markRejected(PurchaseRequest $request, User $approver, string $comment): void
     {
         $request = $this->lock($request);
+        $this->ensureForApproval($request);
         $request->status = PurchaseRequestStatus::Draft;
         $request->rejection_comment = $comment;
         $request->save();
@@ -328,6 +332,14 @@ class PurchaseRequestService
             ->whereKey($request->id)
             ->lockForUpdate()
             ->firstOrFail();
+    }
+
+    /** The approval engine only finishes requests that are still waiting for approval. */
+    private function ensureForApproval(PurchaseRequest $request): void
+    {
+        if ($request->status !== PurchaseRequestStatus::ForApproval) {
+            throw new DocumentStateException("Purchase request {$request->number} is {$request->status->label()}, not waiting for approval.");
+        }
     }
 
     private function ensureDraft(PurchaseRequest $request, string $message): void

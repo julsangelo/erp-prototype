@@ -7,10 +7,12 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use LogicException;
 
 /**
  * An approved (or proposed) state of a purchase order. snapshot = {header, lines, totals}
- * as built by PurchaseOrderService::snapshot().
+ * as built by PurchaseOrderService::snapshot(). Once approved a revision is a permanent
+ * record: updating or deleting it throws.
  *
  * @property int $id
  * @property int $purchase_order_id
@@ -30,6 +32,32 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 #[Fillable(['revision', 'status', 'snapshot', 'change_note'])]
 class PurchaseOrderRevision extends Model
 {
+    protected static function booted(): void
+    {
+        static::updating(function (PurchaseOrderRevision $revision): void {
+            $revision->guardApproved('changed');
+        });
+
+        static::deleting(function (PurchaseOrderRevision $revision): void {
+            $revision->guardApproved('deleted');
+        });
+    }
+
+    /** Status as last stored, before any unsaved change. */
+    public function wasApproved(): bool
+    {
+        $status = $this->getRawOriginal('status');
+
+        return $status === RevisionStatus::Approved->value;
+    }
+
+    private function guardApproved(string $action): void
+    {
+        if ($this->wasApproved()) {
+            throw new LogicException("Approved revision {$this->revision} of purchase order {$this->purchase_order_id} cannot be {$action}.");
+        }
+    }
+
     /** @return BelongsTo<PurchaseOrder, $this> */
     public function order(): BelongsTo
     {

@@ -80,9 +80,10 @@ class FakeApprovalDocument extends Model implements Approvable
         return $this->department_id;
     }
 
-    public function approvalCreatorId(): int
+    /** @return list<int> */
+    public function approvalBlockedUserIds(): array
     {
-        return $this->created_by;
+        return [$this->created_by];
     }
 
     public function approvalLabel(): string

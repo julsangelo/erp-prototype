@@ -116,7 +116,7 @@ class ApprovalController extends Controller
      */
     private function names(array $entries): array
     {
-        $userIds = array_map(fn (InboxEntry $entry): int => $entry->document->approvalCreatorId(), $entries);
+        $userIds = array_filter(array_map(fn (InboxEntry $entry): ?int => $this->requesterId($entry->document), $entries));
         $departmentIds = array_filter(array_map(fn (InboxEntry $entry): ?int => $entry->document->approvalDepartmentId(), $entries));
 
         return [
@@ -146,10 +146,16 @@ class ApprovalController extends Controller
             'step' => $step->step,
             'steps_total' => $approvals->steps($document)->count(),
             'approver_role' => $step->approverRole?->name,
-            'requested_by' => $names['users'][$document->approvalCreatorId()] ?? null,
+            'requested_by' => $names['users'][$this->requesterId($document) ?? 0] ?? null,
             'department' => $departmentId === null ? null : ($names['departments'][$departmentId] ?? null),
             'waiting_since' => $step->updated_at?->toIso8601String(),
         ];
+    }
+
+    /** Whoever raised what is being approved: the first blocked user (the amendment author for an amendment). */
+    private function requesterId(Approvable $document): ?int
+    {
+        return $document->approvalBlockedUserIds()[0] ?? null;
     }
 
     /** @return list<array{step: int, role_name: string|null, approver_name: string|null, status: string, status_label: string, acted_at: string|null, comment: string|null}> */
