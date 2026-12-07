@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\InventoryPages;
 use App\Http\Requests\Inventory\SaveItemRequest;
 use App\Inventory\Enums\CostingMethod;
+use App\Inventory\Enums\Feature;
 use App\Inventory\Enums\ItemClass;
 use App\Inventory\Enums\ItemType;
 use App\Inventory\Enums\RecordStatus;
@@ -13,7 +14,9 @@ use App\Inventory\Enums\RemovalStrategy;
 use App\Inventory\Enums\Tracking;
 use App\Inventory\Format;
 use App\Inventory\StockFigures;
+use App\Manufacturing\BomService;
 use App\Models\Company;
+use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
 use App\Models\ReorderRule;
@@ -144,8 +147,30 @@ class ItemController extends Controller
                 'replenish_by' => $rule->replenish_by->value,
             ],
             'stockCard' => $this->stockCard($item, $totals['on_hand'], $precision, $costs),
-            'bom' => null,
+            'bom' => $this->bomSummary($item),
         ]);
+    }
+
+    /**
+     * Active BOM of the item (Phase 3), when manufacturing is on and the user may see it.
+     *
+     * @return array{id: int, code: string, version: int, output_qty: string, uom: string}|null
+     */
+    private function bomSummary(Item $item): ?array
+    {
+        if (! InventorySetting::current()->enabled(Feature::Manufacturing) || ! Gate::allows('manufacturing.view')) {
+            return null;
+        }
+
+        $bom = BomService::activeFor($item->id)?->load('outputUom');
+
+        return $bom === null ? null : [
+            'id' => $bom->id,
+            'code' => $bom->code,
+            'version' => $bom->version,
+            'output_qty' => Format::qty($bom->output_qty, $bom->outputUom->rounding_precision ?? 4),
+            'uom' => $bom->outputUom->symbol ?? '',
+        ];
     }
 
     public function update(SaveItemRequest $request, Item $item): RedirectResponse
