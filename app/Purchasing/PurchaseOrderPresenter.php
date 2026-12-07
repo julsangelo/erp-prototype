@@ -8,6 +8,8 @@ use App\Inventory\Enums\LocationType;
 use App\Inventory\Format;
 use App\Models\ActivityLog;
 use App\Models\ApprovalStep;
+use App\Models\BlanketAgreement;
+use App\Models\BlanketAgreementLine;
 use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Department;
@@ -19,6 +21,8 @@ use App\Models\PurchaseOrderRevision;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestLine;
 use App\Models\PurchasingSetting;
+use App\Models\Rfq;
+use App\Models\RfqQuote;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\Uom;
@@ -120,6 +124,8 @@ class PurchaseOrderPresenter
                 ],
                 'has_receipts' => $received,
                 'requests' => $this->requests($order),
+                'rfq' => $this->rfq($order),
+                'agreements' => $this->agreements($order),
             ],
             'steps' => $this->stepBar($order),
             'nextStep' => $this->nextStep($order, $steps),
@@ -174,6 +180,35 @@ class PurchaseOrderPresenter
             ->all());
     }
 
+    /**
+     * The quotation request this order was awarded from, for the document chain.
+     *
+     * @return array{id: int, number: string}|null
+     */
+    private function rfq(PurchaseOrder $order): ?array
+    {
+        $rfq = $order->rfq_quote_id === null ? null : Rfq::query()->whereKey(RfqQuote::query()->whereKey($order->rfq_quote_id)->value('rfq_id'))->first(['id', 'number']);
+
+        return $rfq === null ? null : ['id' => $rfq->id, 'number' => $rfq->number];
+    }
+
+    /**
+     * Blanket agreements the order's lines are called off from.
+     *
+     * @return list<array{id: int, number: string}>
+     */
+    private function agreements(PurchaseOrder $order): array
+    {
+        return array_values(BlanketAgreement::query()
+            ->whereIn('id', BlanketAgreementLine::query()
+                ->whereIn('id', PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->whereNotNull('agreement_line_id')->select('agreement_line_id'))
+                ->select('agreement_id'))
+            ->orderBy('number')
+            ->get(['id', 'number'])
+            ->map(fn (BlanketAgreement $agreement): array => ['id' => $agreement->id, 'number' => $agreement->number])
+            ->all());
+    }
+
     /** @return array<string, mixed> */
     private function formValues(PurchaseOrder $order): array
     {
@@ -199,6 +234,7 @@ class PurchaseOrderPresenter
             'lines' => $order->lines->map(fn (PurchaseOrderLine $line): array => [
                 'id' => $line->id,
                 'request_line_id' => $line->request_line_id,
+                'agreement_line_id' => $line->agreement_line_id,
                 'line_type' => $line->line_type->value,
                 'item_id' => $line->item_id,
                 'description' => $line->description,
@@ -281,6 +317,7 @@ class PurchaseOrderPresenter
             'vatTypes' => array_map(fn (VatType $type): array => ['value' => $type->value, 'label' => $type->label()], VatType::cases()),
             'ewtCodes' => array_map(fn (array $code): array => [...$code, 'rate' => (string) Format::raw($code['rate'])], EwtCode::all()),
             'currencies' => ['PHP', 'USD', 'EUR', 'JPY', 'CNY', 'SGD', 'AUD'],
+            'agreements' => app(BlanketAgreementPresenter::class)->callOffOptions(),
         ];
     }
 
