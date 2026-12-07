@@ -3,12 +3,15 @@
 namespace Tests\Feature\Inventory;
 
 use App\Inventory\Enums\DocumentType;
+use App\Inventory\Events\StockDocumentPosted;
+use App\Inventory\Events\StockDocumentReversed;
 use App\Inventory\PostingService;
 use App\Models\Item;
 use App\Models\StockDocument;
 use App\Models\StockDocumentLine;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -113,6 +116,8 @@ class PurchaseOrderLinkTest extends TestCase
 
     public function test_a_reversal_copies_the_link_from_the_original_lines(): void
     {
+        // The PO line id is fake: keep Purchasing's posting listeners (which validate the link) out of this test.
+        Event::fake([StockDocumentPosted::class, StockDocumentReversed::class]);
         $item = Item::factory()->create();
         $receipt = $this->postDocument($this->linkedReceipt($item, 501));
 
