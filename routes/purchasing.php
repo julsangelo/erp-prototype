@@ -3,6 +3,7 @@
 use App\Http\Controllers\Purchasing\ApprovalController;
 use App\Http\Controllers\Purchasing\ApprovalRuleController;
 use App\Http\Controllers\Purchasing\DepartmentController;
+use App\Http\Controllers\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use Illuminate\Support\Facades\Route;
@@ -27,3 +28,13 @@ Route::resource('purchasing/suppliers', SupplierController::class)
 Route::get('purchasing/approvals', [ApprovalController::class, 'index'])->name('purchasing.approvals.index');
 Route::post('purchasing/approvals/{step}/approve', [ApprovalController::class, 'approve'])->name('purchasing.approvals.approve');
 Route::post('purchasing/approvals/{step}/reject', [ApprovalController::class, 'reject'])->name('purchasing.approvals.reject');
+
+Route::get('purchasing/orders/export', [PurchaseOrderController::class, 'export'])->name('purchasing.orders.export');
+Route::post('purchasing/orders/{order}/submit', [PurchaseOrderController::class, 'submit'])->name('purchasing.orders.submit');
+Route::post('purchasing/orders/{order}/send', [PurchaseOrderController::class, 'send'])->name('purchasing.orders.send');
+Route::post('purchasing/orders/{order}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchasing.orders.cancel');
+Route::post('purchasing/orders/{order}/amend', [PurchaseOrderController::class, 'amend'])->name('purchasing.orders.amend');
+Route::resource('purchasing/orders', PurchaseOrderController::class)
+    ->except('destroy')
+    ->names('purchasing.orders')
+    ->parameters(['orders' => 'order']);

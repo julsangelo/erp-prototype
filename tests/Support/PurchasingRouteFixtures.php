@@ -6,10 +6,13 @@ use App\Approvals\ApprovalRegistry;
 use App\Approvals\ApprovalService;
 use App\Models\ApprovalStep;
 use App\Models\Department;
+use App\Models\PurchaseOrder;
 use App\Models\Role;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
+use App\Purchasing\Enums\PurchaseOrderStatus;
+use App\Purchasing\PurchaseOrderService;
 
 /**
  * Purchasing rows, URLs and valid payloads for RoutePermissionMatrixTest.
@@ -35,6 +38,17 @@ final class PurchasingRouteFixtures
             'purchasing.approvals.index' => ['get', 'purchasing.orders.approve'],
             'purchasing.approvals.approve' => ['post', 'purchasing.orders.approve'],
             'purchasing.approvals.reject' => ['post', 'purchasing.orders.approve'],
+            'purchasing.orders.index' => ['get', 'purchasing.orders.view'],
+            'purchasing.orders.show' => ['get', 'purchasing.orders.view'],
+            'purchasing.orders.export' => ['get', 'purchasing.orders.view'],
+            'purchasing.orders.create' => ['get', 'purchasing.orders.create'],
+            'purchasing.orders.store' => ['post', 'purchasing.orders.create'],
+            'purchasing.orders.edit' => ['get', 'purchasing.orders.create'],
+            'purchasing.orders.update' => ['put', 'purchasing.orders.create'],
+            'purchasing.orders.submit' => ['post', 'purchasing.orders.create'],
+            'purchasing.orders.cancel' => ['post', 'purchasing.orders.create'],
+            'purchasing.orders.amend' => ['post', 'purchasing.orders.create'],
+            'purchasing.orders.send' => ['post', 'purchasing.orders.send'],
         ];
     }
 
@@ -44,6 +58,9 @@ final class PurchasingRouteFixtures
             'purchasing.departments.update' => route($name, Department::factory()->create()),
             'purchasing.suppliers.show', 'purchasing.suppliers.edit', 'purchasing.suppliers.update', 'purchasing.suppliers.archive' => route($name, Supplier::factory()->create()),
             'purchasing.approvals.approve', 'purchasing.approvals.reject' => route($name, self::waitingOrderStep()),
+            'purchasing.orders.show', 'purchasing.orders.edit', 'purchasing.orders.update', 'purchasing.orders.submit', 'purchasing.orders.cancel' => route($name, self::order(PurchaseOrderStatus::Draft)),
+            'purchasing.orders.send' => route($name, self::order(PurchaseOrderStatus::Approved)),
+            'purchasing.orders.amend' => route($name, self::order(PurchaseOrderStatus::Sent)),
             default => route($name),
         };
     }
@@ -80,8 +97,43 @@ final class PurchasingRouteFixtures
             'purchasing.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'purchasing.suppliers.store', 'purchasing.suppliers.update' => $supplier,
             'purchasing.approvals.reject' => ['comment' => 'Not in the budget.'],
+            'purchasing.orders.store', 'purchasing.orders.update' => self::orderPayload(Supplier::factory()->create()->id),
+            'purchasing.orders.amend' => [...self::orderPayload(null), 'change_note' => 'Matrix amendment'],
+            'purchasing.orders.cancel' => ['reason' => 'Supplier cannot deliver.'],
             default => [],
         };
+    }
+
+    /** @return array<string, mixed> */
+    private static function orderPayload(?int $supplierId): array
+    {
+        return [
+            'supplier_id' => $supplierId,
+            'order_date' => now()->toDateString(),
+            'lines' => [[
+                'line_type' => 'non_stock',
+                'description' => 'Shrink film roll',
+                'expense_account' => '6150 Factory supplies',
+                'qty' => '10',
+                'uom_label' => 'rolls',
+                'unit_price' => '1250',
+                'vat_type' => 'vatable',
+                'ewt_atc' => 'WC158',
+            ]],
+        ];
+    }
+
+    /**
+     * A purchase order raised by a buyer, moved to the given status.
+     */
+    private static function order(PurchaseOrderStatus $status): PurchaseOrder
+    {
+        $buyer = User::factory()->withRole('buyer')->create();
+        $order = app(PurchaseOrderService::class)->createDraft($buyer, self::orderPayload(Supplier::factory()->create()->id));
+        $order->status = $status;
+        $order->save();
+
+        return $order;
     }
 
     /**
