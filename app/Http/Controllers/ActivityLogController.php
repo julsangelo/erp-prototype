@@ -35,6 +35,8 @@ class ActivityLogController extends Controller
         'stock_count' => 'Stock counts',
         'production_order' => 'Production',
         'bom' => 'Bills of materials',
+        'mrp' => 'Material planning',
+        'accounting' => 'Accounting journals',
     ];
 
     public function index(Request $request): Response|RedirectResponse

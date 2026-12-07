@@ -147,7 +147,7 @@ class ItemFamilyService
     public function matrix(ItemFamily $family): array
     {
         $attributes = $this->attributesWithValues($family);
-        $existing = $this->existingSignatures($family);
+        $existing = $this->existingSignatures($family, $attributes);
         $payload = ['attributes' => [], 'rows' => [], 'columns' => [], 'cells' => []];
 
         foreach ($attributes as $attribute) {
@@ -197,7 +197,7 @@ class ItemFamilyService
         return DB::transaction(function () use ($actor, $family, $combinations): Collection {
             $family = ItemFamily::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
             $attributes = $this->attributesWithValues($family);
-            $existing = $this->existingSignatures($family);
+            $existing = $this->existingSignatures($family, $attributes);
             $created = [];
             $seen = [];
 
@@ -307,18 +307,59 @@ class ItemFamilyService
         return $family->itemAttributes()->with('values')->get();
     }
 
-    /** @return array<string, true> signatures of the combinations that already exist */
-    private function existingSignatures(ItemFamily $family): array
+    /**
+     * Signatures of the combinations that already exist. A variant made before an attribute was added carries only
+     * some values (say Size, now that Colour exists): it stands in for the first combination it fits that no
+     * complete variant covers, so adding an attribute never makes the matrix offer duplicates of existing variants.
+     *
+     * @param  Collection<int, ItemAttribute>  $attributes
+     * @return array<string, true>
+     */
+    private function existingSignatures(ItemFamily $family, Collection $attributes): array
     {
+        $current = $attributes->flatMap(fn (ItemAttribute $attribute): array => $attribute->values->pluck('id')->map(fn ($id): int => (int) $id)->all())->flip();
         $rows = DB::table('item_variant_values')
             ->join('items', 'items.id', '=', 'item_variant_values.item_id')
             ->where('items.family_id', $family->id)
+            ->orderBy('item_variant_values.item_id')
             ->get(['item_variant_values.item_id', 'item_variant_values.attribute_value_id'])
             ->groupBy('item_id');
         $signatures = [];
+        $partials = [];
 
         foreach ($rows as $group) {
-            $signatures[$this->signature($group->pluck('attribute_value_id')->map(fn ($id): int => (int) $id)->all())] = true;
+            $ids = $group->pluck('attribute_value_id')->map(fn ($id): int => (int) $id)->filter(fn (int $id): bool => $current->has($id))->values()->all();
+
+            if ($ids === []) {
+                continue;
+            }
+
+            if (count($ids) >= $attributes->count()) {
+                $signatures[$this->signature($ids)] = true;
+            } else {
+                $partials[] = $ids;
+            }
+        }
+
+        $combinations = $attributes->reduce(fn (int $total, ItemAttribute $attribute): int => $total * max(1, $attribute->values->count()), 1);
+
+        if ($partials === [] || $combinations > 20000) {
+            return $signatures;
+        }
+
+        $all = $this->product($attributes);
+
+        foreach ($partials as $ids) {
+            foreach ($all as $combination) {
+                $combinationIds = array_map(fn (ItemAttributeValue $value): int => $value->id, $combination);
+                $signature = $this->signature($combinationIds);
+
+                if (! isset($signatures[$signature]) && array_diff($ids, $combinationIds) === []) {
+                    $signatures[$signature] = true;
+
+                    break;
+                }
+            }
         }
 
         return $signatures;

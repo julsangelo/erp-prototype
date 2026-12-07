@@ -67,7 +67,7 @@ class InventoryJournalEntry extends Model
         $connection = $this->getConnection();
 
         return (new AppendOnlyQueryBuilder($connection, $connection->getQueryGrammar(), $connection->getPostProcessor()))
-            ->allowUpdatesOf(self::HANDOFF_COLUMNS);
+            ->allowUpdatesOf(self::HANDOFF_COLUMNS, ['status', JournalStatus::Pending->value]);
     }
 
     protected static function booted(): void

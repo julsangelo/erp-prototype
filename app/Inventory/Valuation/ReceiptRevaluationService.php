@@ -103,8 +103,10 @@ class ReceiptRevaluationService
             throw new StockRuleException('Enter the account to credit (up to 30 characters).', 'credit_account');
         }
 
-        return DB::transaction(function () use ($allocations, $creditAccount, $sourceType, $sourceId, $date, $by, $key): RevaluationResult {
-            if (($replay = $this->replay($key, $sourceType, $sourceId)) !== null) {
+        $fingerprint = $this->fingerprint($allocations, $creditAccount, $date);
+
+        return DB::transaction(function () use ($allocations, $creditAccount, $sourceType, $sourceId, $date, $by, $key, $fingerprint): RevaluationResult {
+            if (($replay = $this->replay($key, $sourceType, $sourceId, $fingerprint)) !== null) {
                 return $replay;
             }
 
@@ -146,7 +148,7 @@ class ReceiptRevaluationService
                 'result_document_id' => null,
                 'source_type' => $sourceType,
                 'source_id' => $sourceId,
-                'result' => $result->toArray(),
+                'result' => [...$result->toArray(), 'fingerprint' => $fingerprint],
                 'user_id' => $by->id,
             ]);
 
@@ -165,7 +167,20 @@ class ReceiptRevaluationService
         }, attempts: 3);
     }
 
-    private function replay(string $key, string $sourceType, int $sourceId): ?RevaluationResult
+    /**
+     * Same key, same request: the merged amounts per receipt line, the credit account and the date.
+     *
+     * @param  list<Allocation>  $allocations
+     */
+    private function fingerprint(array $allocations, string $creditAccount, CarbonImmutable $date): string
+    {
+        $amounts = array_map(fn (BigDecimal $amount): string => (string) $amount, $this->mergedAllocations($allocations));
+        ksort($amounts);
+
+        return hash('sha256', (string) json_encode([$amounts, $creditAccount, $date->toDateString()]));
+    }
+
+    private function replay(string $key, string $sourceType, int $sourceId, string $fingerprint): ?RevaluationResult
     {
         $request = PostingRequest::query()->where('idempotency_key', $key)->lockForUpdate()->first();
 
@@ -175,6 +190,12 @@ class ReceiptRevaluationService
 
         if ($request->action !== PostingAction::Revalue || $request->source_type !== $sourceType || $request->source_id !== $sourceId) {
             throw new DocumentStateException('This request was already used for another action. Reload the page and try again.', 'idempotency_key');
+        }
+
+        $stored = $request->result['fingerprint'] ?? null;
+
+        if (is_string($stored) && ! hash_equals($stored, $fingerprint)) {
+            throw new DocumentStateException('This request key was already used with different amounts, account or date. Reload the page and try again.', 'idempotency_key');
         }
 
         return RevaluationResult::fromStored($request->result ?? []);

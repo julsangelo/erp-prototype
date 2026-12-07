@@ -68,7 +68,8 @@ class JournalEntryController extends Controller
                 'debit' => ['code' => $entry->debit_account, 'name' => JournalSources::accountName($entry->debit_account)],
                 'credit' => ['code' => $entry->credit_account, 'name' => JournalSources::accountName($entry->credit_account)],
                 'amount' => $costs ? Format::money($entry->amount) : null,
-                'memo' => $entry->memo,
+                // Memos can carry costs (standard cost changes), so they follow the amounts.
+                'memo' => $costs ? $entry->memo : null,
                 'status' => $entry->status->value,
                 'status_label' => $entry->status->label(),
             ]),
