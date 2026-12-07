@@ -5,6 +5,7 @@ namespace Tests\Support;
 use App\Approvals\ApprovalRegistry;
 use App\Approvals\ApprovalService;
 use App\Models\ApprovalStep;
+use App\Models\DebitMemo;
 use App\Models\Department;
 use App\Models\Item;
 use App\Models\Location;
@@ -13,6 +14,7 @@ use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
 use App\Models\Role;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\SupplierPrice;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
@@ -20,6 +22,7 @@ use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseRequestService;
+use App\Purchasing\SupplierInvoiceService;
 
 /**
  * Purchasing rows, URLs and valid payloads for RoutePermissionMatrixTest.
@@ -73,6 +76,25 @@ final class PurchasingRouteFixtures
             'purchasing.orders.deliveries.store' => ['post', 'inventory.documents.create'],
             'purchasing.orders.acceptances.store' => ['post', 'inventory.documents.create'],
             'purchasing.orders.close' => ['post', 'purchasing.orders.create'],
+            'purchasing.invoices.index' => ['get', 'purchasing.orders.view'],
+            'purchasing.invoices.show' => ['get', 'purchasing.orders.view'],
+            'purchasing.invoices.create' => ['get', 'purchasing.orders.create'],
+            'purchasing.invoices.store' => ['post', 'purchasing.orders.create'],
+            'purchasing.invoices.edit' => ['get', 'purchasing.orders.create'],
+            'purchasing.invoices.update' => ['put', 'purchasing.orders.create'],
+            'purchasing.invoices.match' => ['post', 'purchasing.orders.create'],
+            'purchasing.invoices.hold' => ['post', 'purchasing.orders.create'],
+            'purchasing.invoices.request-credit-memo' => ['post', 'purchasing.orders.create'],
+            'purchasing.invoices.debit-memo' => ['post', 'purchasing.orders.create'],
+            'purchasing.invoices.cancel' => ['post', 'purchasing.orders.create'],
+            'purchasing.invoices.accept-difference' => ['post', 'purchasing.match.override'],
+            'purchasing.invoices.post' => ['post', 'accounting.journals.post'],
+            'purchasing.invoices.void' => ['post', 'accounting.journals.post'],
+            'purchasing.invoices.export-ewt' => ['get', 'accounting.journals.post'],
+            'purchasing.exceptions.index' => ['get', 'purchasing.orders.view'],
+            'purchasing.debit-memos.index' => ['get', 'purchasing.orders.view'],
+            'purchasing.debit-memos.show' => ['get', 'purchasing.orders.view'],
+            'purchasing.debit-memos.post' => ['post', 'accounting.journals.post'],
         ];
     }
 
@@ -90,6 +112,11 @@ final class PurchasingRouteFixtures
             'purchasing.orders.amend' => route($name, self::order(PurchaseOrderStatus::Sent)),
             'purchasing.orders.receive.create', 'purchasing.orders.receive.store', 'purchasing.orders.deliveries.store',
             'purchasing.orders.acceptances.store', 'purchasing.orders.close' => route($name, self::receivingOrder()),
+            'purchasing.invoices.show', 'purchasing.invoices.edit', 'purchasing.invoices.update', 'purchasing.invoices.match', 'purchasing.invoices.cancel' => route($name, self::invoice('draft')),
+            'purchasing.invoices.hold', 'purchasing.invoices.request-credit-memo', 'purchasing.invoices.debit-memo', 'purchasing.invoices.accept-difference' => route($name, self::invoice('exception')),
+            'purchasing.invoices.post' => route($name, self::invoice('matched')),
+            'purchasing.invoices.void' => route($name, self::invoice('posted')),
+            'purchasing.debit-memos.show', 'purchasing.debit-memos.post' => route($name, self::debitMemo()),
             default => route($name),
         };
     }
@@ -149,6 +176,10 @@ final class PurchasingRouteFixtures
                 'pct' => '50',
                 'accepted_at' => now()->toDateString(),
             ],
+            'purchasing.invoices.store' => self::invoicePayload(self::receivedOrderLine()->id),
+            'purchasing.invoices.update' => self::invoicePayload(self::$invoiceLineId),
+            'purchasing.invoices.hold' => ['reason' => 'Waiting for the delivery receipt.'],
+            'purchasing.invoices.cancel', 'purchasing.invoices.void' => ['reason' => 'Entered twice.'],
             'purchasing.suppliers.prices.store', 'purchasing.supplier-prices.update' => [
                 'item_id' => self::item()->id,
                 'uom_id' => self::item()->base_uom_id,
@@ -162,6 +193,48 @@ final class PurchasingRouteFixtures
             ],
             default => [],
         };
+    }
+
+    /** PO line of the invoice made by the last url() call, for the update payload. */
+    private static int $invoiceLineId = 0;
+
+    /** @return array<string, mixed> */
+    private static function invoicePayload(int $orderLineId, string $price = '1250'): array
+    {
+        return [
+            'supplier_invoice_no' => 'MTX-'.fake()->unique()->numerify('######'),
+            'invoice_date' => now()->toDateString(),
+            'lines' => [['purchase_order_line_id' => $orderLineId, 'qty' => '10', 'unit_price' => $price]],
+        ];
+    }
+
+    /** A line of a sent purchase order with all 10 units received. */
+    private static function receivedOrderLine(): PurchaseOrderLine
+    {
+        $line = self::order(PurchaseOrderStatus::Sent)->lines()->firstOrFail();
+        $line->qty_received = '10';
+        $line->save();
+
+        return $line;
+    }
+
+    /**
+     * A supplier invoice recorded by a buyer: draft, matched, posted, or a price exception.
+     */
+    private static function invoice(string $state): SupplierInvoice
+    {
+        $buyer = User::factory()->withRole('buyer')->create();
+        $line = self::receivedOrderLine();
+        self::$invoiceLineId = $line->id;
+        $service = app(SupplierInvoiceService::class);
+        $invoice = $service->create($buyer, self::invoicePayload($line->id, $state === 'exception' ? '1400' : '1250'), $state !== 'draft');
+
+        return $state === 'posted' ? $service->post($invoice, $buyer) : $invoice;
+    }
+
+    private static function debitMemo(): DebitMemo
+    {
+        return app(SupplierInvoiceService::class)->payAtPoPrice(self::invoice('exception'), User::factory()->withRole('buyer')->create());
     }
 
     /** @return array<string, mixed> */

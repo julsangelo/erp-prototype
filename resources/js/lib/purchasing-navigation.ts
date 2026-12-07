@@ -1,5 +1,8 @@
 import type { NavItem } from '@/lib/navigation';
 import { index as approvals } from '@/routes/purchasing/approvals';
+import { index as debitMemos } from '@/routes/purchasing/debit-memos';
+import { index as exceptions } from '@/routes/purchasing/exceptions';
+import { index as invoices } from '@/routes/purchasing/invoices';
 import { index as orders } from '@/routes/purchasing/orders';
 import { index as requests } from '@/routes/purchasing/requests';
 import { edit as purchasingSettings } from '@/routes/purchasing/settings';
@@ -9,7 +12,10 @@ export type PurchasingNavIcon =
     | 'requests'
     | 'orders'
     | 'suppliers'
-    | 'approvals';
+    | 'approvals'
+    | 'invoices'
+    | 'exceptions'
+    | 'memos';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -34,6 +40,30 @@ export const purchasingNavItems: NavItem[] = [
         group: 'Purchasing',
         href: () => suppliers().url,
         icon: 'suppliers',
+        permission: 'purchasing.orders.view',
+    },
+    {
+        key: 'purchasing-invoices',
+        label: 'Supplier invoices',
+        group: 'Purchasing',
+        href: () => invoices().url,
+        icon: 'invoices',
+        permission: 'purchasing.orders.view',
+    },
+    {
+        key: 'purchasing-exceptions',
+        label: 'Matching exceptions',
+        group: 'Purchasing',
+        href: () => exceptions().url,
+        icon: 'exceptions',
+        permission: 'purchasing.orders.view',
+    },
+    {
+        key: 'purchasing-debit-memos',
+        label: 'Debit memos',
+        group: 'Purchasing',
+        href: () => debitMemos().url,
+        icon: 'memos',
         permission: 'purchasing.orders.view',
     },
     {
@@ -66,4 +96,7 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
         'M2 21h20M7 10h4M7 14h4M7 18h4',
     ],
     approvals: ['M4 4h16v12H4Z', 'M8 20h8M12 16v4', 'm9 10 2 2 4-4'],
+    invoices: ['M6 2h12v20l-3-2-3 2-3-2-3 2Z', 'M9 7h6M9 11h6M9 15h4'],
+    exceptions: ['M12 3 2 20h20Z', 'M12 10v4M12 17h.01'],
+    memos: ['M5 3h14v18H5Z', 'M9 8h6M9 12h6', 'M9 16h3'],
 };

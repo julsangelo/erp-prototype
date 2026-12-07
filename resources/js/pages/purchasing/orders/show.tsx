@@ -34,9 +34,11 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import { documentStatusTones } from '@/lib/inventory-format';
+import { useCan } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { show as documentShow } from '@/routes/inventory/documents';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
+import { create as createInvoice } from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import { show as requestShow } from '@/routes/purchasing/requests';
@@ -72,6 +74,7 @@ export default function PurchaseOrderShow({
     const { purchasing } = usePage().props;
     const features = purchasing?.features;
     const [busy, setBusy] = useState(false);
+    const allowed = useCan();
     const errors = usePage().props.errors as Record<string, string | undefined>;
     const hasStock = order.lines.some((line) => line.line_type === 'stock');
     const receiveActions =
@@ -160,6 +163,22 @@ export default function PurchaseOrderShow({
                             onConfirm={() => act(send(order.id))}
                         />
                     )}
+                    {allowed('purchasing.orders.create') &&
+                        ['sent', 'partially_received', 'received'].includes(
+                            order.status,
+                        ) && (
+                            <Button asChild variant="outline" size="sm">
+                                <Link
+                                    href={
+                                        createInvoice({
+                                            query: { orders: [order.id] },
+                                        }).url
+                                    }
+                                >
+                                    Record supplier invoice
+                                </Link>
+                            </Button>
+                        )}
                     {can.amend && (
                         <Button asChild size="sm">
                             <Link href={edit(order.id).url}>
