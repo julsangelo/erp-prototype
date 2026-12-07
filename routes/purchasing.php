@@ -2,11 +2,14 @@
 
 use App\Http\Controllers\Purchasing\ApprovalController;
 use App\Http\Controllers\Purchasing\ApprovalRuleController;
+use App\Http\Controllers\Purchasing\DebitMemoController;
 use App\Http\Controllers\Purchasing\DepartmentController;
+use App\Http\Controllers\Purchasing\MatchingExceptionController;
 use App\Http\Controllers\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Purchasing\PurchaseRequestController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
 use App\Http\Controllers\Purchasing\SupplierController;
+use App\Http\Controllers\Purchasing\SupplierInvoiceController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
 use Illuminate\Support\Facades\Route;
 
@@ -50,3 +53,21 @@ Route::resource('purchasing/requests', PurchaseRequestController::class)
     ->only(['index', 'create', 'store', 'show', 'update'])
     ->names('purchasing.requests')
     ->parameters(['requests' => 'purchaseRequest']);
+
+Route::get('purchasing/invoices/export-ewt', [SupplierInvoiceController::class, 'exportEwt'])->name('purchasing.invoices.export-ewt');
+Route::post('purchasing/invoices/{invoice}/match', [SupplierInvoiceController::class, 'match'])->name('purchasing.invoices.match');
+Route::post('purchasing/invoices/{invoice}/hold', [SupplierInvoiceController::class, 'hold'])->name('purchasing.invoices.hold');
+Route::post('purchasing/invoices/{invoice}/request-credit-memo', [SupplierInvoiceController::class, 'requestCreditMemo'])->name('purchasing.invoices.request-credit-memo');
+Route::post('purchasing/invoices/{invoice}/accept-difference', [SupplierInvoiceController::class, 'acceptDifference'])->name('purchasing.invoices.accept-difference');
+Route::post('purchasing/invoices/{invoice}/debit-memo', [SupplierInvoiceController::class, 'debitMemo'])->name('purchasing.invoices.debit-memo');
+Route::post('purchasing/invoices/{invoice}/post', [SupplierInvoiceController::class, 'post'])->name('purchasing.invoices.post');
+Route::post('purchasing/invoices/{invoice}/cancel', [SupplierInvoiceController::class, 'cancel'])->name('purchasing.invoices.cancel');
+Route::post('purchasing/invoices/{invoice}/void', [SupplierInvoiceController::class, 'voidInvoice'])->name('purchasing.invoices.void');
+Route::resource('purchasing/invoices', SupplierInvoiceController::class)
+    ->except('destroy')
+    ->names('purchasing.invoices')
+    ->parameters(['invoices' => 'invoice']);
+Route::get('purchasing/exceptions', [MatchingExceptionController::class, 'index'])->name('purchasing.exceptions.index');
+Route::get('purchasing/debit-memos', [DebitMemoController::class, 'index'])->name('purchasing.debit-memos.index');
+Route::get('purchasing/debit-memos/{debitMemo}', [DebitMemoController::class, 'show'])->name('purchasing.debit-memos.show');
+Route::post('purchasing/debit-memos/{debitMemo}/post', [DebitMemoController::class, 'post'])->name('purchasing.debit-memos.post');
