@@ -1,0 +1,110 @@
+<?php
+
+namespace App\Purchasing;
+
+use App\Inventory\Exceptions\DocumentStateException;
+use App\Models\Company;
+use App\Models\DebitMemo;
+use App\Models\PurchasingSetting;
+use App\Models\Supplier;
+use App\Models\SupplierInvoice;
+use App\Models\User;
+use App\Purchasing\Enums\DebitMemoStatus;
+use App\Support\ActivityLogger;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Debit memos: drafts raised from invoice over-billing (or, later, returns to vendor) and their posting.
+ *
+ * Posting a memo for returned goods: Dr AP (total) / Cr GRNI (net) / Cr input VAT, all × fx rate.
+ * Posting a memo for invoice over-billing writes no journal: the invoice itself was posted at the PO price,
+ * so accounts payable already excludes the over-billed amount; the memo is the claim sent to the supplier.
+ */
+class DebitMemoService
+{
+    public const string PREFIX = 'DM';
+
+    public function __construct(
+        private readonly PurchasingNumberer $numberer,
+        private readonly PurchaseJournal $journal,
+    ) {}
+
+    /**
+     * New draft memo. Must run inside the caller's transaction (numbering locks a sequence row).
+     *
+     * @param  array{amount: string, vat_amount: string, currency: string, fx_rate: string, reason: string}  $data
+     */
+    public function createDraft(User $user, Supplier $supplier, array $data, ?SupplierInvoice $invoice = null, ?int $vendorReturnId = null): DebitMemo
+    {
+        $companyId = Company::current()->id;
+        $amount = BigDecimal::of($data['amount'])->toScale(4, RoundingMode::HalfUp);
+        $vat = BigDecimal::of($data['vat_amount'])->toScale(4, RoundingMode::HalfUp);
+
+        if (! $amount->plus($vat)->isPositive()) {
+            throw new DocumentStateException('A debit memo needs an amount above zero.');
+        }
+
+        $memo = new DebitMemo([
+            'amount' => (string) $amount,
+            'vat_amount' => (string) $vat,
+            'total' => (string) $amount->plus($vat),
+            'currency' => $data['currency'],
+            'fx_rate' => $data['fx_rate'],
+            'reason' => $data['reason'],
+        ]);
+        $memo->company_id = $companyId;
+        $memo->number = $this->numberer->next(self::PREFIX, $companyId, now()->year);
+        $memo->supplier_id = $supplier->id;
+        $memo->supplier_invoice_id = $invoice?->id;
+        $memo->vendor_return_id = $vendorReturnId;
+        $memo->status = DebitMemoStatus::Draft;
+        $memo->created_by = $user->id;
+        $memo->updated_by = $user->id;
+        $memo->save();
+
+        ActivityLogger::record('debit_memo.created', $memo, "Raised debit memo {$memo->number} for {$memo->currency} {$memo->total}.", [
+            'after' => ['total' => $memo->total, 'supplier_invoice_id' => $memo->supplier_invoice_id],
+        ]);
+
+        return $memo;
+    }
+
+    public function post(DebitMemo $memo, User $user): DebitMemo
+    {
+        return DB::transaction(function () use ($memo, $user): DebitMemo {
+            $memo = DebitMemo::query()->whereKey($memo->id)->lockForUpdate()->firstOrFail();
+
+            if ($memo->status !== DebitMemoStatus::Draft) {
+                throw new DocumentStateException("Debit memo {$memo->number} is already {$memo->status->label()}.");
+            }
+
+            $memo->status = DebitMemoStatus::Posted;
+            $memo->posted_by = $user->id;
+            $memo->posted_at = now();
+            $memo->updated_by = $user->id;
+            $memo->save();
+
+            if ($memo->supplier_invoice_id === null) {
+                $settings = PurchasingSetting::current();
+                $date = now()->toDateString();
+                $text = "{$memo->number} · debit memo";
+                $this->journal->record($memo, $date, $settings->account('ap'), $settings->account('grni'), $this->peso($memo->amount, $memo->fx_rate), $text);
+                $this->journal->record($memo, $date, $settings->account('ap'), $settings->account('input_vat'), $this->peso($memo->vat_amount, $memo->fx_rate), $text);
+            }
+
+            ActivityLogger::record('debit_memo.posted', $memo, "Posted debit memo {$memo->number}.", [
+                'before' => ['status' => DebitMemoStatus::Draft->value],
+                'after' => ['status' => DebitMemoStatus::Posted->value],
+            ]);
+
+            return $memo;
+        }, attempts: 3);
+    }
+
+    private function peso(string $amount, string $rate): string
+    {
+        return (string) BigDecimal::of($amount)->multipliedBy($rate)->toScale(4, RoundingMode::HalfUp);
+    }
+}
