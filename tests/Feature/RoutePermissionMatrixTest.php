@@ -11,6 +11,7 @@ use Illuminate\Routing\Route as LaravelRoute;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
 
 /**
@@ -40,6 +41,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.settings.update' => ['put', 'inventory.settings.manage'],
             'activity.index' => ['get', 'inventory.audit.view'],
             'activity.export' => ['get', 'inventory.audit.view'],
+            ...PurchasingRouteFixtures::matrix(),
         ];
     }
 
@@ -141,6 +143,7 @@ class RoutePermissionMatrixTest extends TestCase
         return match (true) {
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
+            str_starts_with($name, 'purchasing.') => PurchasingRouteFixtures::url($name),
             default => route($name),
         };
     }
@@ -160,7 +163,7 @@ class RoutePermissionMatrixTest extends TestCase
                 'over_receipt_tolerance_pct' => 5,
                 'retention_years' => 10,
             ],
-            default => [],
+            default => str_starts_with($name, 'purchasing.') ? PurchasingRouteFixtures::payload($name) : [],
         };
     }
 

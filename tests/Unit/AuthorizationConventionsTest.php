@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Auth\PermissionCatalogue;
 use App\Inventory\Enums\Feature;
+use App\Purchasing\Enums\PurchasingFeature;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -49,6 +50,7 @@ class AuthorizationConventionsTest extends TestCase
         $sources = [
             ...$this->files(dirname(__DIR__, 2).'/app', 'php'),
             dirname(__DIR__, 2).'/routes/web.php' => 'routes/web.php',
+            dirname(__DIR__, 2).'/routes/purchasing.php' => 'routes/purchasing.php',
         ];
 
         foreach ($sources as $path => $relative) {
@@ -77,6 +79,19 @@ class AuthorizationConventionsTest extends TestCase
         $this->assertNotEmpty($permissions[1]);
         $this->assertSame([], array_diff($permissions[1], array_keys(PermissionCatalogue::permissions())));
         $this->assertSame([], array_diff($features[1], array_map(fn ($case) => $case->value, Feature::cases())));
+    }
+
+    public function test_purchasing_sidebar_items_use_catalogue_keys_and_purchasing_features(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2).'/resources/js/lib/purchasing-navigation.ts');
+        preg_match_all("/permission: '([^']+)'/", $source, $permissions);
+        preg_match_all("/purchasingFeature: '([^']+)'/", $source, $features);
+        preg_match_all("/(?<![A-Za-z])feature: '([^']+)'/", $source, $inventoryFeatures);
+
+        $this->assertNotEmpty($permissions[1]);
+        $this->assertSame([], array_diff($permissions[1], array_keys(PermissionCatalogue::permissions())));
+        $this->assertSame([], array_diff($features[1], array_map(fn ($case) => $case->value, PurchasingFeature::cases())));
+        $this->assertSame([], array_diff($inventoryFeatures[1], array_map(fn ($case) => $case->value, Feature::cases())));
     }
 
     /** @return iterable<string, string> absolute path => path relative to the root */

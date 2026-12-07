@@ -1,8 +1,14 @@
+import {
+    purchasingNavIconPaths,
+    purchasingNavItems,
+} from '@/lib/purchasing-navigation';
+import type { PurchasingNavIcon } from '@/lib/purchasing-navigation';
 import { index as activity } from '@/routes/activity';
 import { edit as inventorySettings } from '@/routes/inventory/settings';
 import { index as roles } from '@/routes/roles';
 import { index as users } from '@/routes/users';
 import type { FeatureKey } from '@/types/inventory';
+import type { PurchasingFeatureKey } from '@/types/purchasing';
 
 export type NavGroup =
     | 'Inventory'
@@ -24,7 +30,8 @@ export type NavIcon =
     | 'settings'
     | 'users'
     | 'roles'
-    | 'activity';
+    | 'activity'
+    | PurchasingNavIcon;
 
 export type NavItem = {
     key: string;
@@ -34,6 +41,7 @@ export type NavItem = {
     icon: NavIcon;
     permission: string;
     feature?: FeatureKey;
+    purchasingFeature?: PurchasingFeatureKey;
 };
 
 export const navGroups: NavGroup[] = [
@@ -79,6 +87,7 @@ export const navItems: NavItem[] = [
         icon: 'activity',
         permission: 'inventory.audit.view',
     },
+    ...purchasingNavItems,
 ];
 
 export const navIconPaths: Record<NavIcon, string[]> = {
@@ -119,4 +128,5 @@ export const navIconPaths: Record<NavIcon, string[]> = {
         'M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
         'M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',
     ],
+    ...purchasingNavIconPaths,
 };

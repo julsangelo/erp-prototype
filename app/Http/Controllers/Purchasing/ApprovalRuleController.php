@@ -1,0 +1,82 @@
+<?php
+
+namespace App\Http\Controllers\Purchasing;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Purchasing\UpdateApprovalRulesRequest;
+use App\Models\ApprovalRule;
+use App\Models\Company;
+use App\Models\PurchasingSetting;
+use App\Models\User;
+use App\Purchasing\Enums\RecordStatus;
+use App\Support\ActivityLogger;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
+use Inertia\Inertia;
+
+class ApprovalRuleController extends Controller
+{
+    /**
+     * Replace the approval matrix of one document type. Old rules are archived, never deleted.
+     */
+    public function update(UpdateApprovalRulesRequest $request): RedirectResponse
+    {
+        $type = $request->documentType();
+        $actor = $request->user();
+        $companyId = Company::current()->id;
+
+        DB::transaction(function () use ($request, $type, $actor, $companyId): void {
+            $current = ApprovalRule::query()
+                ->where('company_id', $companyId)
+                ->where('document_type', $type)
+                ->where('status', RecordStatus::Active)
+                ->lockForUpdate();
+            $before = $this->snapshot($type->value);
+
+            $current->update(['status' => RecordStatus::Archived->value, 'updated_at' => now()]);
+
+            foreach ($request->bands() as $band) {
+                foreach ($band['approver_role_ids'] as $position => $roleId) {
+                    $rule = new ApprovalRule([
+                        'document_type' => $type,
+                        'department_id' => $band['department_id'],
+                        'min_amount' => $band['min_amount'],
+                        'max_amount' => $band['max_amount'],
+                        'step' => $position + 1,
+                        'approver_role_id' => $roleId,
+                        'status' => RecordStatus::Active,
+                    ]);
+                    $rule->company_id = $companyId;
+                    $rule->created_by = $actor instanceof User ? $actor->id : null;
+                    $rule->save();
+                }
+            }
+
+            $after = $this->snapshot($type->value);
+
+            if ($before !== $after) {
+                ActivityLogger::record('purchasing.approval_matrix.updated', PurchasingSetting::current(), "Updated the approval matrix for {$type->pluralLabel()}.", [
+                    'document_type' => $type->value,
+                    'before' => $before,
+                    'after' => $after,
+                ]);
+            }
+        }, attempts: 3);
+
+        Inertia::flash('message', "Approval matrix for {$type->pluralLabel()} saved.");
+
+        return to_route('purchasing.settings.edit');
+    }
+
+    /** @return list<array{department_id: int|null, department_name: string|null, min_amount: string, max_amount: string|null, approvers: list<array{role_id: int, role_name: string}>}> */
+    private function snapshot(string $type): array
+    {
+        foreach (PurchasingSettingsController::approvalMatrix() as $matrix) {
+            if ($matrix['document_type'] === $type) {
+                return $matrix['bands'];
+            }
+        }
+
+        return [];
+    }
+}

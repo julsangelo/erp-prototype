@@ -16,6 +16,7 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call(DemoUserSeeder::class);
+        $this->call(PurchasingSeeder::class);
 
         $testEmail = 'test@example.com';
 

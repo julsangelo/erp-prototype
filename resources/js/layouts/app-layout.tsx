@@ -40,13 +40,16 @@ function NavIcon({ icon }: { icon: NavItem['icon'] }) {
 function Sidebar() {
     const {
         url,
-        props: { inventory },
+        props: { inventory, purchasing },
     } = usePage();
     const can = useCan();
     const hasFeature = useFeature();
     const visible = navItems.filter(
         (item) =>
-            can(item.permission) && (!item.feature || hasFeature(item.feature)),
+            can(item.permission) &&
+            (!item.feature || hasFeature(item.feature)) &&
+            (!item.purchasingFeature ||
+                purchasing?.features[item.purchasingFeature]),
     );
 
     const [open, setOpen] = useState<Partial<Record<NavGroup, boolean>>>({});

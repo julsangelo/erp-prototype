@@ -38,6 +38,8 @@ Route::middleware('auth')->group(function (): void {
         Route::get('settings/inventory', [InventorySettingsController::class, 'edit'])->name('inventory.settings.edit');
         Route::put('settings/inventory', [InventorySettingsController::class, 'update'])->name('inventory.settings.update');
     });
+
+    require __DIR__.'/purchasing.php';
 });
 
 Route::get('login', fn (): RedirectResponse => to_route('login'));
