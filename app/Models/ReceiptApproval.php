@@ -73,10 +73,7 @@ class ReceiptApproval extends Model implements Approvable
 
     public function approvalLabel(): string
     {
-        $receipt = $this->stockDocument?->number ?? '';
-        $order = $this->order?->number ?? '';
-
-        return trim("{$receipt} · {$order}", ' ·');
+        return "{$this->stockDocument?->number} · {$this->order?->number}";
     }
 
     public function approvalUrl(): string
