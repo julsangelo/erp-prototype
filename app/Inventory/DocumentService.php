@@ -143,6 +143,10 @@ class DocumentService
         if ($document->created_by === $user->id) {
             throw new AuthorizationException('The person who created this document cannot approve it.');
         }
+
+        if ($document->wasPreparedBy($user)) {
+            throw new AuthorizationException('You edited or submitted this document, so someone else must approve it.');
+        }
     }
 
     /**

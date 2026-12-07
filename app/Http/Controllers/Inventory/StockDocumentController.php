@@ -359,16 +359,22 @@ class StockDocumentController extends Controller
     /** @return array<string, mixed> */
     private function documentDetails(StockDocument $document): array
     {
-        $document->load(['lines.item.baseUom', 'lines.uom', 'lines.lot', 'lines.fromLocation', 'lines.toLocation', 'creator:id,name', 'reversalOf:id,number', 'reversedBy:id,number']);
+        $document->load(['lines.item.baseUom', 'lines.item.valuation', 'lines.uom', 'lines.lot', 'lines.fromLocation', 'lines.toLocation', 'creator:id,name', 'reversalOf:id,number', 'reversedBy:id,number']);
         $costs = $this->canSeeCosts();
         $moveCosts = $this->lineMoveCosts($document);
         $total = BigDecimal::zero();
         $lines = [];
 
         foreach ($document->lines as $line) {
-            $amount = $moveCosts[$line->id] ?? ($line->unit_cost === null
-                ? null
-                : BigDecimal::of($line->qty)->multipliedBy($line->unit_cost)->toScale(4, RoundingMode::HalfUp));
+            // A blank cost on an unposted inbound line: show the approver the item cost posting will use.
+            $estimate = ! isset($moveCosts[$line->id]) && $line->item !== null && $this->usesItemCost($document, $line)
+                ? $this->posting->fallbackUnitCost($line->item)
+                : null;
+            $amount = $moveCosts[$line->id] ?? match (true) {
+                $estimate !== null => BigDecimal::of($line->qty_base)->multipliedBy($estimate)->toScale(4, RoundingMode::HalfUp),
+                $line->unit_cost === null => null,
+                default => BigDecimal::of($line->qty)->multipliedBy($line->unit_cost)->toScale(4, RoundingMode::HalfUp),
+            };
             $total = $total->plus($amount ?? BigDecimal::zero());
             $precision = $line->item->baseUom->rounding_precision ?? 4;
             $lines[] = [
@@ -388,6 +394,7 @@ class StockDocumentController extends Controller
                 'expiry_date' => $line->expiry_date?->toDateString(),
                 'serial_no' => $line->serial_no,
                 'unit_cost' => $costs ? Format::raw($line->unit_cost) : null,
+                'estimated_unit_cost' => $costs && $estimate !== null ? Format::cost($estimate) : null,
                 'amount' => $costs && $amount !== null ? Format::money($amount) : null,
             ];
         }
@@ -576,9 +583,11 @@ class StockDocumentController extends Controller
         $amount = BigDecimal::zero();
 
         foreach ($document->lines as $each) {
-            $amount = $amount->plus($each->unit_cost !== null && $document->doc_type->takesUnitCost()
-                ? BigDecimal::of($each->qty)->multipliedBy($each->unit_cost)
-                : BigDecimal::of($each->qty_base)->multipliedBy($each->item->valuation->average_cost ?? '0'));
+            $amount = $amount->plus(match (true) {
+                $this->usesItemCost($document, $each) && $each->item !== null => BigDecimal::of($each->qty_base)->multipliedBy($this->posting->fallbackUnitCost($each->item)),
+                $each->unit_cost !== null && $document->doc_type->takesUnitCost() => BigDecimal::of($each->qty)->multipliedBy($each->unit_cost),
+                default => BigDecimal::of($each->qty_base)->multipliedBy($each->item->valuation->average_cost ?? '0'),
+            });
         }
 
         return [
@@ -586,6 +595,15 @@ class StockDocumentController extends Controller
             'credit' => $inbound ? $otherCode : $inventory,
             'amount' => Format::money($amount),
         ];
+    }
+
+    /** Stock enters from outside with a blank unit cost: posting falls back to the item cost. */
+    private function usesItemCost(StockDocument $document, StockDocumentLine $line): bool
+    {
+        return $document->doc_type->unitCostIsOptional()
+            && $line->unit_cost === null
+            && ! ($line->fromLocation?->holdsStock() ?? true)
+            && ($line->toLocation?->holdsStock() ?? false);
     }
 
     /** @return list<array{ok: bool, message: string}> */
@@ -624,7 +642,7 @@ class StockDocumentController extends Controller
         }
 
         if ($document->doc_type->unitCostIsOptional()) {
-            $missing = $document->lines->filter(fn (StockDocumentLine $line): bool => $line->unit_cost === null)->count();
+            $missing = $document->lines->filter(fn (StockDocumentLine $line): bool => $this->usesItemCost($document, $line))->count();
 
             if ($missing > 0) {
                 $checks[] = ['ok' => true, 'warning' => true, 'message' => "Unit cost missing on {$missing} line(s); current item cost will be used"];

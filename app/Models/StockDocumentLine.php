@@ -6,6 +6,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use LogicException;
 
 /**
  * @property int $id
@@ -38,6 +39,20 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 ])]
 class StockDocumentLine extends Model
 {
+    protected static function booted(): void
+    {
+        $guard = function (self $line): void {
+            $document = StockDocument::query()->find($line->document_id);
+
+            if ($document !== null && $document->isLocked()) {
+                throw new LogicException("Lines of {$document->number} cannot be changed once it is {$document->status->value}.");
+            }
+        };
+
+        static::updating($guard);
+        static::deleting($guard);
+    }
+
     /** @return BelongsTo<StockDocument, $this> */
     public function document(): BelongsTo
     {

@@ -114,12 +114,13 @@ enum DocumentType: string
     }
 
     /**
-     * Receipt and opening-balance lines may leave the unit cost blank (clerks never see costs);
-     * posting then falls back to the item's standard cost, else its current moving average.
+     * Receipt, opening-balance and adjustment GAIN lines may leave the unit cost blank (clerks never see
+     * costs); posting then falls back to the item's standard cost, else its current moving average.
+     * The approver (who can see costs) sees that cost before approving.
      */
     public function unitCostIsOptional(): bool
     {
-        return in_array($this, [self::Receipt, self::OpeningBalance], true);
+        return in_array($this, [self::Receipt, self::OpeningBalance, self::Adjustment, self::CountAdjustment], true);
     }
 
     /** Lines of these types carry the unit cost of stock that enters from outside. */
