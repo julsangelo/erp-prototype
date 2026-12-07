@@ -434,6 +434,8 @@ class PurchaseOrderService
         $order->save();
         $order->unsetRelation('pendingRevision');
         $this->syncLines($order, $snapshot['lines']);
+        // A qty cut down to what is already received can complete the order.
+        app(PurchaseOrderProgress::class)->refreshStatus($order);
         $this->conversion->refresh([...$requestIds, ...$this->conversion->requestIdsOfOrder($order->id)]);
 
         $revision->status = RevisionStatus::Approved;
