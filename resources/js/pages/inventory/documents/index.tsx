@@ -140,7 +140,11 @@ export default function DocumentsIndex({
                             <SelectBox
                                 label="Warehouse"
                                 className="h-10"
-                                value={filters.warehouse || 'all'}
+                                value={
+                                    filters.warehouse
+                                        ? String(filters.warehouse)
+                                        : 'all'
+                                }
                                 options={[
                                     { value: 'all', label: 'All warehouses' },
                                     ...warehouses.map((warehouse) => ({

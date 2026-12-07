@@ -1,4 +1,4 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import type { ReactNode, SubmitEvent } from 'react';
 import {
     ConfirmButton,
@@ -46,11 +46,18 @@ import {
 import type { DocumentItemOption, DocumentShow } from '@/types/inventory';
 
 type LineForm = {
+    id: string;
     item_id: string;
     qty: string;
     uom_id: string;
+    /** Adjustments only: stock gained enters, stock lost leaves. */
+    direction: 'gain' | 'loss';
+    /** Adjustments only: where the gain lands or the loss leaves. */
+    location_id: string;
+    lot_id: string;
     lot_no: string;
     expiry_date: string;
+    serial_no: string;
     unit_cost: string;
 };
 
@@ -66,11 +73,16 @@ type DocumentForm = {
 };
 
 const emptyLine: LineForm = {
+    id: '',
     item_id: '',
     qty: '',
     uom_id: '',
+    direction: 'gain',
+    location_id: '',
+    lot_id: '',
     lot_no: '',
     expiry_date: '',
+    serial_no: '',
     unit_cost: '',
 };
 
@@ -79,8 +91,28 @@ const partyLabels: Record<string, string> = {
     delivery: 'Customer',
 };
 
-// Types whose stock comes in from outside and so need a unit cost.
-const costedTypes = ['receipt', 'adjustment', 'opening_balance'];
+// Receipt and opening-balance lines may leave the unit cost blank: posting then
+// uses the item's standard cost, else its current average.
+const optionalCostTypes = ['receipt', 'opening_balance'];
+
+// Types where the header carries the stock locations (adjustments pick one per line).
+const headerFrom = ['delivery', 'scrap', 'transfer'];
+const headerTo = ['receipt', 'transfer'];
+
+// Whether stock leaves the line's location (so a lot is picked, not typed).
+function leavesStock(type: string, line: LineForm) {
+    return type === 'adjustment'
+        ? line.direction === 'loss'
+        : ['delivery', 'scrap', 'transfer'].includes(type);
+}
+
+// Lines on which a unit cost can be entered (stock entering from outside).
+function takesCost(type: string, line: LineForm) {
+    return (
+        optionalCostTypes.includes(type) ||
+        (type === 'adjustment' && line.direction === 'gain')
+    );
+}
 
 function today() {
     return new Date().toISOString().slice(0, 10);
@@ -120,20 +152,46 @@ export default function DocumentShowPage({
             ? String(document.to_location_id)
             : '',
         lines: document?.lines.length
-            ? document.lines.map((line) => ({
-                  item_id: String(line.item_id),
-                  qty: rawNumber(line.qty),
-                  uom_id: String(line.uom_id),
-                  lot_no: line.lot_no ?? '',
-                  expiry_date: line.expiry_date ?? '',
-                  unit_cost: rawNumber(line.unit_cost),
-              }))
+            ? document.lines.map((line) => {
+                  const direction = line.direction ?? 'gain';
+                  const location =
+                      direction === 'loss'
+                          ? line.from_location_id
+                          : line.to_location_id;
+
+                  return {
+                      id: line.id ? String(line.id) : '',
+                      item_id: String(line.item_id),
+                      qty: rawNumber(line.qty),
+                      uom_id: String(line.uom_id),
+                      direction,
+                      location_id: location ? String(location) : '',
+                      lot_id: line.lot_id ? String(line.lot_id) : '',
+                      lot_no: line.lot_no ?? '',
+                      expiry_date: line.expiry_date ?? '',
+                      serial_no: line.serial_no ?? '',
+                      unit_cost: rawNumber(line.unit_cost),
+                  };
+              })
             : [{ ...emptyLine }],
     });
     const errors = form.errors as Record<string, string | undefined>;
     const data = form.data;
     const typeInfo = types.find((entry) => entry.value === data.doc_type);
-    const showCost = costsVisible && costedTypes.includes(data.doc_type);
+    const showCost =
+        costsVisible &&
+        (optionalCostTypes.includes(data.doc_type) ||
+            data.doc_type === 'adjustment');
+    const serialsOn = hasFeature('serials');
+    const isAdjustment = data.doc_type === 'adjustment';
+    const pageErrors = usePage().props.errors as Record<string, string>;
+    const actionErrors = Object.entries(pageErrors).filter(
+        ([key]) =>
+            key === 'document' ||
+            key === 'idempotency_key' ||
+            (Object.keys(errors).length === 0 &&
+                (key === 'posting_date' || key.startsWith('lines'))),
+    );
     const itemById = new Map(
         options.items.map((item) => [String(item.id), item]),
     );
@@ -178,8 +236,10 @@ export default function DocumentShowPage({
         setLine(position, {
             item_id: value,
             uom_id: item ? String(item.base_uom_id) : '',
+            lot_id: '',
             lot_no: '',
             expiry_date: '',
+            serial_no: '',
         });
     }
 
@@ -193,14 +253,40 @@ export default function DocumentShowPage({
             to_location_id: values.to_location_id || null,
             reference: values.reference || null,
             partner_name: values.partner_name || null,
-            lines: values.lines.map((line) => ({
-                ...line,
-                lot_no: line.lot_no || null,
-                expiry_date: line.expiry_date || null,
-                unit_cost: costedTypes.includes(values.doc_type)
-                    ? line.unit_cost || null
-                    : null,
-            })),
+            lines: values.lines.map((line) => {
+                const adjusting = values.doc_type === 'adjustment';
+                const loss = line.direction === 'loss';
+                const outbound = leavesStock(values.doc_type, line);
+                const tracked = itemById.get(line.item_id)?.tracking;
+
+                return {
+                    id: line.id ? Number(line.id) : null,
+                    item_id: line.item_id,
+                    qty: line.qty,
+                    uom_id: line.uom_id,
+                    direction: adjusting ? line.direction : null,
+                    from_location_id:
+                        adjusting && loss ? line.location_id || null : null,
+                    to_location_id:
+                        adjusting && !loss ? line.location_id || null : null,
+                    lot_id:
+                        outbound && tracked === 'lot'
+                            ? line.lot_id || null
+                            : null,
+                    lot_no:
+                        !outbound && tracked === 'lot'
+                            ? line.lot_no || null
+                            : null,
+                    expiry_date: !outbound ? line.expiry_date || null : null,
+                    serial_no:
+                        tracked === 'serial' ? line.serial_no || null : null,
+                    // Blank costs are fine; clerks (no cost permission) always send null.
+                    unit_cost:
+                        costsVisible && takesCost(values.doc_type, line)
+                            ? line.unit_cost || null
+                            : null,
+                };
+            }),
         }));
         form.submit(document ? update(document.id) : store(), {
             preserveScroll: true,
@@ -214,6 +300,8 @@ export default function DocumentShowPage({
     const typeLabel = typeInfo?.label ?? 'Stock document';
     const columns =
         6 +
+        (isAdjustment ? 2 : 0) +
+        (serialsOn ? 1 : 0) +
         (lotsOn ? 1 : 0) +
         (lotsOn && expiryOn ? 1 : 0) +
         (showCost ? 1 : 0);
@@ -368,6 +456,19 @@ export default function DocumentShowPage({
                     </p>
                 )}
 
+                {actionErrors.length > 0 && (
+                    <div
+                        role="alert"
+                        className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+                    >
+                        <ul className="grid gap-1">
+                            {actionErrors.map(([key, message]) => (
+                                <li key={key}>{message}</li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+
                 <section aria-label="Document type" className="grid gap-3">
                     <div
                         role="radiogroup"
@@ -494,38 +595,46 @@ export default function DocumentShowPage({
                             }
                         />
                     </HeaderField>
-                    <HeaderField
-                        id="from_location_id"
-                        label="From"
-                        error={errors.from_location_id}
-                    >
-                        <SelectBox
+                    {headerFrom.includes(data.doc_type) && (
+                        <HeaderField
                             id="from_location_id"
-                            className={fieldStyle}
-                            value={data.from_location_id}
-                            disabled={!editable}
-                            placeholder="Select a location"
-                            invalid={Boolean(errors.from_location_id)}
-                            options={locationOptions}
-                            onChange={(value) => set('from_location_id', value)}
-                        />
-                    </HeaderField>
-                    <HeaderField
-                        id="to_location_id"
-                        label="To"
-                        error={errors.to_location_id}
-                    >
-                        <SelectBox
+                            label="From"
+                            error={errors.from_location_id}
+                        >
+                            <SelectBox
+                                id="from_location_id"
+                                className={fieldStyle}
+                                value={data.from_location_id}
+                                disabled={!editable}
+                                placeholder="Select a location"
+                                invalid={Boolean(errors.from_location_id)}
+                                options={locationOptions}
+                                onChange={(value) =>
+                                    set('from_location_id', value)
+                                }
+                            />
+                        </HeaderField>
+                    )}
+                    {headerTo.includes(data.doc_type) && (
+                        <HeaderField
                             id="to_location_id"
-                            className={fieldStyle}
-                            value={data.to_location_id}
-                            disabled={!editable}
-                            placeholder="Select a location"
-                            invalid={Boolean(errors.to_location_id)}
-                            options={locationOptions}
-                            onChange={(value) => set('to_location_id', value)}
-                        />
-                    </HeaderField>
+                            label="To"
+                            error={errors.to_location_id}
+                        >
+                            <SelectBox
+                                id="to_location_id"
+                                className={fieldStyle}
+                                value={data.to_location_id}
+                                disabled={!editable}
+                                placeholder="Select a location"
+                                invalid={Boolean(errors.to_location_id)}
+                                options={locationOptions}
+                                onChange={(value) =>
+                                    set('to_location_id', value)
+                                }
+                            />
+                        </HeaderField>
+                    )}
                     {options.reasonCodes.length > 0 && (
                         <HeaderField
                             id="reason_code_id"
@@ -588,6 +697,16 @@ export default function DocumentShowPage({
                                         >
                                             Item
                                         </TableHead>
+                                        {isAdjustment && (
+                                            <TableHead scope="col">
+                                                Direction
+                                            </TableHead>
+                                        )}
+                                        {isAdjustment && (
+                                            <TableHead scope="col">
+                                                Location
+                                            </TableHead>
+                                        )}
                                         {lotsOn && (
                                             <TableHead scope="col">
                                                 Lot
@@ -596,6 +715,11 @@ export default function DocumentShowPage({
                                         {lotsOn && expiryOn && (
                                             <TableHead scope="col">
                                                 Expiry
+                                            </TableHead>
+                                        )}
+                                        {serialsOn && (
+                                            <TableHead scope="col">
+                                                Serial
                                             </TableHead>
                                         )}
                                         <TableHead
@@ -616,7 +740,7 @@ export default function DocumentShowPage({
                                                 scope="col"
                                                 className={numCell}
                                             >
-                                                Unit cost
+                                                Unit cost (per unit)
                                             </TableHead>
                                         )}
                                         <TableHead scope="col">
@@ -675,11 +799,157 @@ export default function DocumentShowPage({
                                                         message={err('item_id')}
                                                     />
                                                 </TableCell>
+                                                {isAdjustment && (
+                                                    <TableCell>
+                                                        <SelectBox
+                                                            label={
+                                                                'Direction, line ' +
+                                                                (position + 1)
+                                                            }
+                                                            className="min-w-24"
+                                                            value={
+                                                                line.direction
+                                                            }
+                                                            invalid={Boolean(
+                                                                err(
+                                                                    'direction',
+                                                                ),
+                                                            )}
+                                                            options={[
+                                                                {
+                                                                    value: 'gain',
+                                                                    label: 'Gain',
+                                                                },
+                                                                {
+                                                                    value: 'loss',
+                                                                    label: 'Loss',
+                                                                },
+                                                            ]}
+                                                            onChange={(value) =>
+                                                                setLine(
+                                                                    position,
+                                                                    {
+                                                                        direction:
+                                                                            value as
+                                                                                | 'gain'
+                                                                                | 'loss',
+                                                                        lot_id: '',
+                                                                    },
+                                                                )
+                                                            }
+                                                        />
+                                                        <FieldError
+                                                            message={err(
+                                                                'direction',
+                                                            )}
+                                                        />
+                                                    </TableCell>
+                                                )}
+                                                {isAdjustment && (
+                                                    <TableCell>
+                                                        <SelectBox
+                                                            label={
+                                                                'Location, line ' +
+                                                                (position + 1)
+                                                            }
+                                                            className="min-w-36"
+                                                            value={
+                                                                line.location_id
+                                                            }
+                                                            placeholder="Select a location"
+                                                            invalid={Boolean(
+                                                                err(
+                                                                    line.direction ===
+                                                                        'loss'
+                                                                        ? 'from_location_id'
+                                                                        : 'to_location_id',
+                                                                ),
+                                                            )}
+                                                            options={
+                                                                locationOptions
+                                                            }
+                                                            onChange={(value) =>
+                                                                setLine(
+                                                                    position,
+                                                                    {
+                                                                        location_id:
+                                                                            value,
+                                                                    },
+                                                                )
+                                                            }
+                                                        />
+                                                    </TableCell>
+                                                )}
                                                 {lotsOn && (
                                                     <TableCell>
-                                                        {item &&
-                                                        item.tracking !==
-                                                            'none' ? (
+                                                        {item?.tracking ===
+                                                            'lot' &&
+                                                        leavesStock(
+                                                            data.doc_type,
+                                                            line,
+                                                        ) ? (
+                                                            <>
+                                                                <SelectBox
+                                                                    label={
+                                                                        'Lot, line ' +
+                                                                        (position +
+                                                                            1)
+                                                                    }
+                                                                    className="min-w-28 font-mono text-xs"
+                                                                    value={
+                                                                        line.lot_id
+                                                                    }
+                                                                    placeholder="Select a lot"
+                                                                    invalid={Boolean(
+                                                                        err(
+                                                                            'lot_id',
+                                                                        ),
+                                                                    )}
+                                                                    options={options.lots
+                                                                        .filter(
+                                                                            (
+                                                                                lot,
+                                                                            ) =>
+                                                                                String(
+                                                                                    lot.item_id,
+                                                                                ) ===
+                                                                                line.item_id,
+                                                                        )
+                                                                        .map(
+                                                                            (
+                                                                                lot,
+                                                                            ) => ({
+                                                                                value: String(
+                                                                                    lot.id,
+                                                                                ),
+                                                                                label:
+                                                                                    lot.lot_no +
+                                                                                    (lot.expiry_date
+                                                                                        ? ' · ' +
+                                                                                          lot.expiry_date
+                                                                                        : ''),
+                                                                            }),
+                                                                        )}
+                                                                    onChange={(
+                                                                        value,
+                                                                    ) =>
+                                                                        setLine(
+                                                                            position,
+                                                                            {
+                                                                                lot_id: value,
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                />
+                                                                <FieldError
+                                                                    message={err(
+                                                                        'lot_id',
+                                                                    )}
+                                                                />
+                                                            </>
+                                                        ) : item &&
+                                                          item.tracking ===
+                                                              'lot' ? (
                                                             <>
                                                                 <Input
                                                                     aria-label={
@@ -727,7 +997,11 @@ export default function DocumentShowPage({
                                                 )}
                                                 {lotsOn && expiryOn && (
                                                     <TableCell>
-                                                        {item?.has_expiry ? (
+                                                        {item?.has_expiry &&
+                                                        !leavesStock(
+                                                            data.doc_type,
+                                                            line,
+                                                        ) ? (
                                                             <>
                                                                 <Input
                                                                     type="date"
@@ -761,6 +1035,56 @@ export default function DocumentShowPage({
                                                                 <FieldError
                                                                     message={err(
                                                                         'expiry_date',
+                                                                    )}
+                                                                />
+                                                            </>
+                                                        ) : (
+                                                            <span className="text-xs text-muted-foreground">
+                                                                —
+                                                            </span>
+                                                        )}
+                                                    </TableCell>
+                                                )}
+                                                {serialsOn && (
+                                                    <TableCell>
+                                                        {item?.tracking ===
+                                                        'serial' ? (
+                                                            <>
+                                                                <Input
+                                                                    aria-label={
+                                                                        'Serial number, line ' +
+                                                                        (position +
+                                                                            1)
+                                                                    }
+                                                                    value={
+                                                                        line.serial_no
+                                                                    }
+                                                                    maxLength={
+                                                                        100
+                                                                    }
+                                                                    className="min-w-28 font-mono text-xs"
+                                                                    aria-invalid={Boolean(
+                                                                        err(
+                                                                            'serial_no',
+                                                                        ),
+                                                                    )}
+                                                                    onChange={(
+                                                                        event,
+                                                                    ) =>
+                                                                        setLine(
+                                                                            position,
+                                                                            {
+                                                                                serial_no:
+                                                                                    event
+                                                                                        .target
+                                                                                        .value,
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                />
+                                                                <FieldError
+                                                                    message={err(
+                                                                        'serial_no',
                                                                     )}
                                                                 />
                                                             </>
@@ -829,41 +1153,62 @@ export default function DocumentShowPage({
                                                 </TableCell>
                                                 {showCost && (
                                                     <TableCell>
-                                                        <Input
-                                                            type="number"
-                                                            inputMode="decimal"
-                                                            min={0}
-                                                            step="0.000001"
-                                                            aria-label={
-                                                                'Unit cost, line ' +
-                                                                (position + 1)
-                                                            }
-                                                            value={
-                                                                line.unit_cost
-                                                            }
-                                                            className="min-w-28 text-right tabular-nums"
-                                                            aria-invalid={Boolean(
-                                                                err(
-                                                                    'unit_cost',
-                                                                ),
-                                                            )}
-                                                            onChange={(event) =>
-                                                                setLine(
-                                                                    position,
-                                                                    {
-                                                                        unit_cost:
-                                                                            event
-                                                                                .target
-                                                                                .value,
-                                                                    },
-                                                                )
-                                                            }
-                                                        />
-                                                        <FieldError
-                                                            message={err(
-                                                                'unit_cost',
-                                                            )}
-                                                        />
+                                                        {takesCost(
+                                                            data.doc_type,
+                                                            line,
+                                                        ) ? (
+                                                            <>
+                                                                <Input
+                                                                    type="number"
+                                                                    inputMode="decimal"
+                                                                    min={0}
+                                                                    step="0.000001"
+                                                                    aria-label={
+                                                                        'Unit cost, line ' +
+                                                                        (position +
+                                                                            1)
+                                                                    }
+                                                                    value={
+                                                                        line.unit_cost
+                                                                    }
+                                                                    className="min-w-28 text-right tabular-nums"
+                                                                    placeholder={
+                                                                        optionalCostTypes.includes(
+                                                                            data.doc_type,
+                                                                        )
+                                                                            ? 'Item cost'
+                                                                            : undefined
+                                                                    }
+                                                                    aria-invalid={Boolean(
+                                                                        err(
+                                                                            'unit_cost',
+                                                                        ),
+                                                                    )}
+                                                                    onChange={(
+                                                                        event,
+                                                                    ) =>
+                                                                        setLine(
+                                                                            position,
+                                                                            {
+                                                                                unit_cost:
+                                                                                    event
+                                                                                        .target
+                                                                                        .value,
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                />
+                                                                <FieldError
+                                                                    message={err(
+                                                                        'unit_cost',
+                                                                    )}
+                                                                />
+                                                            </>
+                                                        ) : (
+                                                            <span className="text-xs text-muted-foreground">
+                                                                —
+                                                            </span>
+                                                        )}
                                                     </TableCell>
                                                 )}
                                                 <TableCell>
@@ -1033,16 +1378,18 @@ export default function DocumentShowPage({
                                 <li
                                     key={position}
                                     className={
-                                        check.ok
+                                        check.ok && !check.warning
                                             ? 'text-green-700 dark:text-green-400'
                                             : 'text-amber-700 dark:text-amber-400'
                                     }
                                 >
                                     <span aria-hidden="true">
-                                        {check.ok ? '✓' : '!'}
+                                        {check.ok && !check.warning ? '✓' : '!'}
                                     </span>
                                     <span className="sr-only">
-                                        {check.ok ? 'Passed: ' : 'Warning: '}
+                                        {check.ok && !check.warning
+                                            ? 'Passed: '
+                                            : 'Warning: '}
                                     </span>{' '}
                                     {check.message}
                                 </li>

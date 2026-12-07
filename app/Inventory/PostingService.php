@@ -576,6 +576,14 @@ class PostingService
             return [BigDecimal::of($leg->costFrom->unit_cost), BigDecimal::of($leg->costFrom->total_cost)];
         }
 
+        if ($leg->isInbound() && $document->doc_type->unitCostIsOptional() && $leg->line->unit_cost === null) {
+            // Blank cost: current item cost per base unit (standard cost when set, else the moving average).
+            $standard = BigDecimal::of($leg->item->standard_cost ?? '0');
+            $unit = ($standard->isPositive() ? $standard : BigDecimal::of($valuation->average_cost))->toScale(6, RoundingMode::HalfUp);
+
+            return [$unit, $leg->qty->multipliedBy($unit)->toScale(4, RoundingMode::HalfUp)];
+        }
+
         if ($leg->isInbound() && $document->doc_type->takesUnitCost()) {
             // The line's unit cost is per LINE unit (as on the supplier's paper); value per base unit follows.
             $field = "lines.{$this->lineIndex($leg->line)}.unit_cost";

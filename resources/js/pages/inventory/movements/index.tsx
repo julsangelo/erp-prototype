@@ -17,8 +17,10 @@ import type { MovementRow, Paginator } from '@/types/inventory';
 
 export default function MovementsIndex({
     moves,
+    filters,
 }: {
     moves: Paginator<MovementRow>;
+    filters?: Record<string, string | number | null>;
 }) {
     const costs = moves.data.some((move) => move.unit_cost !== null);
 
@@ -130,7 +132,21 @@ export default function MovementsIndex({
             <PageNav
                 data={moves}
                 noun="movements"
-                href={(page) => index({ query: { page } }).url}
+                href={(page) =>
+                    index({
+                        query: {
+                            ...Object.fromEntries(
+                                Object.entries(filters ?? {}).filter(
+                                    ([key, value]) =>
+                                        key !== 'page' &&
+                                        value !== null &&
+                                        value !== '',
+                                ),
+                            ),
+                            page,
+                        },
+                    }).url
+                }
             />
         </AppLayout>
     );

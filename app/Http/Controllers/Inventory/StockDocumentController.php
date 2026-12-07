@@ -623,6 +623,14 @@ class StockDocumentController extends Controller
             $checks[] = ['ok' => true, 'message' => 'Stock is available for every line.'];
         }
 
+        if ($document->doc_type->unitCostIsOptional()) {
+            $missing = $document->lines->filter(fn (StockDocumentLine $line): bool => $line->unit_cost === null)->count();
+
+            if ($missing > 0) {
+                $checks[] = ['ok' => true, 'warning' => true, 'message' => "Unit cost missing on {$missing} line(s); current item cost will be used"];
+            }
+        }
+
         if ($document->doc_type->needsApproval($settings)) {
             $checks[] = ['ok' => true, 'message' => 'Needs approval by someone other than the creator.'];
         }

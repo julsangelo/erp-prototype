@@ -75,22 +75,8 @@ export default function ItemsIndex({
                 <TabBar
                     label="Item class"
                     value={filters.class || 'all'}
-                    tabs={[
-                        ...(classCounts.some((tab) => tab.value === 'all')
-                            ? []
-                            : [
-                                  {
-                                      value: 'all',
-                                      label: 'All',
-                                      count: classCounts.reduce(
-                                          (sum, tab) => sum + tab.count,
-                                          0,
-                                      ),
-                                  },
-                              ]),
-                        ...classCounts,
-                    ].map((tab) => ({
-                        key: tab.value,
+                    tabs={classCounts.map((tab) => ({
+                        key: tab.value === '' ? 'all' : tab.value,
                         label: tab.label,
                         count: tab.count,
                     }))}

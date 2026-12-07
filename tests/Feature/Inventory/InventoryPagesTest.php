@@ -12,7 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Page components are owned by the frontend; `component(..., false)` skips the file-exists check.
+ * Prop contracts of the Phase 1 pages.
  */
 class InventoryPagesTest extends TestCase
 {
@@ -89,7 +89,7 @@ class InventoryPagesTest extends TestCase
         $this->receive($item, '4', '25');
 
         $this->actingAs($this->manager)->get(route('inventory.overview'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/overview', false)
+            ->component('inventory/overview')
             ->where('kpis.inventory_value', '100.00')
             ->where('kpis.value_by_class', [['label' => 'Raw material', 'value' => '100.00']])
             ->where('kpis.below_reorder_count', 1)
@@ -112,7 +112,7 @@ class InventoryPagesTest extends TestCase
         $this->receive($item, '12', '10');
 
         $this->actingAs($this->clerk)->get(route('inventory.items.index', ['search' => 'ABC']))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/items/index', false)
+            ->component('inventory/items/index')
             ->where('filters', ['search' => 'ABC', 'class' => '', 'per_page' => 10, 'page' => 1])
             ->where('classCounts.0', ['value' => '', 'label' => 'All', 'count' => 1])
             ->where('items.data.0.sku', 'ABC-1')
@@ -122,7 +122,7 @@ class InventoryPagesTest extends TestCase
             ->has('pageSizes'));
 
         $this->actingAs($this->clerk)->get(route('inventory.items.show', $item))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/items/show', false)
+            ->component('inventory/items/show')
             ->where('item.sku', 'ABC-1')
             ->where('item.standard_cost', null)
             ->where('item.locks', ['base_uom' => true, 'costing' => true, 'tracking' => true])
@@ -142,7 +142,7 @@ class InventoryPagesTest extends TestCase
             ->where('stockCard.rows.0.unit_cost', '10.0000'));
 
         $this->actingAs($this->manager)->get(route('inventory.items.create'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/items/show', false)
+            ->component('inventory/items/show')
             ->where('item', null));
     }
 
@@ -174,7 +174,7 @@ class InventoryPagesTest extends TestCase
         $this->receive($lotItem, '7', '2', null, 'B');
 
         $this->actingAs($this->manager)->get(route('inventory.stock.index'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/stock/index', false)
+            ->component('inventory/stock/index')
             ->where('filters.view', 'location')
             ->has('views', 3)
             ->has('warehouses', 1)
@@ -201,7 +201,7 @@ class InventoryPagesTest extends TestCase
         $this->deliveryDraft($item, '2');
 
         $this->actingAs($this->manager)->get(route('inventory.documents.index'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/documents/index', false)
+            ->component('inventory/documents/index')
             ->where('statusCounts', ['all' => 2, 'draft' => 1, 'for_approval' => 0, 'posted' => 1, 'cancelled' => 0])
             ->has('types', 6)
             ->has('warehouses', 1)
@@ -225,7 +225,7 @@ class InventoryPagesTest extends TestCase
         $delivery = $this->deliveryDraft($item, '12');
 
         $this->actingAs($this->clerk)->get(route('inventory.documents.show', $delivery))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/documents/show', false)
+            ->component('inventory/documents/show')
             ->where('document.number', $delivery->number)
             ->where('document.status', 'draft')
             ->where('document.lines.0.qty', '12')
@@ -245,7 +245,7 @@ class InventoryPagesTest extends TestCase
             ->where('journalPreview', ['debit' => '5100', 'credit' => '1150', 'amount' => '36.00']));
 
         $this->actingAs($this->clerk)->get(route('inventory.documents.create', ['type' => 'transfer']))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/documents/show', false)
+            ->component('inventory/documents/show')
             ->where('document', null)
             ->where('type', 'transfer'));
     }
@@ -256,7 +256,7 @@ class InventoryPagesTest extends TestCase
         $this->receive($item, '10', '3');
 
         $this->actingAs($this->manager)->get(route('inventory.movements.index'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('inventory/movements/index', false)
+            ->component('inventory/movements/index')
             ->where('moves.data.0.sku', 'MOV-1')
             ->where('moves.data.0.from', 'Supplier')
             ->where('moves.data.0.to', 'MAIN/STOCK')

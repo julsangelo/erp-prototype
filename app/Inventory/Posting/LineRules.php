@@ -70,7 +70,7 @@ class LineRules
             }
         }
 
-        if ($inbound && $type->takesUnitCost() && $line->unit_cost === null) {
+        if ($inbound && $type->takesUnitCost() && ! $type->unitCostIsOptional() && $line->unit_cost === null) {
             $problems['unit_cost'] = "Enter the unit cost of {$item->sku}.";
         }
 

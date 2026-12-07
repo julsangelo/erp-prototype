@@ -22,6 +22,8 @@ export type Display = string | null;
 
 export type Paginator<T> = {
     data: T[];
+    per_page?: number;
+    links?: { url: string | null; label: string; active: boolean }[];
     total: number;
     from: number | null;
     to: number | null;
@@ -173,7 +175,7 @@ export type ItemShow = {
 // ------------------------------------------------------------------- stock
 
 export type StockFilters = {
-    warehouse?: string;
+    warehouse?: string | number | null;
     item_class?: string;
     status?: string;
     search?: string;
@@ -189,6 +191,7 @@ export type StockRow = {
     lot: string | null;
     expiry: string | null;
     status: string | null;
+    uom?: string;
     on_hand: string;
     reserved: string;
     available: string;
@@ -208,7 +211,7 @@ export type DocumentFilters = {
     type?: string;
     status?: string;
     search?: string;
-    warehouse?: string;
+    warehouse?: string | number | null;
     from?: string;
     to?: string;
     page?: number;
@@ -237,8 +240,14 @@ export type DocumentLine = {
     uom_symbol: string;
     qty_base: string;
     base_uom_symbol: string;
+    direction: 'gain' | 'loss' | null;
+    from_location_id: number | null;
+    to_location_id: number | null;
+    lot_id: number | null;
     lot_no: string | null;
     expiry_date: string | null;
+    serial_no: string | null;
+    /** Raw editable value, per line unit; null without inventory.costs.view. */
     unit_cost: Display;
     amount: Display;
 };
@@ -254,6 +263,7 @@ export type StockDocument = {
     reason_code_id: number | null;
     from_location_id: number | null;
     to_location_id: number | null;
+    notes?: string | null;
     created_by_name: string;
     created_at: string;
     reversal_of: { id: number; number: string } | null;
@@ -279,10 +289,22 @@ export type DocumentShow = {
     options: {
         items: DocumentItemOption[];
         locations: { id: number; label: string; type: string }[];
-        reasonCodes: { id: number; code?: string; name: string }[];
+        reasonCodes: {
+            id: number;
+            code?: string;
+            name: string;
+            affects?: string;
+        }[];
+        lots: {
+            id: number;
+            item_id: number;
+            lot_no: string;
+            expiry_date: string | null;
+            status: string;
+        }[];
     };
     journalPreview: { debit: string; credit: string; amount: string } | null;
-    checks: { ok: boolean; message: string }[];
+    checks: { ok: boolean; message: string; warning?: boolean }[];
     activity: { at: string; user: string; description: string }[];
     can: {
         update: boolean;

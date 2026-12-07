@@ -28,6 +28,16 @@ import type {
     StockRow,
 } from '@/types/inventory';
 
+const stockStatusLabels: Record<string, string> = {
+    available: 'Available',
+    on_hold: 'On hold',
+    partly_on_hold: 'Partly on hold',
+    quarantine: 'Quarantine',
+    blocked: 'Blocked',
+    rejected: 'Rejected',
+    expired: 'Expired',
+};
+
 export default function StockIndex({
     filters,
     views,
@@ -107,7 +117,11 @@ export default function StockIndex({
                             <SelectBox
                                 label="Warehouse"
                                 className="h-10"
-                                value={filters.warehouse || 'all'}
+                                value={
+                                    filters.warehouse
+                                        ? String(filters.warehouse)
+                                        : 'all'
+                                }
                                 options={[
                                     { value: 'all', label: 'All warehouses' },
                                     ...warehouses.map((warehouse) => ({
@@ -180,20 +194,24 @@ export default function StockIndex({
                                                 {row.expiry ?? '—'}
                                             </TableCell>
                                             <TableCell>
-                                                {row.status ?? '—'}
+                                                {row.status
+                                                    ? (stockStatusLabels[
+                                                          row.status
+                                                      ] ?? row.status)
+                                                    : '—'}
                                             </TableCell>
                                         </>
                                     )}
                                     <TableCell className={numCell}>
-                                        {qty(row.on_hand)}
+                                        {qty(row.on_hand)} {row.uom}
                                     </TableCell>
                                     <TableCell className={numCell}>
-                                        {qty(row.reserved)}
+                                        {qty(row.reserved)} {row.uom}
                                     </TableCell>
                                     <TableCell
                                         className={numCell + ' font-semibold'}
                                     >
-                                        {qty(row.available)}
+                                        {qty(row.available)} {row.uom}
                                     </TableCell>
                                     {costs && (
                                         <TableCell className={numCell}>

@@ -1,4 +1,4 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import type { ReactNode, SubmitEvent } from 'react';
 import {
@@ -165,6 +165,8 @@ export default function ItemShowPage({
         barcode: item?.barcode ?? '',
     });
     const errors = form.errors as Record<string, string | undefined>;
+    const archiveError = (usePage().props.errors as Record<string, string>)
+        .item;
     const data = form.data;
     const stockable = data.type === 'stockable';
     const lotsOn = hasFeature('lots');
@@ -297,6 +299,15 @@ export default function ItemShowPage({
                         </>
                     }
                 />
+
+                {archiveError && (
+                    <p
+                        role="alert"
+                        className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+                    >
+                        {archiveError}
+                    </p>
+                )}
 
                 <TabBar
                     label="Item sections"
