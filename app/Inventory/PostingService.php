@@ -12,6 +12,8 @@ use App\Inventory\Enums\LotStatus;
 use App\Inventory\Enums\PostingAction;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Enums\Tracking;
+use App\Inventory\Events\StockDocumentPosted;
+use App\Inventory\Events\StockDocumentReversed;
 use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\Exceptions\InsufficientStockException;
 use App\Inventory\Exceptions\PostingDateException;
@@ -48,6 +50,10 @@ use Illuminate\Support\Facades\DB;
  *
  * Every action runs in one transaction, is idempotent per key, and locks rows in a fixed order:
  * document → item_valuations (by item_id) → stock_balances (by item_id, location_id, lot_key).
+ *
+ * Domain events (StockDocumentPosted, StockDocumentReversed) are dispatched synchronously inside that same
+ * transaction once moves and journals are written, so listeners (e.g. Purchasing) update their own tables
+ * atomically with the post, and a listener exception rolls the post back.
  */
 class PostingService
 {
@@ -58,9 +64,13 @@ class PostingService
         private readonly AccountResolver $accounts,
         private readonly DocumentNumberer $numberer,
         private readonly LineRules $lineRules,
+        private readonly PurchaseOrderLink $purchaseOrderLink,
     ) {}
 
-    /** Post a draft that needs no approval. Two-step transfers stop in transit. */
+    /**
+     * Post a draft that needs no approval (e.g. a vendor return created by Purchasing). Two-step transfers stop
+     * in transit. Same key again → returns the earlier result and writes nothing.
+     */
     public function post(StockDocument $document, User $user, string $idempotencyKey): StockDocument
     {
         return $this->run(PostingAction::Post, $document, $user, $idempotencyKey);
@@ -184,6 +194,10 @@ class PostingService
             ? "Posted {$document->number}; the stock is in transit until it is received."
             : "Posted {$document->number}.");
 
+        if (! $twoStep) {
+            event(new StockDocumentPosted($document));
+        }
+
         return $document;
     }
 
@@ -228,6 +242,8 @@ class PostingService
 
         ActivityLogger::record('stock_document.received', $document, "Received {$document->number} from transit.");
 
+        event(new StockDocumentPosted($document));
+
         return $document;
     }
 
@@ -271,6 +287,7 @@ class PostingService
 
         $original->loadMissing('lines');
         $lineMap = [];
+        $linked = $this->purchaseOrderLink->enabled();
 
         foreach ($original->lines as $line) {
             $copy = new StockDocumentLine([
@@ -289,6 +306,11 @@ class PostingService
                 'notes' => $line->notes,
             ]);
             $copy->document_id = $reversal->id;
+
+            if ($linked) {
+                $copy->setAttribute(PurchaseOrderLink::COLUMN, $line->getAttribute(PurchaseOrderLink::COLUMN));
+            }
+
             $copy->save();
             $lineMap[$line->id] = $copy;
         }
@@ -320,6 +342,8 @@ class PostingService
         ActivityLogger::record('stock_document.reversed', $original, "Reversed {$original->number} with {$reversal->number}.", [
             'reversal_id' => $reversal->id,
         ]);
+
+        event(new StockDocumentReversed($reversal, $original));
 
         return $reversal;
     }
@@ -919,6 +943,12 @@ class PostingService
             return;
         }
 
+        if ($document->doc_type === DocumentType::VendorReturn) {
+            $this->vendorReturnJournal($document, $leg, $move, $amount, $postedAt);
+
+            return;
+        }
+
         if ($amount->isZero()) {
             return;
         }
@@ -937,6 +967,46 @@ class PostingService
 
         [$debit, $credit] = $leg->isInbound() ? [$inventory, $other] : [$other, $inventory];
         $this->writeJournal($document, $move, $debit, $credit, (string) $amount->toScale(4), $postedAt, "{$document->number} {$item->sku}");
+    }
+
+    /**
+     * Return to vendor: the stock leaves at its valuation cost (Cr Inventory), the supplier credits the original
+     * receipt cost (Dr GRNI at line unit cost × line qty; at the valuation cost when the line cost is blank) and
+     * the difference goes to purchase price variance (Dr PPV when the return cost is below valuation, a loss;
+     * else Cr PPV). Every entry is one balanced Dr/Cr pair linked to the document and move.
+     */
+    private function vendorReturnJournal(StockDocument $document, Leg $leg, StockMove $move, BigDecimal $amount, CarbonInterface $postedAt): void
+    {
+        $item = $leg->item;
+        $line = $leg->line;
+        $value = $amount->toScale(4, RoundingMode::HalfUp);
+        $returnCost = $value;
+
+        if ($line->unit_cost !== null) {
+            $lineCost = BigDecimal::of($line->unit_cost);
+
+            if ($lineCost->isNegative()) {
+                throw new StockRuleException('The unit cost cannot be negative.', "lines.{$this->lineIndex($line)}.unit_cost");
+            }
+
+            $returnCost = BigDecimal::of($line->qty)->multipliedBy($lineCost)->toScale(4, RoundingMode::HalfUp);
+        }
+
+        $inventory = $this->accounts->code($item, AccountRole::Inventory);
+        $grni = $this->accounts->code($item, AccountRole::Grni);
+        $ppv = $this->accounts->code($item, AccountRole::Ppv);
+        $matched = $returnCost->isLessThan($value) ? $returnCost : $value;
+        $variance = $returnCost->minus($value);
+
+        if ($matched->isPositive()) {
+            $this->writeJournal($document, $move, $grni, $inventory, (string) $matched, $postedAt, "{$document->number} {$item->sku}");
+        }
+
+        if ($variance->isNegative()) {
+            $this->writeJournal($document, $move, $ppv, $inventory, (string) $variance->abs(), $postedAt, "Price variance {$document->number} {$item->sku}");
+        } elseif ($variance->isPositive()) {
+            $this->writeJournal($document, $move, $grni, $ppv, (string) $variance, $postedAt, "Price variance {$document->number} {$item->sku}");
+        }
     }
 
     private function writeJournal(StockDocument $document, StockMove $move, string $debit, string $credit, string $amount, CarbonInterface $date, string $memo): void
