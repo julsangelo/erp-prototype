@@ -23,7 +23,7 @@ use App\Purchasing\PurchaseRequestService;
  */
 final class PurchasingRouteFixtures
 {
-    /** @return array<string, array{string, string}> route name => [method, permission key] */
+    /** @return array<string, array{string, string|list<string>}> route name => [method, permission key, or a list meaning any-of] */
     public static function matrix(): array
     {
         return [
@@ -49,7 +49,7 @@ final class PurchasingRouteFixtures
             'purchasing.requests.update' => ['put', 'purchasing.requests.create'],
             'purchasing.requests.submit' => ['post', 'purchasing.requests.create'],
             'purchasing.requests.cancel' => ['post', 'purchasing.requests.create'],
-            'purchasing.approvals.index' => ['get', 'purchasing.orders.approve'],
+            'purchasing.approvals.index' => ['get', ['purchasing.requests.approve', 'purchasing.orders.approve']],
             'purchasing.approvals.approve' => ['post', 'purchasing.orders.approve'],
             'purchasing.approvals.reject' => ['post', 'purchasing.orders.approve'],
             'purchasing.orders.index' => ['get', 'purchasing.orders.view'],

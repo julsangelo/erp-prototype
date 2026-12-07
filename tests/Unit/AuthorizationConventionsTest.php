@@ -57,6 +57,10 @@ class AuthorizationConventionsTest extends TestCase
             $code = (string) file_get_contents($path);
             preg_match_all('/(?:Gate::(?:allows|authorize|denies|forUser\([^)]*\)->allows)|hasPermission|can:)\(?[\'"]?([a-z_]+(?:\.[a-z_]+)+)/', $code, $matches);
 
+            preg_match_all('/Gate::any\(\[([^\]]*)\]/', $code, $any);
+            preg_match_all("/'([a-z_]+(?:\.[a-z_]+)+)'/", implode(' ', $any[1]), $anyKeys);
+            $matches[1] = [...$matches[1], ...$anyKeys[1]];
+
             $checks += count($matches[1]);
 
             foreach ($matches[1] as $key) {
@@ -73,7 +77,7 @@ class AuthorizationConventionsTest extends TestCase
     public function test_sidebar_items_use_catalogue_keys_and_known_features(): void
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2).'/resources/js/lib/navigation.ts');
-        preg_match_all("/permission: '([^']+)'/", $source, $permissions);
+        $permissions = [1 => $this->navigationPermissions($source)];
         preg_match_all("/feature: '([^']+)'/", $source, $features);
 
         $this->assertNotEmpty($permissions[1]);
@@ -84,7 +88,7 @@ class AuthorizationConventionsTest extends TestCase
     public function test_purchasing_sidebar_items_use_catalogue_keys_and_purchasing_features(): void
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2).'/resources/js/lib/purchasing-navigation.ts');
-        preg_match_all("/permission: '([^']+)'/", $source, $permissions);
+        $permissions = [1 => $this->navigationPermissions($source)];
         preg_match_all("/purchasingFeature: '([^']+)'/", $source, $features);
         preg_match_all("/(?<![A-Za-z])feature: '([^']+)'/", $source, $inventoryFeatures);
 
@@ -92,6 +96,15 @@ class AuthorizationConventionsTest extends TestCase
         $this->assertSame([], array_diff($permissions[1], array_keys(PermissionCatalogue::permissions())));
         $this->assertSame([], array_diff($features[1], array_map(fn ($case) => $case->value, PurchasingFeature::cases())));
         $this->assertSame([], array_diff($inventoryFeatures[1], array_map(fn ($case) => $case->value, Feature::cases())));
+    }
+
+    /** @return list<string> every key in `permission: 'x'` or `permission: ['x', 'y']` */
+    private function navigationPermissions(string $source): array
+    {
+        preg_match_all("/permission: (\[[^\]]*\]|'[^']+')/", $source, $found);
+        preg_match_all("/'([^']+)'/", implode(' ', $found[1]), $keys);
+
+        return $keys[1];
     }
 
     /** @return iterable<string, string> absolute path => path relative to the root */

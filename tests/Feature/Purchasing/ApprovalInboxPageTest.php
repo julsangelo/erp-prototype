@@ -4,6 +4,8 @@ namespace Tests\Feature\Purchasing;
 
 use App\Approvals\ApprovalService;
 use App\Models\ApprovalStep;
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -118,5 +120,29 @@ class ApprovalInboxPageTest extends TestCase
         [$step] = app(ApprovalService::class)->start($document);
 
         $this->actingAs(User::factory()->admin()->create())->post(route('purchasing.approvals.approve', $step))->assertNotFound();
+    }
+
+    public function test_a_role_with_only_requests_approve_opens_the_inbox_and_sees_request_steps_only(): void
+    {
+        $this->withoutVite();
+        $this->registerFakeApprovalDocuments();
+        $buyer = User::factory()->withRole('buyer')->create();
+        $order = $this->fakeDocument('250000', $buyer);
+        $request = $this->fakeDocument('1200', $buyer, ['document_type' => 'purchase_request']);
+        app(ApprovalService::class)->start($order);
+        app(ApprovalService::class)->start($request);
+        ApprovalStep::query()->update(['approver_role_id' => null]);
+
+        $role = Role::create(['key' => 'request_approver', 'name' => 'Request approver', 'is_system' => false]);
+        $role->permissions()->attach(Permission::query()->where('key', 'purchasing.requests.approve')->pluck('id')->all());
+        $approver = User::factory()->create(['role_id' => $role->id]);
+
+        $this->actingAs($approver)
+            ->get(route('purchasing.approvals.index'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('tabs.0.count', 1)
+                ->has('items', 1)
+                ->where('items.0.label', $request->approvalLabel()));
     }
 }
