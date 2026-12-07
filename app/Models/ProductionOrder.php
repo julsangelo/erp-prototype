@@ -50,6 +50,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Collection<int, ProductionOrderMaterial> $materials
  * @property-read Collection<int, ProductionOrderOperation> $operations
  * @property-read Collection<int, ProductionOutput> $outputs
+ * @property-read Collection<int, ProductionOrderVariance> $variances
  */
 class ProductionOrder extends Model
 {
@@ -115,6 +116,12 @@ class ProductionOrder extends Model
     public function operations(): HasMany
     {
         return $this->hasMany(ProductionOrderOperation::class)->orderBy('seq');
+    }
+
+    /** @return HasMany<ProductionOrderVariance, $this> */
+    public function variances(): HasMany
+    {
+        return $this->hasMany(ProductionOrderVariance::class);
     }
 
     /** @return HasMany<ProductionOutput, $this> */

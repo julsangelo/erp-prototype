@@ -13,6 +13,8 @@ declare module '@inertiajs/core' {
     export interface InertiaConfig {
         flashDataType: {
             message?: string;
+            /** URL of a file to download right away (journal export batch). */
+            download?: string;
             userAction?: UserActionFeedback;
         };
         sharedPageProps: {
