@@ -16,9 +16,11 @@ use App\Models\StockMove;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
+use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\ReceiptApprovalStatus;
 use App\Purchasing\PurchaseOrderService;
+use App\Purchasing\ReceiptApprovalService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Str;
@@ -205,6 +207,86 @@ class OverReceiptApprovalTest extends TestCase
 
         $response->assertSessionHasErrors('lines.0.qty');
         $this->assertStringContainsString('needs approval', (string) session('errors')->first('lines.0.qty'));
+    }
+
+    public function test_the_user_who_last_edited_the_draft_cannot_approve_it(): void
+    {
+        $document = $this->receive('110', post: true);
+        $step = $this->steps(ReceiptApproval::query()->sole())->sole();
+        StockDocument::query()->whereKey($document->id)->update(['updated_by' => $this->approver->id]);
+
+        $this->actingAs($this->approver)->post(route('purchasing.approvals.approve', $step))->assertForbidden();
+        $this->actingAs($this->approver)
+            ->get(route('purchasing.approvals.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('items', []));
+        $this->assertSame(ReceiptApprovalStatus::ForApproval, ReceiptApproval::query()->sole()->status);
+    }
+
+    public function test_a_cancelled_draft_drops_out_of_the_inbox_and_approving_it_cancels_the_request(): void
+    {
+        $document = $this->receive('110', post: true);
+        $approval = ReceiptApproval::query()->sole();
+        $step = $this->steps($approval)->sole();
+        StockDocument::query()->whereKey($document->id)->update(['status' => DocumentStatus::Cancelled->value]);
+
+        $this->actingAs($this->approver)
+            ->get(route('purchasing.approvals.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('items', []));
+
+        $this->actingAs($this->approver)
+            ->post(route('purchasing.approvals.approve', $step))
+            ->assertSessionHasErrors('approval');
+
+        $this->assertSame(ReceiptApprovalStatus::Cancelled, $approval->refresh()->status);
+        $this->assertSame(ApprovalStepStatus::Skipped, $step->refresh()->status);
+    }
+
+    public function test_a_draft_that_went_over_the_tolerance_after_it_was_created_can_be_sent_for_approval(): void
+    {
+        $manager = User::factory()->withRole('inventory_manager')->create();
+        $settings = InventorySetting::current();
+        $settings->over_receipt_tolerance_pct = '20';
+        $settings->save();
+        $document = $this->receive('110', post: false);
+        $this->assertSame(0, ReceiptApproval::query()->count());
+
+        $url = route('purchasing.orders.receipts.request-approval', [$this->order, $document]);
+        $this->actingAs($manager)->post($url)->assertSessionHasErrors('document');
+
+        $settings->over_receipt_tolerance_pct = '5';
+        $settings->save();
+
+        $this->actingAs($manager)
+            ->get(route('purchasing.orders.show', $this->order))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('receiving.receipts.0.can_request_approval', true));
+
+        $this->actingAs($manager)->post($url)->assertSessionHasNoErrors();
+        $approval = ReceiptApproval::query()->sole();
+        $this->assertSame(ReceiptApprovalStatus::ForApproval, $approval->status);
+        $this->assertSame($document->id, $approval->stock_document_id);
+        $this->assertCount(1, $this->steps($approval));
+
+        // Already waiting: no second request, and the button is gone.
+        $this->actingAs($manager)->post($url)->assertSessionHasErrors('document');
+        $this->assertSame(1, ReceiptApproval::query()->count());
+        $this->actingAs($manager)
+            ->get(route('purchasing.orders.show', $this->order))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('receiving.receipts.0.can_request_approval', false));
+
+        // A cancelled receipt cannot be sent.
+        StockDocument::query()->whereKey($document->id)->update(['status' => DocumentStatus::Cancelled->value]);
+        $this->actingAs($manager)->post($url)->assertSessionHasErrors('document');
+    }
+
+    public function test_the_hint_for_an_unrequested_draft_points_to_request_approval(): void
+    {
+        $document = $this->receive('110', post: false);
+        ReceiptApproval::query()->delete();
+
+        $hint = app(ReceiptApprovalService::class)->hint($document, $this->order);
+
+        $this->assertStringContainsString('Request approval', $hint);
+        $this->assertStringNotContainsString('Receive goods', $hint);
     }
 
     private function approve(StockDocument $document): void

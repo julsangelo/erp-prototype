@@ -81,6 +81,7 @@ final class PurchasingRouteFixtures
             'purchasing.orders.send' => ['post', 'purchasing.orders.send'],
             'purchasing.orders.receive.create' => ['get', 'inventory.documents.create'],
             'purchasing.orders.receive.store' => ['post', 'inventory.documents.create'],
+            'purchasing.orders.receipts.request-approval' => ['post', 'inventory.documents.create'],
             'purchasing.orders.deliveries.store' => ['post', 'inventory.documents.create'],
             'purchasing.orders.acceptances.store' => ['post', 'inventory.documents.create'],
             'purchasing.orders.close' => ['post', 'purchasing.orders.create'],
@@ -126,6 +127,7 @@ final class PurchasingRouteFixtures
             'purchasing.orders.show', 'purchasing.orders.edit', 'purchasing.orders.update', 'purchasing.orders.submit', 'purchasing.orders.cancel' => route($name, self::order(PurchaseOrderStatus::Draft)),
             'purchasing.orders.send' => route($name, self::order(PurchaseOrderStatus::Approved)),
             'purchasing.orders.amend' => route($name, self::order(PurchaseOrderStatus::Sent)),
+            'purchasing.orders.receipts.request-approval' => self::receiptApprovalUrl(),
             'purchasing.orders.receive.create', 'purchasing.orders.receive.store', 'purchasing.orders.deliveries.store',
             'purchasing.orders.acceptances.store', 'purchasing.orders.close' => route($name, self::receivingOrder()),
             'purchasing.invoices.show', 'purchasing.invoices.edit', 'purchasing.invoices.update', 'purchasing.invoices.match', 'purchasing.invoices.cancel' => route($name, self::invoice('draft')),
@@ -309,6 +311,28 @@ final class PurchasingRouteFixtures
         $order->save();
 
         return self::$receivingOrder = $order;
+    }
+
+    /** Request-approval URL of a draft goods receipt that was edited above the tolerance. */
+    private static function receiptApprovalUrl(): string
+    {
+        app(InventoryBootstrapper::class)->ensureForCompany(Company::current());
+        $order = self::receivingOrder();
+        $document = app(ReceivingService::class)->receiveGoods($order, User::factory()->withRole('warehouse_clerk')->create(), [
+            'posting_date' => now()->toDateString(),
+            'lines' => [[
+                'row' => 0,
+                'purchase_order_line_id' => (int) self::receivingLine(LineType::Stock)->id,
+                'qty' => '1',
+                'uom_id' => self::item()->base_uom_id,
+                'to_location_id' => (int) Location::query()->where('code', 'MAIN/RCV')->value('id'),
+            ]],
+        ], null);
+
+        // Saved within the tolerance, then edited above it: no request exists yet.
+        StockDocumentLine::query()->where('document_id', $document->id)->update(['qty' => '50', 'qty_base' => '50']);
+
+        return route('purchasing.orders.receipts.request-approval', [$order, $document]);
     }
 
     private static ?PurchaseOrder $returnOrder = null;

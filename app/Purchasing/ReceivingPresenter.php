@@ -33,6 +33,7 @@ class ReceivingPresenter
     public function __construct(
         private readonly PurchaseOrderProgress $progress,
         private readonly ReceiptPricing $pricing,
+        private readonly ReceiptApprovalService $receiptApprovals,
     ) {}
 
     /** Why the receive-goods screen cannot open for this order, or null when it can. */
@@ -216,6 +217,8 @@ class ReceivingPresenter
             $overReceipts[$approval->stock_document_id] = $approval->status->value;
         }
 
+        $canRequest = Gate::allows('inventory.documents.create');
+
         return array_values(StockDocument::query()
             ->withCount('lines')
             ->where('source_type', $order->getMorphClass())
@@ -228,6 +231,8 @@ class ReceivingPresenter
                 'id' => $document->id,
                 'number' => $document->number,
                 'over_receipt' => $overReceipts[$document->id] ?? null,
+                // A draft that went over the tolerance after it was created and has no live request yet.
+                'can_request_approval' => $canRequest && $this->receiptApprovals->canRequest($document, $order),
                 'status' => $document->status->value,
                 'status_label' => $document->status->label(),
                 'posting_date' => $document->posting_date->toDateString(),

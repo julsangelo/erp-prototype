@@ -307,6 +307,7 @@ export type PurchaseOrderReceiving = {
         line_count: number;
         is_reversal: boolean;
         reversed: boolean;
+        can_request_approval: boolean;
         over_receipt:
             | 'for_approval'
             | 'approved'

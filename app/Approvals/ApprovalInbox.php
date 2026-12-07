@@ -54,7 +54,7 @@ class ApprovalInbox
             foreach ($group as $step) {
                 $document = $documents[$step->document_id] ?? null;
 
-                if ($document === null || $document->approvalRevision() !== $step->revision) {
+                if ($document === null || $document->approvalRevision() !== $step->revision || ($document instanceof CanBecomeStale && $document->approvalIsStale())) {
                     continue;
                 }
 

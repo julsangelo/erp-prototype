@@ -46,6 +46,7 @@ import {
     show as invoiceShow,
 } from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
+import { requestApproval as requestReceiptApproval } from '@/routes/purchasing/orders/receipts';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import {
     create as returnCreate,
@@ -721,6 +722,24 @@ export default function PurchaseOrderShow({
                                                 ]}
                                         </StatusBadge>
                                     )}
+                                {receipt.can_request_approval && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy}
+                                        onClick={() =>
+                                            act(
+                                                requestReceiptApproval({
+                                                    order: order.id,
+                                                    document: receipt.id,
+                                                }),
+                                            )
+                                        }
+                                    >
+                                        Request approval
+                                    </Button>
+                                )}
                                 <span className="text-muted-foreground">
                                     {receipt.is_reversal
                                         ? 'reversal'

@@ -178,6 +178,8 @@ class ApprovalService
      */
     public function approve(Approvable $document, User $user, ?string $comment = null, ?ApprovalStep $expected = null): ApprovalStep
     {
+        $this->refuseIfStale($document);
+
         return DB::transaction(function () use ($document, $user, $comment, $expected): ApprovalStep {
             $step = $this->waitingStep($document, $expected);
             $this->authorize($user, $step, $document);
@@ -222,6 +224,8 @@ class ApprovalService
             throw ValidationException::withMessages(['comment' => 'Give a reason for rejecting.']);
         }
 
+        $this->refuseIfStale($document);
+
         return DB::transaction(function () use ($document, $user, $comment, $expected): ApprovalStep {
             $step = $this->waitingStep($document, $expected);
             $this->authorize($user, $step, $document);
@@ -262,6 +266,29 @@ class ApprovalService
             ->with(['approverRole:id,name', 'approver:id,name'])
             ->orderBy('step')
             ->get();
+    }
+
+    /**
+     * A stale document (its subject changed outside the engine) is cancelled and its open steps skipped, in a
+     * transaction of its own so the cancellation survives the refusal.
+     *
+     * @throws ValidationException always when the document is stale
+     */
+    private function refuseIfStale(Approvable $document): void
+    {
+        if (! $document instanceof CanBecomeStale || ! $document->approvalIsStale()) {
+            return;
+        }
+
+        DB::transaction(function () use ($document): void {
+            $this->documentQuery($document, anyRevision: true)
+                ->whereIn('status', [ApprovalStepStatus::Waiting, ApprovalStepStatus::Pending])
+                ->update(['status' => ApprovalStepStatus::Skipped->value, 'updated_at' => now()]);
+
+            $document->onApprovalStale();
+        });
+
+        throw ValidationException::withMessages(['approval' => "{$document->approvalLabel()} no longer needs approval, so the request was cancelled."]);
     }
 
     private function waitingStep(Approvable $document, ?ApprovalStep $expected): ApprovalStep

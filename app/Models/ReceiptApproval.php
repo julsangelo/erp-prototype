@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Approvals\Approvable;
+use App\Approvals\CanBecomeStale;
+use App\Inventory\Enums\DocumentStatus;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ReceiptApprovalStatus;
 use App\Purchasing\ReceiptApprovalService;
@@ -30,7 +32,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read PurchaseOrder|null $order
  * @property-read StockDocument|null $stockDocument
  */
-class ReceiptApproval extends Model implements Approvable
+class ReceiptApproval extends Model implements Approvable, CanBecomeStale
 {
     protected $attributes = [
         'status' => 'for_approval',
@@ -62,13 +64,27 @@ class ReceiptApproval extends Model implements Approvable
         return $this->order?->department_id;
     }
 
-    /** @return list<int> the requester, the submitter and whoever created the receipt draft */
+    /** @return list<int> the requester, the submitter and whoever created, last edited or submitted the receipt draft */
     public function approvalBlockedUserIds(): array
     {
+        $document = $this->stockDocument;
+
         return array_values(array_unique(array_filter(
-            [$this->requested_by, $this->submitted_by, $this->stockDocument?->created_by],
+            [$this->requested_by, $this->submitted_by, $document?->created_by, $document?->updated_by, $document?->submitted_by],
             fn (?int $id): bool => $id !== null,
         )));
+    }
+
+    /** A waiting request whose receipt was cancelled or posted (Inventory does not tell approvals about it). */
+    public function approvalIsStale(): bool
+    {
+        return $this->status === ReceiptApprovalStatus::ForApproval
+            && $this->stockDocument?->status !== DocumentStatus::Draft;
+    }
+
+    public function onApprovalStale(): void
+    {
+        app(ReceiptApprovalService::class)->cancelStale($this);
     }
 
     public function approvalLabel(): string
