@@ -50,7 +50,7 @@ class MovementController extends Controller
 
         return Inertia::render('inventory/movements/index', [
             'filters' => $filters,
-            'types' => array_map(fn (DocumentType $type): array => ['value' => $type->value, 'label' => $type->label()], [...DocumentType::manual(), DocumentType::OpeningBalance]),
+            'types' => array_map(fn (DocumentType $type): array => ['value' => $type->value, 'label' => $type->label()], DocumentType::listed()),
             'moves' => $moves->through(fn (StockMove $move): array => [
                 'id' => $move->id,
                 'posted_at' => $move->posted_at->toDateString(),

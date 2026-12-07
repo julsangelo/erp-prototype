@@ -16,6 +16,7 @@ enum DocumentType: string
     case ProductionReturn = 'production_return';
     case ProductionOutput = 'production_output';
     case CountAdjustment = 'count_adjustment';
+    case VendorReturn = 'vendor_return';
 
     public function label(): string
     {
@@ -30,6 +31,7 @@ enum DocumentType: string
             self::ProductionReturn => 'Return from production',
             self::ProductionOutput => 'Production output',
             self::CountAdjustment => 'Count adjustment',
+            self::VendorReturn => 'Return to vendor',
         };
     }
 
@@ -46,6 +48,7 @@ enum DocumentType: string
             self::ProductionReturn => 'PR',
             self::ProductionOutput => 'PO',
             self::CountAdjustment => 'CA',
+            self::VendorReturn => 'RV',
         };
     }
 
@@ -57,6 +60,17 @@ enum DocumentType: string
     public static function manual(): array
     {
         return [self::Receipt, self::Delivery, self::Transfer, self::Adjustment, self::Scrap];
+    }
+
+    /**
+     * Types shown in list filters (documents, movements): the manual types plus those other flows create.
+     * Vendor returns are created by Purchasing only, never on the Inventory create screen.
+     *
+     * @return list<self>
+     */
+    public static function listed(): array
+    {
+        return [...self::manual(), self::OpeningBalance, self::VendorReturn];
     }
 
     public function needsApproval(InventorySetting $settings): bool
@@ -93,6 +107,7 @@ enum DocumentType: string
     {
         return match ($this) {
             self::Delivery => LocationType::Customer,
+            self::VendorReturn => LocationType::Supplier,
             self::Scrap => LocationType::Scrap,
             self::ProductionIssue => LocationType::Production,
             default => null,
@@ -106,7 +121,7 @@ enum DocumentType: string
 
     /**
      * Outbound moves of these types need AVAILABLE stock (released lots outside quarantine locations).
-     * Transfers, scrap and loss adjustments may move quarantined stock.
+     * Transfers, scrap, loss adjustments and vendor returns may move quarantined stock.
      */
     public function requiresReleasedStock(): bool
     {
@@ -127,5 +142,14 @@ enum DocumentType: string
     public function takesUnitCost(): bool
     {
         return in_array($this, [self::Receipt, self::Adjustment, self::OpeningBalance, self::ProductionOutput, self::CountAdjustment], true);
+    }
+
+    /**
+     * Lines of these types keep the unit cost entered on them: inbound cost (takesUnitCost) or, for a vendor
+     * return, the original receipt cost the supplier credits (GRNI side; the stock itself leaves at average).
+     */
+    public function recordsLineCost(): bool
+    {
+        return $this->takesUnitCost() || $this === self::VendorReturn;
     }
 }
