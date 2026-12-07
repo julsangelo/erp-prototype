@@ -30,6 +30,7 @@ class ActivityLogController extends Controller
         'role' => 'Roles',
         'inventory' => 'Inventory settings',
         'item' => 'Items',
+        'item_family' => 'Item families',
         'stock_document' => 'Stock documents',
         'stock_count' => 'Stock counts',
         'production_order' => 'Production',

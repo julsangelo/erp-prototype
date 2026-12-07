@@ -7,6 +7,7 @@ use App\Http\Controllers\Inventory\ApprovalController;
 use App\Http\Controllers\Inventory\InventorySettingsController;
 use App\Http\Controllers\Inventory\ItemCategoryController;
 use App\Http\Controllers\Inventory\ItemController;
+use App\Http\Controllers\Inventory\ItemFamilyController;
 use App\Http\Controllers\Inventory\LocationController;
 use App\Http\Controllers\Inventory\LotController;
 use App\Http\Controllers\Inventory\MovementController;
@@ -110,6 +111,17 @@ Route::middleware('auth')->group(function (): void {
     Route::get('reports/bir-inventory-list/export', [ReportController::class, 'birExport'])->name('inventory.reports.bir-export');
     Route::get('reports/inventory-book', [ReportController::class, 'book'])->name('inventory.reports.book');
     Route::get('reports/inventory-book/export', [ReportController::class, 'bookExport'])->name('inventory.reports.book-export');
+
+    // Phase 4C - variant families. Every route answers 404 while the feature is off; controllers check the keys.
+    Route::middleware('feature:variants')->prefix('inventory/families')->name('inventory.families.')->group(function (): void {
+        Route::get('/', [ItemFamilyController::class, 'index'])->name('index');
+        Route::post('/', [ItemFamilyController::class, 'store'])->name('store');
+        Route::get('{family}', [ItemFamilyController::class, 'show'])->name('show');
+        Route::put('{family}', [ItemFamilyController::class, 'update'])->name('update');
+        Route::post('{family}/attributes', [ItemFamilyController::class, 'storeAttribute'])->name('attributes.store');
+        Route::post('{family}/attributes/{attribute}/values', [ItemFamilyController::class, 'storeValue'])->name('attributes.values.store');
+        Route::post('{family}/variants', [ItemFamilyController::class, 'storeVariants'])->name('variants.store');
+    });
 
     // Phase 3 – manufacturing. Every route answers 404 while the feature is off; controllers check the keys.
     Route::middleware('feature:manufacturing')->prefix('manufacturing')->name('manufacturing.')->group(function (): void {

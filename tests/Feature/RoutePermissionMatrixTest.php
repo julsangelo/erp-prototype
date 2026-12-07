@@ -9,6 +9,7 @@ use App\Inventory\Enums\Feature;
 use App\Inventory\InventoryBootstrapper;
 use App\Inventory\OpeningBalanceImporter;
 use App\Inventory\StockCountService;
+use App\Inventory\Variants\ItemFamilyService;
 use App\Manufacturing\BomService;
 use App\Manufacturing\ProductionOrderService;
 use App\Models\Bom;
@@ -16,6 +17,7 @@ use App\Models\Company;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
+use App\Models\ItemFamily;
 use App\Models\ItemUomConversion;
 use App\Models\Location;
 use App\Models\Lot;
@@ -137,6 +139,13 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.opening-balances.show' => ['get', 'inventory.settings.manage'],
             'inventory.opening-balances.errors' => ['get', 'inventory.settings.manage'],
             'inventory.opening-balances.post' => ['post', 'inventory.settings.manage'],
+            'inventory.families.index' => ['get', 'inventory.items.view'],
+            'inventory.families.show' => ['get', 'inventory.items.view'],
+            'inventory.families.store' => ['post', 'inventory.items.manage'],
+            'inventory.families.update' => ['put', 'inventory.items.manage'],
+            'inventory.families.attributes.store' => ['post', 'inventory.items.manage'],
+            'inventory.families.attributes.values.store' => ['post', 'inventory.items.manage'],
+            'inventory.families.variants.store' => ['post', 'inventory.items.manage'],
             'manufacturing.boms.index' => ['get', 'manufacturing.view'],
             'manufacturing.boms.show' => ['get', 'manufacturing.view'],
             'manufacturing.boms.create' => ['get', 'manufacturing.bom.manage'],
@@ -232,7 +241,7 @@ class RoutePermissionMatrixTest extends TestCase
 
         $response = $this->send($method, $this->url($name, $user), $this->payload($name));
 
-        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || $this->isPhaseTwo($name) || str_starts_with($name, 'manufacturing.')) {
+        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || str_starts_with($name, 'inventory.families.') || $this->isPhaseTwo($name) || str_starts_with($name, 'manufacturing.')) {
             // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
             $this->assertNotSame(403, $response->getStatusCode());
             $method === 'get' && $response->assertOk();
@@ -280,6 +289,10 @@ class RoutePermissionMatrixTest extends TestCase
 
     private function url(string $name, ?User $actor = null): string
     {
+        if (str_starts_with($name, 'inventory.families.')) {
+            return $this->familyUrl($name);
+        }
+
         if (str_starts_with($name, 'inventory.items.') && in_array($name, ['inventory.items.show', 'inventory.items.update', 'inventory.items.archive'], true)) {
             return route($name, $this->inventoryFixtures()['item']);
         }
@@ -351,6 +364,11 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
             'inventory.documents.update' => $this->documentPayload(),
             'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
+            'inventory.families.store' => ['code' => 'MTX-NEW', 'name' => 'Matrix family', 'item_class' => 'finished_good', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'removal_strategy' => 'fifo'],
+            'inventory.families.update' => ['code' => 'MTX-FAM', 'name' => 'Renamed family', 'item_class' => 'finished_good', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'removal_strategy' => 'fifo', 'status' => 'active'],
+            'inventory.families.attributes.store' => ['name' => 'Colour'],
+            'inventory.families.attributes.values.store' => ['value' => 'Large'],
+            'inventory.families.variants.store' => ['combinations' => [[$this->familyFixture()->itemAttributes()->firstOrFail()->values()->firstOrFail()->id]]],
             'inventory.counts.store' => ['name' => 'Matrix count', 'count_type' => 'cycle', 'warehouse_id' => $this->inventoryFixtures()['location']->warehouse_id],
             'inventory.counts.save', 'inventory.counts.submit' => ['lines' => []],
             'inventory.counts.approve' => ['idempotency_key' => 'matrix-count-key'],
@@ -434,6 +452,36 @@ class RoutePermissionMatrixTest extends TestCase
             'posting_date' => now()->toDateString(),
             'lines' => [['item_id' => $fixtures['item']->id, 'qty' => '1', 'uom_id' => $fixtures['item']->base_uom_id, 'direction' => 'gain', 'to_location_id' => $fixtures['location']->id]],
         ];
+    }
+
+    private ?ItemFamily $family = null;
+
+    private function familyFixture(): ItemFamily
+    {
+        if ($this->family === null) {
+            $this->inventoryFixtures();
+            $settings = InventorySetting::current();
+            $settings->features = [...$settings->featureMap(), Feature::Variants->value => true];
+            $settings->save();
+            $this->family = ItemFamily::factory()->create(['code' => 'MTX-FAM', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id]);
+            $user = User::factory()->create();
+            $service = app(ItemFamilyService::class);
+            $size = $service->addAttribute($user, $this->family, 'Size');
+            $service->addValue($user, $this->family, $size, 'Small');
+        }
+
+        return $this->family;
+    }
+
+    private function familyUrl(string $name): string
+    {
+        $family = $this->familyFixture();
+
+        return match ($name) {
+            'inventory.families.index', 'inventory.families.store' => route($name),
+            'inventory.families.attributes.values.store' => route($name, [$family, $family->itemAttributes()->firstOrFail()]),
+            default => route($name, $family),
+        };
     }
 
     private function isPhaseTwo(string $name): bool

@@ -52,6 +52,7 @@ class ItemController extends Controller
         $search = $this->searchScope($filters['search']);
         $items = Item::query()
             ->with(['category:id,name', 'baseUom:id,symbol,rounding_precision'])
+            ->when($this->variantsOn(), fn (Builder $query) => $query->with(['family:id,code,name', 'attributeValues.itemAttribute']))
             ->tap($search)
             ->when($filters['class'] !== '', fn (Builder $query) => $query->where('item_class', $filters['class']))
             ->orderBy('sku')
@@ -85,6 +86,7 @@ class ItemController extends Controller
             'reorderRule' => null,
             'stockCard' => null,
             'bom' => null,
+            'family' => null,
         ]);
     }
 
@@ -148,7 +150,30 @@ class ItemController extends Controller
             ],
             'stockCard' => $this->stockCard($item, $totals['on_hand'], $precision, $costs),
             'bom' => $this->bomSummary($item),
+            'family' => $this->familySummary($item),
         ]);
+    }
+
+    private function variantsOn(): bool
+    {
+        return InventorySetting::current()->enabled(Feature::Variants);
+    }
+
+    /** @return array{id: int, code: string, name: string, variant_label: string|null}|null */
+    private function familySummary(Item $item): ?array
+    {
+        if ($item->family_id === null || ! $this->variantsOn()) {
+            return null;
+        }
+
+        $item->load(['family:id,code,name', 'attributeValues.itemAttribute']);
+
+        return $item->family === null ? null : [
+            'id' => $item->family->id,
+            'code' => $item->family->code,
+            'name' => $item->family->name,
+            'variant_label' => $item->variantLabel(),
+        ];
     }
 
     /**
@@ -261,7 +286,7 @@ class ItemController extends Controller
 
     /**
      * @param  array{on_hand: BigDecimal, reserved: BigDecimal, available: BigDecimal, value: BigDecimal}  $figures
-     * @return array<string, int|string|null>
+     * @return array<string, mixed>
      */
     private function listRow(Item $item, array $figures): array
     {
@@ -279,6 +304,8 @@ class ItemController extends Controller
             'on_hand' => Format::qty($figures['on_hand'], $precision),
             'available' => Format::qty($figures['available'], $precision),
             'status' => $item->status->value,
+            'family' => $this->variantsOn() && $item->family !== null ? ['id' => $item->family->id, 'name' => $item->family->name] : null,
+            'variant_label' => $this->variantsOn() ? $item->variantLabel() : null,
         ];
     }
 
