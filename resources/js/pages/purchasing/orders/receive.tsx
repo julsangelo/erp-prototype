@@ -364,7 +364,7 @@ export default function ReceiveGoods({
                                                       line.unit
                                                     : ''}
                                             </TableCell>
-                                            <TableCell className="w-28 align-top">
+                                            <TableCell className="min-w-28 align-top">
                                                 <Input
                                                     inputMode="decimal"
                                                     aria-label={
@@ -398,7 +398,7 @@ export default function ReceiveGoods({
                                                         </p>
                                                     )}
                                             </TableCell>
-                                            <TableCell className="w-28 align-top">
+                                            <TableCell className="min-w-28 align-top">
                                                 <SelectBox
                                                     label={'Unit' + rowLabel}
                                                     value={row.uom_id}
@@ -447,7 +447,7 @@ export default function ReceiveGoods({
                                                     )}
                                                 />
                                             </TableCell>
-                                            <TableCell className="w-40 align-top">
+                                            <TableCell className="min-w-40 align-top">
                                                 {line.tracking === 'none' ? (
                                                     <span className="text-sm text-muted-foreground">
                                                         Not tracked
@@ -518,7 +518,7 @@ export default function ReceiveGoods({
                                                     </>
                                                 )}
                                             </TableCell>
-                                            <TableCell className="w-40 align-top">
+                                            <TableCell className="min-w-40 align-top">
                                                 {line.tracking === 'lot' &&
                                                 line.has_expiry ? (
                                                     <>
