@@ -26,6 +26,7 @@ class ApprovalInboxPageTest extends TestCase
                 ->component('purchasing/approvals/index')
                 ->where('tabs', [
                     ['value' => 'all', 'label' => 'All', 'count' => 0],
+                    ['value' => 'purchase_request', 'label' => 'Purchase requests', 'count' => 0],
                     ['value' => 'purchase_order', 'label' => 'Purchase orders', 'count' => 0],
                 ])
                 ->where('items', [])

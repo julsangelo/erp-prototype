@@ -75,7 +75,7 @@ class PurchasingSettingsTest extends TestCase
             $this->assertTrue(Role::forKey($key)->is_system);
         }
 
-        $this->assertSame(['inventory.items.view', 'purchasing.requests.create', 'purchasing.orders.view', 'purchasing.orders.create', 'purchasing.orders.send', 'purchasing.rfq.manage', 'purchasing.agreements.manage', 'purchasing.suppliers.manage', 'purchasing.prices.view', 'purchasing.returns.manage'], $roles['buyer']['permissions']);
+        $this->assertSame(['inventory.items.view', 'purchasing.requests.create', 'purchasing.orders.view', 'purchasing.orders.create', 'purchasing.orders.send', 'purchasing.rfq.manage', 'purchasing.agreements.manage', 'purchasing.suppliers.manage', 'purchasing.prices.view', 'purchasing.returns.manage', 'purchasing.requests.view'], $roles['buyer']['permissions']);
         $this->assertContains('purchasing.match.override', $roles['finance']['permissions']);
         $this->assertNotContains('purchasing.requests.approve', $roles['finance']['permissions']);
         $this->assertContains('purchasing.settings.manage', $roles['admin']['permissions']);

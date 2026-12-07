@@ -4,8 +4,10 @@ use App\Http\Controllers\Purchasing\ApprovalController;
 use App\Http\Controllers\Purchasing\ApprovalRuleController;
 use App\Http\Controllers\Purchasing\DepartmentController;
 use App\Http\Controllers\Purchasing\PurchaseOrderController;
+use App\Http\Controllers\Purchasing\PurchaseRequestController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
 use App\Http\Controllers\Purchasing\SupplierController;
+use App\Http\Controllers\Purchasing\SupplierPriceController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -38,3 +40,13 @@ Route::resource('purchasing/orders', PurchaseOrderController::class)
     ->except('destroy')
     ->names('purchasing.orders')
     ->parameters(['orders' => 'order']);
+Route::post('purchasing/suppliers/{supplier}/prices', [SupplierPriceController::class, 'store'])->name('purchasing.suppliers.prices.store');
+Route::put('purchasing/supplier-prices/{price}', [SupplierPriceController::class, 'update'])->name('purchasing.supplier-prices.update');
+Route::post('purchasing/supplier-prices/{price}/archive', [SupplierPriceController::class, 'archive'])->name('purchasing.supplier-prices.archive');
+
+Route::post('purchasing/requests/{purchaseRequest}/submit', [PurchaseRequestController::class, 'submit'])->name('purchasing.requests.submit');
+Route::post('purchasing/requests/{purchaseRequest}/cancel', [PurchaseRequestController::class, 'cancel'])->name('purchasing.requests.cancel');
+Route::resource('purchasing/requests', PurchaseRequestController::class)
+    ->only(['index', 'create', 'store', 'show', 'update'])
+    ->names('purchasing.requests')
+    ->parameters(['requests' => 'purchaseRequest']);

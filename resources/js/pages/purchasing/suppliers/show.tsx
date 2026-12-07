@@ -17,6 +17,8 @@ import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
 import { archive, edit, index } from '@/routes/purchasing/suppliers';
 import { peso } from '../format';
+import PriceList from './price-list';
+import type { PriceOptions, PriceRow } from './price-list';
 
 type Supplier = {
     id: number;
@@ -57,7 +59,15 @@ type Supplier = {
     };
 };
 
-export default function SupplierShow({ supplier }: { supplier: Supplier }) {
+export default function SupplierShow({
+    supplier,
+    prices,
+    priceOptions,
+}: {
+    supplier: Supplier;
+    prices: PriceRow[] | null;
+    priceOptions: PriceOptions | null;
+}) {
     const can = useCan();
     const { purchasing } = usePage().props;
     const [confirming, setConfirming] = useState(false);
@@ -239,21 +249,12 @@ export default function SupplierShow({ supplier }: { supplier: Supplier }) {
                 </InfoCard>
             )}
 
-            {/* Price list (P1b): supplier_prices table, Add price, lowest valid price for the quantity wins. */}
-            {purchasing?.features.supplier_price_lists && (
-                <section
-                    aria-labelledby="price-list"
-                    className="grid gap-2 rounded-lg border border-dashed border-border p-4"
-                >
-                    <h2 id="price-list" className="text-[15px] font-semibold">
-                        Price list
-                    </h2>
-                    <p className="text-sm text-muted-foreground">
-                        Price lists fill the PO unit price. The lowest valid
-                        price for the quantity wins; an agreement beats the
-                        list. Prices arrive with purchase orders.
-                    </p>
-                </section>
+            {purchasing?.features.supplier_price_lists && prices !== null && (
+                <PriceList
+                    supplierId={supplier.id}
+                    prices={prices}
+                    options={priceOptions}
+                />
             )}
         </AppLayout>
     );
