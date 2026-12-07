@@ -3,6 +3,7 @@ import { index as approvals } from '@/routes/purchasing/approvals';
 import { index as debitMemos } from '@/routes/purchasing/debit-memos';
 import { index as exceptions } from '@/routes/purchasing/exceptions';
 import { index as invoices } from '@/routes/purchasing/invoices';
+import { index as landedCosts } from '@/routes/purchasing/landed-costs';
 import { index as orders } from '@/routes/purchasing/orders';
 import { index as agreements } from '@/routes/purchasing/agreements';
 import { index as requests } from '@/routes/purchasing/requests';
@@ -21,7 +22,8 @@ export type PurchasingNavIcon =
     | 'memos'
     | 'returns'
     | 'rfqs'
-    | 'agreements';
+    | 'agreements'
+    | 'shipments';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -100,6 +102,15 @@ export const purchasingNavItems: NavItem[] = [
         purchasingFeature: 'blanket_agreements',
     },
     {
+        key: 'purchasing-landed-costs',
+        label: 'Import shipments',
+        group: 'Purchasing',
+        href: () => landedCosts().url,
+        icon: 'shipments',
+        permission: ['purchasing.orders.view', 'inventory.costs.view'],
+        purchasingFeature: 'imports_landed_cost',
+    },
+    {
         key: 'purchasing-approvals',
         label: 'Approvals',
         group: 'Purchasing',
@@ -136,4 +147,10 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
     returns: ['M9 14 4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
     rfqs: ['M4 4h16v16H4Z', 'M8 9h8M8 13h8M8 17h4'],
     agreements: ['M6 2h9l5 5v15H6Z', 'M14 2v6h6', 'm9 15 2 2 4-4'],
+    shipments: [
+        'M2 7h11v9H2Z',
+        'M13 10h4l3 3v3h-7',
+        'M6 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
+        'M16 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
+    ],
 };
