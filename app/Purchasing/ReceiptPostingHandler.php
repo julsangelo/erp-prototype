@@ -73,6 +73,12 @@ class ReceiptPostingHandler
             $orderLine = $orderLines->get($orderLineId);
             $order = $orderLine === null ? null : $orders->get($orderLine->purchase_order_id);
 
+            // A dangling link never added received qty (posting refuses it), so a reversal has nothing
+            // to take back and must not block the stock reversal.
+            if ($reversal && ($orderLine === null || $order === null || $order->company_id !== $document->company_id)) {
+                continue;
+            }
+
             if ($orderLine === null || $order === null || $order->company_id !== $document->company_id) {
                 throw new DocumentStateException("Line {$line->line_no} points to a purchase order line that no longer exists.", "{$field}.item_id");
             }
