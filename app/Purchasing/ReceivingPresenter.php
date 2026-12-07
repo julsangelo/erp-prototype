@@ -56,7 +56,6 @@ class ReceivingPresenter
     public function receive(PurchaseOrder $order): array
     {
         $order->loadMissing('supplier');
-        $settings = PurchasingSetting::current();
         $prices = Gate::allows('purchasing.prices.view');
         $companyId = $order->company_id;
         $uoms = Uom::query()->where('company_id', $companyId)->where('status', 'active')->orderBy('symbol')->get();
@@ -96,7 +95,7 @@ class ReceivingPresenter
                     ->map(fn (Uom $uom): array => ['id' => $uom->id, 'symbol' => $uom->symbol])
                     ->values()->all(),
                 'deliver_to_location_id' => $line->deliver_to_location_id,
-                'unit_cost' => $prices ? Format::cost($this->pricing->netUnitPrice($order, $line, $settings)) : null,
+                'unit_cost' => $prices ? Format::cost($this->pricing->netUnitPrice($order, $line)) : null,
             ];
         }
 

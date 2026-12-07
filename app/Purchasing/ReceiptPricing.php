@@ -7,15 +7,15 @@ use App\Inventory\UomConverter;
 use App\Models\Item;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
-use App\Models\PurchasingSetting;
 use App\Models\Uom;
 use App\Purchasing\Enums\VatType;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 
 /**
- * What a received qty is worth at the purchase order price: VAT-exclusive (net of VAT when the order's
- * prices include VAT), times the order's fx rate, so always in pesos.
+ * What a received qty is worth at the purchase order price: VAT-exclusive, times the order's fx rate, so
+ * always in pesos. The price comes from the line's stored figures (amount and VAT computed when the order or
+ * its amendment was saved), so a later change of the "prices include VAT" setting cannot change receipt cost.
  */
 class ReceiptPricing
 {
@@ -24,15 +24,34 @@ class ReceiptPricing
     public function __construct(private readonly UomConverter $converter) {}
 
     /** Net unit price in pesos per purchase order line unit, unrounded (12 dp). */
-    public function netUnitPrice(PurchaseOrder $order, PurchaseOrderLine $line, PurchasingSetting $settings): BigDecimal
+    public function netUnitPrice(PurchaseOrder $order, PurchaseOrderLine $line): BigDecimal
     {
         $price = BigDecimal::of($line->unit_price);
 
-        if ($settings->prices_include_vat && $line->vat_type === VatType::Vatable) {
-            $price = $price->dividedBy(BigDecimal::of(PurchaseOrderCalculator::VAT_RATE)->plus(1), self::WORKING_SCALE, RoundingMode::HalfUp);
+        if ($this->amountIncludesVat($line) && BigDecimal::of($line->qty_ordered)->isPositive()) {
+            $price = BigDecimal::of($line->amount)
+                ->minus($line->vat_amount)
+                ->dividedBy($line->qty_ordered, self::WORKING_SCALE, RoundingMode::HalfUp);
         }
 
         return $price->multipliedBy($order->fx_rate)->toScale(self::WORKING_SCALE, RoundingMode::HalfUp);
+    }
+
+    /**
+     * Whether the stored amount is VAT-inclusive. Exclusive lines carry VAT = amount × 12% (rounded to 4 dp);
+     * inclusive ones carry amount − amount ÷ 1.12 (about 10.7%), so the stored pair tells them apart.
+     */
+    public function amountIncludesVat(PurchaseOrderLine $line): bool
+    {
+        if ($line->vat_type !== VatType::Vatable) {
+            return false;
+        }
+
+        $exclusiveVat = BigDecimal::of($line->amount)
+            ->multipliedBy(PurchaseOrderCalculator::VAT_RATE)
+            ->toScale(4, RoundingMode::HalfUp);
+
+        return ! $exclusiveVat->isEqualTo($line->vat_amount);
     }
 
     /**
@@ -40,9 +59,9 @@ class ReceiptPricing
      *
      * @throws UomConversionException when $uom cannot be converted for the item
      */
-    public function unitCostIn(PurchaseOrder $order, PurchaseOrderLine $line, Item $item, Uom $uom, PurchasingSetting $settings): string
+    public function unitCostIn(PurchaseOrder $order, PurchaseOrderLine $line, Item $item, Uom $uom): string
     {
-        $price = $this->netUnitPrice($order, $line, $settings);
+        $price = $this->netUnitPrice($order, $line);
 
         if ($line->uom_id !== null && $line->uom_id !== $uom->id) {
             $orderUom = Uom::query()->findOrFail($line->uom_id);
@@ -55,10 +74,10 @@ class ReceiptPricing
     }
 
     /** Value (4 dp) of a qty in the purchase order line's unit. */
-    public function value(PurchaseOrder $order, PurchaseOrderLine $line, BigDecimal|string $qty, PurchasingSetting $settings): string
+    public function value(PurchaseOrder $order, PurchaseOrderLine $line, BigDecimal|string $qty): string
     {
         return (string) BigDecimal::of($qty)
-            ->multipliedBy($this->netUnitPrice($order, $line, $settings))
+            ->multipliedBy($this->netUnitPrice($order, $line))
             ->toScale(4, RoundingMode::HalfUp);
     }
 }

@@ -15,14 +15,12 @@ use App\Purchasing\Enums\LineType;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
-use Illuminate\Support\Collection;
 
 /**
  * Keeps purchase order received qty in step with posted goods receipts. Runs inside Inventory's posting
  * transaction: throwing a domain exception rolls the whole post (moves, journal) back.
  *
- * Called by a thin StockDocument observer today; Inventory's StockDocumentPosted / StockDocumentReversed
- * events will call the same two methods later.
+ * Called by ReceiptEventListener for Inventory's StockDocumentPosted / StockDocumentReversed events.
  */
 class ReceiptPostingHandler
 {
@@ -38,47 +36,17 @@ class ReceiptPostingHandler
             return;
         }
 
-        $links = [];
-
-        foreach ($this->lines($document) as $line) {
-            $orderLineId = $this->linkOf($line);
-
-            if ($orderLineId !== null) {
-                $links[] = [$line, $orderLineId];
-            }
-        }
-
-        $this->apply($document, $links, false);
+        $this->apply($document, $this->links($document), false);
     }
 
-    /**
-     * A goods receipt was reversed: subtract what it added. Each reversal line uses its own PO link, else
-     * the link of the original line with the same line number (or, failing that, the same item).
-     */
+    /** A goods receipt was reversed: subtract what it added (reversal lines carry the original's PO links). */
     public function handleReversed(StockDocument $reversal, StockDocument $original): void
     {
         if ($original->doc_type !== DocumentType::Receipt) {
             return;
         }
 
-        $originalLines = $this->lines($original);
-        $links = [];
-
-        foreach ($this->lines($reversal) as $line) {
-            $orderLineId = $this->linkOf($line);
-
-            if ($orderLineId === null) {
-                $match = $originalLines->first(fn (StockDocumentLine $candidate): bool => $candidate->line_no === $line->line_no && $candidate->item_id === $line->item_id)
-                    ?? $originalLines->first(fn (StockDocumentLine $candidate): bool => $candidate->item_id === $line->item_id && $this->linkOf($candidate) !== null);
-                $orderLineId = $match === null ? null : $this->linkOf($match);
-            }
-
-            if ($orderLineId !== null) {
-                $links[] = [$line, $orderLineId];
-            }
-        }
-
-        $this->apply($reversal, $links, true);
+        $this->apply($reversal, $this->links($reversal), true);
     }
 
     /**
@@ -177,10 +145,24 @@ class ReceiptPostingHandler
         return BigDecimal::of($line->qty_base)->dividedBy($factor, 4, RoundingMode::HalfUp);
     }
 
-    /** @return Collection<int, StockDocumentLine> */
-    private function lines(StockDocument $document): Collection
+    /**
+     * The document's PO-linked lines with their purchase order line id.
+     *
+     * @return list<array{0: StockDocumentLine, 1: int}>
+     */
+    private function links(StockDocument $document): array
     {
-        return StockDocumentLine::query()->where('document_id', $document->id)->orderBy('line_no')->get();
+        $links = [];
+
+        foreach (StockDocumentLine::query()->where('document_id', $document->id)->orderBy('line_no')->get() as $line) {
+            $orderLineId = $this->linkOf($line);
+
+            if ($orderLineId !== null) {
+                $links[] = [$line, $orderLineId];
+            }
+        }
+
+        return $links;
     }
 
     /** The line's purchase order link (the column is Purchasing's; the Inventory model does not declare it). */

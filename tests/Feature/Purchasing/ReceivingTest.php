@@ -154,15 +154,36 @@ class ReceivingTest extends TestCase
         $order->save();
         $line = $order->lines[0];
 
+        // The order was priced VAT-inclusive; switching the setting off later must not change receipt cost.
+        $settings->prices_include_vat = false;
+        $settings->save();
+
         $this->actingAs($this->clerk)
             ->post(route('purchasing.orders.receive.store', $order), $this->receivePayload([
                 ['purchase_order_line_id' => $line->id, 'qty' => '48', 'uom_id' => $this->bottle->base_uom_id],
             ], post: true))
             ->assertSessionHasNoErrors();
 
-        // 240 / 1.12 = 214.2857… per case × fx 2 ÷ 24 pcs = 17.857143 per pc.
+        // 2,400 / 1.12 = 2,142.8571 net for 10 cases → 214.28571 per case × fx 2 ÷ 24 pcs = 17.857143 per pc.
         $this->assertSame('17.857143', StockDocumentLine::query()->sole()->unit_cost);
         $this->assertSame('2.0000', $line->refresh()->qty_received);
+    }
+
+    public function test_switching_prices_to_vat_inclusive_after_approval_keeps_the_exclusive_po_price(): void
+    {
+        $order = $this->sentOrder([
+            ['line_type' => 'stock', 'item_id' => $this->bottle->id, 'qty' => '100', 'uom_id' => $this->bottle->base_uom_id, 'unit_price' => '8.50', 'vat_type' => 'vatable'],
+            ['line_type' => 'non_stock', 'description' => 'Shrink film roll', 'expense_account' => '6150 Factory supplies', 'qty' => '10', 'uom_label' => 'rolls', 'unit_price' => '1120', 'vat_type' => 'vatable'],
+        ]);
+        $settings = PurchasingSetting::current();
+        $settings->prices_include_vat = true;
+        $settings->save();
+
+        $this->postReceipt($order, [['purchase_order_line_id' => $order->lines[0]->id, 'qty' => '10']]);
+        $this->confirmDelivery($order, $order->lines[1], '1')->assertSessionHasNoErrors();
+
+        $this->assertSame('8.500000', StockDocumentLine::query()->sole()->unit_cost);
+        $this->assertSame('1120.0000', PurchaseJournalEntry::query()->sole()->amount);
     }
 
     public function test_reversing_a_receipt_reduces_received_qty_and_status(): void
@@ -175,7 +196,8 @@ class ReceivingTest extends TestCase
             ->post(route('inventory.documents.reverse', $document), ['idempotency_key' => (string) Str::uuid()])
             ->assertSessionHasNoErrors();
 
-        $this->assertNotNull($document->refresh()->reversed_by_id);
+        $reversal = StockDocument::query()->findOrFail($document->refresh()->reversed_by_id);
+        $this->assertSame($bottle->id, (int) StockDocumentLine::query()->where('document_id', $reversal->id)->sole()->getAttribute('purchase_order_line_id'));
         $this->assertSame('0.0000', $bottle->refresh()->qty_received);
         $this->assertSame(PurchaseOrderStatus::Sent, $order->refresh()->status);
         $this->assertTrue(ActivityLog::query()->where('event', 'purchase_order.receipt_reversed')->exists());

@@ -16,7 +16,6 @@ use App\Models\PurchaseReceipt;
 use App\Models\PurchasingSetting;
 use App\Models\ServiceAcceptance;
 use App\Models\StockDocument;
-use App\Models\StockDocumentLine;
 use App\Models\Uom;
 use App\Models\User;
 use App\Purchasing\Enums\LineType;
@@ -94,7 +93,7 @@ class ReceivingService
                         ?? throw new StockRuleException('Select a unit of measure.', "lines.{$index}.uom_id");
 
                     try {
-                        $unitCost = $this->pricing->unitCostIn($order, $orderLine, $item, $uom, $settings);
+                        $unitCost = $this->pricing->unitCostIn($order, $orderLine, $item, $uom);
                     } catch (UomConversionException $exception) {
                         throw $exception->forField("lines.{$index}.uom_id");
                     }
@@ -108,6 +107,7 @@ class ReceivingService
                         'expiry_date' => $input['expiry_date'] ?? null,
                         'serial_no' => $input['serial_no'] ?? null,
                         'unit_cost' => $unitCost,
+                        'purchase_order_line_id' => $orderLine->id,
                     ];
                 }
 
@@ -118,14 +118,6 @@ class ReceivingService
                     'notes' => $data['notes'] ?? null,
                     'lines' => $lines,
                 ], $order);
-
-                // Inventory's replaceLines does not take the PO link yet: set it on the fresh draft lines.
-                foreach ($data['lines'] as $index => $input) {
-                    StockDocumentLine::query()
-                        ->where('document_id', $document->id)
-                        ->where('line_no', $index + 1)
-                        ->update(['purchase_order_line_id' => $input['purchase_order_line_id']]);
-                }
 
                 ActivityLogger::record('purchase_order.receipt_created', $order, "Created goods receipt {$document->number}.", [
                     'document_id' => $document->id,
@@ -186,7 +178,7 @@ class ReceivingService
 
             $settings = PurchasingSetting::current();
             $debit = $line->line_type === LineType::Asset ? $settings->account('asset_clearing') : $this->expenseAccount($line);
-            $this->journal->record($receipt, $date, $debit, $settings->account('grni'), $this->pricing->value($order, $line, $amount, $settings), "Delivery of {$line->description} on {$order->number}");
+            $this->journal->record($receipt, $date, $debit, $settings->account('grni'), $this->pricing->value($order, $line, $amount), "Delivery of {$line->description} on {$order->number}");
 
             $this->logProgress($order, 'purchase_order.delivery_confirmed', "Confirmed delivery of {$amount->strippedOfTrailingZeros()} {$line->unitLabel()} {$line->description}.", [
                 'purchase_order_line_id' => $line->id,
@@ -241,7 +233,7 @@ class ReceivingService
             $line->save();
 
             $settings = PurchasingSetting::current();
-            $this->journal->record($acceptance, $date, $this->expenseAccount($line), $settings->account('grni'), $this->pricing->value($order, $line, $received->minus($before), $settings), "Acceptance of {$line->description} ({$cumulative->strippedOfTrailingZeros()}%) on {$order->number}");
+            $this->journal->record($acceptance, $date, $this->expenseAccount($line), $settings->account('grni'), $this->pricing->value($order, $line, $received->minus($before)), "Acceptance of {$line->description} ({$cumulative->strippedOfTrailingZeros()}%) on {$order->number}");
 
             $this->logProgress($order, 'purchase_order.service_accepted', "Accepted {$line->description} to {$cumulative->strippedOfTrailingZeros()}%.", [
                 'purchase_order_line_id' => $line->id,

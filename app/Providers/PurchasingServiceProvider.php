@@ -2,10 +2,12 @@
 
 namespace App\Providers;
 
+use App\Inventory\Events\StockDocumentPosted;
+use App\Inventory\Events\StockDocumentReversed;
 use App\Inventory\Planning\SupplySource;
-use App\Models\StockDocument;
+use App\Purchasing\Listeners\ReceiptEventListener;
 use App\Purchasing\PurchaseOrderSupplySource;
-use App\Purchasing\StockDocumentObserver;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -21,6 +23,8 @@ class PurchasingServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        StockDocument::observe(StockDocumentObserver::class);
+        // Listeners live outside app/Listeners, so event discovery does not register them a second time.
+        Event::listen(StockDocumentPosted::class, [ReceiptEventListener::class, 'posted']);
+        Event::listen(StockDocumentReversed::class, [ReceiptEventListener::class, 'reversed']);
     }
 }
