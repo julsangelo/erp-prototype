@@ -228,7 +228,10 @@ class VendorReturnTest extends TestCase
 
     public function test_lines_work_without_the_purchase_order_link_column(): void
     {
-        $this->assertFalse(Schema::hasColumn('stock_document_lines', 'purchase_order_line_id'));
+        if (Schema::hasColumn('stock_document_lines', 'purchase_order_line_id')) {
+            $this->markTestSkipped('The Purchasing module is installed: its migration adds the purchase order link column.');
+        }
+
         $item = Item::factory()->create();
         $this->receive($item, '10', '10');
 
