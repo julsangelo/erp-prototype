@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import { money } from '@/lib/inventory-format';
-import { bir, birExport } from '@/routes/inventory/reports';
+import { bir, birDeclaration, birExport } from '@/routes/inventory/reports';
 
 type BirRow = {
     code: string;
@@ -63,15 +63,29 @@ export default function BirInventoryList({
                 title="BIR inventory list"
                 subtitle="Annual inventory list by class, with the taxpayer header, ready to export."
                 actions={
-                    <Button asChild size="sm">
-                        <a
-                            href={
-                                birExport({ query: { year: filters.year } }).url
-                            }
-                        >
-                            Export .xlsx (4 tabs)
-                        </a>
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        <Button asChild size="sm" variant="outline">
+                            <a
+                                href={
+                                    birDeclaration({
+                                        query: { year: filters.year },
+                                    }).url
+                                }
+                            >
+                                Sworn declaration (.docx)
+                            </a>
+                        </Button>
+                        <Button asChild size="sm">
+                            <a
+                                href={
+                                    birExport({ query: { year: filters.year } })
+                                        .url
+                                }
+                            >
+                                Export .xlsx (4 tabs)
+                            </a>
+                        </Button>
+                    </div>
                 }
             />
             <div className="flex flex-wrap items-end gap-4">
@@ -189,7 +203,8 @@ export default function BirInventoryList({
             <p className="text-xs text-muted-foreground">
                 Columns follow RR 5-2015 / RMC 57-2015. Confirm the current
                 template with your accountant before filing. The sworn
-                declaration (.docx) is not generated yet.
+                declaration (.docx) carries the same totals; sign it before a
+                notary.
             </p>
         </AppLayout>
     );

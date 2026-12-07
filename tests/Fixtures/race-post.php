@@ -1,8 +1,8 @@
 <?php
 
 /**
- * Test-only helper for ConcurrentPostingTest: runs in its own PHP process against a shared SQLite file
- * (DB_DATABASE in the environment). Prints one JSON line.
+ * Test-only helper for ConcurrentPostingTest: runs in its own PHP process (its own DB connection) against a
+ * shared SQLite file or MySQL schema (DB_CONNECTION / DB_DATABASE in the environment). Prints one JSON line.
  *
  *   php race-post.php setup                                   → migrate, receive 5 units, two delivery drafts of 5
  *   php race-post.php post <doc> <user> <key> <go> [hold-ms] [held-file] [wait-file]
@@ -77,7 +77,8 @@ try {
         $held = false;
         DB::listen(function (QueryExecuted $query) use (&$held, $holdMs, $heldFile): void {
             // Pause inside the posting transaction, right after it first reads the balance rows.
-            if (! $held && DB::transactionLevel() > 0 && str_contains($query->sql, 'from "stock_balances"')) {
+            // Grammar-agnostic: SQLite quotes "stock_balances", MySQL `stock_balances`.
+            if (! $held && DB::transactionLevel() > 0 && preg_match('/from [`"]?stock_balances[`"]?/i', $query->sql) === 1) {
                 $held = true;
                 touch($heldFile);
                 usleep($holdMs * 1000);

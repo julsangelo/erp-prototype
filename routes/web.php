@@ -108,6 +108,7 @@ Route::middleware('auth')->group(function (): void {
     Route::post('reports/stock-valuation/write-down', [ReportController::class, 'writeDown'])->name('inventory.reports.write-down');
     Route::get('reports/bir-inventory-list', [ReportController::class, 'bir'])->name('inventory.reports.bir');
     Route::get('reports/bir-inventory-list/export', [ReportController::class, 'birExport'])->name('inventory.reports.bir-export');
+    Route::get('reports/bir-inventory-list/declaration', [ReportController::class, 'birDeclaration'])->name('inventory.reports.bir-declaration');
     Route::get('reports/inventory-book', [ReportController::class, 'book'])->name('inventory.reports.book');
     Route::get('reports/inventory-book/export', [ReportController::class, 'bookExport'])->name('inventory.reports.book-export');
 

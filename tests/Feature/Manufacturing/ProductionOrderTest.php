@@ -314,7 +314,7 @@ class ProductionOrderTest extends TestCase
     /** @return array{string, string, string} */
     private function moveJournal(StockDocument $document): array
     {
-        $entry = InventoryJournalEntry::query()->where('stock_document_id', $document->id)->whereNotNull('stock_move_id')->firstOrFail();
+        $entry = InventoryJournalEntry::query()->where('stock_document_id', $document->id)->whereNotNull('stock_move_id')->orderBy('id')->firstOrFail();
 
         return [$entry->debit_account, $entry->credit_account, $entry->amount];
     }
