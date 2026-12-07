@@ -11,9 +11,12 @@ use App\Models\User;
 use App\Purchasing\Decimal;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\MatchMode;
+use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RecordStatus;
 use App\Purchasing\Enums\VatStatus;
 use App\Purchasing\EwtCode;
+use App\Purchasing\PurchasableItemOptions;
+use App\Purchasing\SupplierPriceList;
 use App\Support\ActivityLogger;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -124,8 +127,14 @@ class SupplierController extends Controller
 
         $settings = PurchasingSetting::current();
         $tolerance = $supplier->effectiveTolerance($settings);
+        $showPrices = $settings->enabled(PurchasingFeature::SupplierPriceLists) && Gate::allows('purchasing.prices.view');
+        $canManage = Gate::allows('purchasing.suppliers.manage');
 
         return Inertia::render('purchasing/suppliers/show', [
+            'prices' => $showPrices ? SupplierPriceList::rows($supplier) : null,
+            'priceOptions' => $showPrices && $canManage && ! $supplier->isArchived()
+                ? ['items' => PurchasableItemOptions::all(), 'multiCurrency' => $settings->enabled(PurchasingFeature::MultiCurrency), 'currency' => $supplier->currency]
+                : null,
             'supplier' => [
                 ...$this->formValues($supplier),
                 'id' => $supplier->id,
