@@ -17,6 +17,7 @@ use App\Models\Location;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\StockDocumentLine;
+use App\Models\SupplierInvoiceLine;
 use App\Models\Uom;
 use App\Models\User;
 use App\Models\VendorReturn;
@@ -25,6 +26,7 @@ use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\ReturnSettlement;
+use App\Purchasing\Enums\SupplierInvoiceStatus;
 use App\Purchasing\Enums\VatType;
 use App\Purchasing\Enums\VendorReturnStatus;
 use App\Support\ActivityLogger;
@@ -41,10 +43,18 @@ use Illuminate\Validation\ValidationException;
  * minus what other (non-cancelled) returns already take. Shipping creates and posts the Inventory RV document.
  *
  * Settlement:
- * - debit memo: a draft debit memo is raised on shipping; the return is settled when that memo is posted.
+ * - debit memo: only the part of the returned qty that was already invoiced (and so sits in accounts payable)
+ *   needs a debit memo: a draft memo (Dr AP / Cr GRNI / Cr input VAT, via DebitMemoService) is raised on shipping
+ *   for that part at the return line's unit cost, and the return is settled when it is posted. The part never
+ *   invoiced posts nothing (the RV document's own journal already offsets the receipt's GRNI); it just stops
+ *   being billable. When nothing was invoiced there is no memo and the return settles on shipping.
  * - replacement: the returned qty is taken off the PO line's received qty so it can be received again; the
  *   return is settled on shipping (the PO is open again; the new receipt is an ordinary receipt).
- * - refund: settled by "Mark refunded" once the supplier has paid back.
+ * - refund: the same debit memo is raised for the invoiced part (the supplier owes cash for what AP already
+ *   recorded); the return is settled by "Mark refunded" once the supplier has paid back.
+ *
+ * Debit memo and refund returns raise the order line's qty_returned_credit (see PurchaseOrderLine::netReceived),
+ * so invoicing and matching only ever see what was kept. A replacement lowers qty_received instead.
  *
  * Payload of create: {settlement, reason, lines: [{stock_document_line_id, qty, from_location_id?, reason_code_id?}]}
  *
@@ -270,6 +280,7 @@ class VendorReturnService
             $this->assertReturnable($order, $return->settlement);
 
             $lines = $return->lines()->get();
+            $this->assertStillReturnable($return, $lines);
             $document = $this->documents->createDraft($user, DocumentType::VendorReturn, [
                 'posting_date' => now()->toDateString(),
                 'reference' => $return->number,
@@ -287,7 +298,7 @@ class VendorReturnService
             ], $return);
             $document = $this->posting->post($document->refresh(), $user, 'vendor-return-ship-'.$return->id);
 
-            $this->applyToOrder($return, $lines, $order);
+            $claim = $this->applyToOrder($return, $lines, $order);
 
             $return->stock_document_id = $document->id;
             $return->status = VendorReturnStatus::Shipped;
@@ -301,7 +312,7 @@ class VendorReturnService
                 'after' => ['status' => VendorReturnStatus::Shipped->value],
             ]);
 
-            $this->startSettlement($return, $user);
+            $this->startSettlement($return, $user, $claim);
 
             return $return;
         }, attempts: 3);
@@ -435,12 +446,19 @@ class VendorReturnService
     }
 
     /**
-     * PO line qty_returned goes up; a replacement also takes the qty off received so it can be received again.
+     * PO line qty_returned goes up. A replacement also takes the qty off received so it can be received again;
+     * a debit memo or refund return raises qty_returned_credit instead. Returns the claim for the part of the
+     * credit-type returns that was already invoiced: invoiced × (net received before − after), valued at the
+     * return line's unit cost.
      *
      * @param  Collection<int, VendorReturnLine>  $lines
+     * @return array{net: string, vat: string, total: string}
      */
-    private function applyToOrder(VendorReturn $return, Collection $lines, PurchaseOrder $order): void
+    private function applyToOrder(VendorReturn $return, Collection $lines, PurchaseOrder $order): array
     {
+        $net = BigDecimal::zero();
+        $vat = BigDecimal::zero();
+        $rate = BigDecimal::of(PurchaseOrderCalculator::VAT_RATE);
         $orderLines = PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
         foreach ($lines as $line) {
@@ -461,6 +479,30 @@ class VendorReturnService
                 }
 
                 $orderLine->qty_received = (string) $received->toScale(4);
+
+                continue;
+            }
+
+            $invoiced = BigDecimal::of($orderLine->qty_invoiced);
+            $netBefore = $orderLine->netReceived();
+            $orderLine->qty_returned_credit = (string) BigDecimal::of($orderLine->qty_returned_credit)->plus($qty)->toScale(4);
+            $over = fn (BigDecimal $kept): BigDecimal => $invoiced->isGreaterThan($kept) ? $invoiced->minus($kept) : BigDecimal::zero();
+            $pending = $this->unpostedInvoiceQty($orderLine->id);
+
+            if ($pending->isPositive() && $invoiced->plus($pending)->isGreaterThan($orderLine->netReceived())) {
+                throw new DocumentStateException("Line {$orderLine->line_no} of {$order->number} has a supplier invoice that is not posted yet and would bill more than stays received after this return. Cancel or correct that invoice first.", 'document');
+            }
+
+            $part = $over($orderLine->netReceived())->minus($over($netBefore));
+            $part = $part->isGreaterThan($qty) ? $qty : $part;
+
+            if ($part->isPositive()) {
+                $amount = $part->multipliedBy($line->unit_cost)->toScale(4, RoundingMode::HalfUp);
+                $net = $net->plus($amount);
+
+                if ($orderLine->vat_type === VatType::Vatable) {
+                    $vat = $vat->plus($amount->multipliedBy($rate)->toScale(4, RoundingMode::HalfUp));
+                }
             }
         }
 
@@ -472,10 +514,16 @@ class VendorReturnService
 
         if ($return->settlement === ReturnSettlement::Replacement) {
             $this->progress->refreshStatus($order);
+        } else {
+            // Credit returns lower what is billable, which can complete billing.
+            app(PurchaseOrderBilling::class)->refresh($order);
         }
+
+        return ['net' => (string) $net->toScale(4), 'vat' => (string) $vat->toScale(4), 'total' => (string) $net->plus($vat)->toScale(4)];
     }
 
-    private function startSettlement(VendorReturn $return, User $user): void
+    /** @param  array{net: string, vat: string, total: string}  $claim the invoiced part of the return */
+    private function startSettlement(VendorReturn $return, User $user, array $claim): void
     {
         if ($return->settlement === ReturnSettlement::Replacement) {
             $this->settle($return, "Return {$return->number} settled: the returned qty is open on {$return->order?->number} again.", []);
@@ -483,14 +531,13 @@ class VendorReturnService
             return;
         }
 
-        if ($return->settlement !== ReturnSettlement::DebitMemo) {
-            return;
-        }
-
-        $totals = $this->totals($return);
+        $totals = $claim;
 
         if (! BigDecimal::of($totals['total'])->isPositive()) {
-            $this->settle($return, "Return {$return->number} settled: nothing to claim at zero cost.", []);
+            // Nothing invoiced (or zero cost): no payable to reverse. A refund still waits for the cash.
+            if ($return->settlement === ReturnSettlement::DebitMemo) {
+                $this->settle($return, "Return {$return->number} settled: nothing was invoiced for the returned goods, so no debit memo is needed.", []);
+            }
 
             return;
         }
@@ -531,6 +578,44 @@ class VendorReturnService
         if ($settlement === ReturnSettlement::Replacement && ! $this->progress->isReceivable($order)) {
             throw new DocumentStateException("{$order->number} is {$order->status->label()}, so a replacement cannot be received against it. Choose a debit memo or a refund.", 'settlement');
         }
+    }
+
+    /**
+     * Shipping re-checks what creating checked: each receipt line is locked and must still be a posted,
+     * unreversed receipt with the qty (all returns together) still within what it received.
+     *
+     * @param  Collection<int, VendorReturnLine>  $lines
+     */
+    private function assertStillReturnable(VendorReturn $return, Collection $lines): void
+    {
+        $ids = array_values($lines->pluck('stock_document_line_id')->unique()->all());
+        $receipts = StockDocumentLine::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->with('document')->get()->keyBy('id');
+        $returned = $this->returnedQty($ids);
+
+        foreach ($lines as $index => $line) {
+            $receipt = $receipts->get($line->stock_document_line_id);
+            $document = $receipt?->document;
+
+            if ($receipt === null || $document === null || $document->doc_type !== DocumentType::Receipt || $document->status !== DocumentStatus::Posted || $document->reversal_of_id !== null || $document->reversed_by_id !== null) {
+                throw new DocumentStateException("{$return->number}: the goods receipt of line ".($index + 1).' is no longer posted (it was reversed), so it cannot be returned. Cancel this return.', 'document');
+            }
+
+            if (BigDecimal::of($returned[$receipt->id] ?? '0')->isGreaterThan($receipt->qty)) {
+                throw new DocumentStateException("{$return->number}: line ".($index + 1)." returns more than {$document->number} received. Cancel this return.", 'document');
+            }
+        }
+    }
+
+    /** Qty on supplier invoices of the PO line that are not posted or voided yet (draft, matched, exception, on hold). */
+    private function unpostedInvoiceQty(int $orderLineId): BigDecimal
+    {
+        $sum = SupplierInvoiceLine::query()
+            ->join('supplier_invoices', 'supplier_invoices.id', '=', 'supplier_invoice_lines.supplier_invoice_id')
+            ->where('supplier_invoice_lines.purchase_order_line_id', $orderLineId)
+            ->whereIn('supplier_invoices.status', [SupplierInvoiceStatus::Draft->value, SupplierInvoiceStatus::Matched->value, SupplierInvoiceStatus::Exception->value, SupplierInvoiceStatus::OnHold->value])
+            ->sum('supplier_invoice_lines.qty');
+
+        return BigDecimal::of((string) $sum);
     }
 
     private function assertStatus(VendorReturn $return, VendorReturnStatus $expected, string $message): void

@@ -63,7 +63,7 @@ class DebitMemoController extends Controller
 
         return Inertia::render('purchasing/debit-memos/show', [
             'memo' => $this->presenter->debitMemo($debitMemo, $this->presenter->showPrices()),
-            'can' => ['post' => $user->can('accounting.journals.post') && $debitMemo->status === DebitMemoStatus::Draft],
+            'can' => ['post' => $user->can('accounting.journals.post') && $debitMemo->status === DebitMemoStatus::Draft && $debitMemo->created_by !== $user->id],
         ]);
     }
 

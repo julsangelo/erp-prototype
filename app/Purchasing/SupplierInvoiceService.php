@@ -53,6 +53,8 @@ class SupplierInvoiceService
 
     public const string SOD_MESSAGE = 'The person who recorded this invoice cannot accept its difference.';
 
+    public const string POST_SOD_MESSAGE = 'The person who recorded or resolved this invoice cannot post it.';
+
     public function __construct(
         private readonly PurchasingNumberer $numberer,
         private readonly InvoiceMatcher $matcher,
@@ -273,8 +275,7 @@ class SupplierInvoiceService
                 $this->applyAmounts($line, $adjustment['amounts']);
                 $line->match_status = MatchStatus::Ok;
                 $line->save();
-                $changes[] = "line {$line->line_no}: ".Decimal::trim($line->billed_qty).' @ '.Decimal::trim($line->billed_unit_price)
-                    .' → '.Decimal::trim($line->qty).' @ '.Decimal::trim($line->unit_price);
+                $changes[] = "line {$line->line_no}: billed above the PO price or qty";
             }
 
             $this->recalculate($invoice, $lines);
@@ -312,6 +313,16 @@ class SupplierInvoiceService
         }, attempts: 3);
     }
 
+    /**
+     * Post a matched invoice. Re-checks everything inside the transaction: the person who recorded or
+     * resolved it may not post it, no order may be cancelled, and every line must still match today's PO
+     * quantities (net of returns) unless its difference was accepted or settled by a debit memo.
+     *
+     * GRNI is cleared at the receiving rate (the PO's fx rate); the rest of the invoice net, including the
+     * exchange difference to the invoice rate, goes to purchase price variance.
+     *
+     * @throws AuthorizationException
+     */
     public function post(SupplierInvoice $invoice, User $user): SupplierInvoice
     {
         return DB::transaction(function () use ($invoice, $user): SupplierInvoice {
@@ -321,15 +332,48 @@ class SupplierInvoiceService
                 throw new DocumentStateException('Only matched invoices can be posted. Resolve the exception first.');
             }
 
+            if ($invoice->created_by === $user->id || $invoice->resolved_by === $user->id) {
+                throw new AuthorizationException(self::POST_SOD_MESSAGE);
+            }
+
             $settings = PurchasingSetting::current();
-            $grni = BigDecimal::zero();
+            // Lock the PO lines first so the match below reads the quantities this post will use.
+            PurchaseOrderLine::query()
+                ->whereIn('id', SupplierInvoiceLine::query()->where('supplier_invoice_id', $invoice->id)->select('purchase_order_line_id'))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+            $lines = $this->lines($invoice);
+
+            foreach ($lines as $line) {
+                $order = $this->order($this->orderLine($line));
+
+                if ($order->status === PurchaseOrderStatus::Cancelled) {
+                    throw new DocumentStateException("{$order->number} is cancelled; {$invoice->number} cannot be posted against it.");
+                }
+            }
+
+            $settled = in_array($invoice->resolution, [InvoiceResolution::AcceptDifference, InvoiceResolution::DebitMemo], true);
+
+            if (! $settled) {
+                foreach ($this->results($invoice, $lines) as $result) {
+                    if ($result['status'] !== MatchStatus::Ok) {
+                        throw new DocumentStateException('The purchase order lines changed since this invoice was matched (received qty or price). Match it again first.');
+                    }
+                }
+            }
+
+            $grniPeso = BigDecimal::zero();
+            $rateDiffers = false;
             $orders = [];
 
-            foreach ($this->lines($invoice) as $line) {
+            foreach ($lines as $line) {
                 $orderLine = PurchaseOrderLine::query()->whereKey($line->purchase_order_line_id)->lockForUpdate()->firstOrFail();
                 $grniQty = $this->grniQty($invoice, $line, $orderLine);
                 $grniNet = $this->grniNet($orderLine, $grniQty);
-                $grni = $grni->plus($grniNet);
+                $orderRate = $this->order($orderLine)->fx_rate;
+                $rateDiffers = $rateDiffers || ! BigDecimal::of($orderRate)->isEqualTo($invoice->fx_rate);
+                $grniPeso = $grniPeso->plus($this->peso($grniNet, $orderRate));
                 $line->variance_amount = (string) BigDecimal::of($line->net_amount)->minus($grniNet);
                 $line->save();
 
@@ -340,7 +384,6 @@ class SupplierInvoiceService
 
             $date = $invoice->invoice_date->toDateString();
             $memo = "{$invoice->number} · supplier invoice {$invoice->supplier_invoice_no}";
-            $grniPeso = $this->peso($grni, $invoice->fx_rate);
             $vatPeso = $this->peso($invoice->vat_amount, $invoice->fx_rate);
             // The variance takes the rounding rest so Cr AP equals the invoice total × fx rate.
             $ppvPeso = $this->peso($invoice->total, $invoice->fx_rate)->minus($grniPeso)->minus($vatPeso);
@@ -348,7 +391,7 @@ class SupplierInvoiceService
 
             $this->journal->record($invoice, $date, $settings->account('grni'), $ap, (string) $grniPeso, $memo);
             $this->journal->record($invoice, $date, $settings->account('input_vat'), $ap, (string) $vatPeso, $memo);
-            $this->journal->record($invoice, $date, $settings->account('ppv'), $ap, (string) $ppvPeso, $memo.' · price variance');
+            $this->journal->record($invoice, $date, $settings->account('ppv'), $ap, (string) $ppvPeso, $memo.($rateDiffers ? ' · price and exchange variance (GRNI cleared at the PO rate)' : ' · price variance'));
 
             $invoice->status = SupplierInvoiceStatus::Posted;
             $invoice->posted_by = $user->id;
@@ -543,7 +586,7 @@ class SupplierInvoiceService
                 'unit_price' => $line->unit_price,
                 'po_price' => $orderLine->unit_price,
                 'qty_ordered' => $orderLine->qty_ordered,
-                'qty_received' => $orderLine->qty_received,
+                'qty_received' => (string) $orderLine->netReceived(),
                 'qty_invoiced_other' => $elsewhere[$orderLine->id] ?? '0',
                 'qty_pct' => $tolerance['qty_pct'],
                 'price_pct' => $tolerance['price_pct'],
@@ -614,7 +657,7 @@ class SupplierInvoiceService
             return (string) $qty;
         }
 
-        $open = BigDecimal::of($orderLine->qty_received)->minus($orderLine->qty_invoiced);
+        $open = $orderLine->netReceived()->minus($orderLine->qty_invoiced);
 
         return (string) ($open->isNegative() ? BigDecimal::zero() : ($open->isGreaterThan($qty) ? $qty : $open));
     }

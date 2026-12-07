@@ -420,12 +420,12 @@ class PurchaseOrderController extends Controller
         $rates = (clone $orders)->pluck('fx_rate', 'id');
         $lines = PurchaseOrderLine::query()
             ->whereIn('purchase_order_id', $orders->select('id'))
-            ->whereColumn('qty_received', '>', 'qty_invoiced')
-            ->get(['id', 'purchase_order_id', 'qty_received', 'qty_invoiced', 'unit_price']);
+            ->whereRaw('qty_received - qty_returned_credit > qty_invoiced')
+            ->get(['id', 'purchase_order_id', 'qty_received', 'qty_returned_credit', 'qty_invoiced', 'unit_price']);
 
         foreach ($lines as $line) {
             $rate = (string) ($rates[$line->purchase_order_id] ?? '1');
-            $grniValue = $grniValue->plus(BigDecimal::of($line->qty_received)->minus($line->qty_invoiced)->multipliedBy($line->unit_price)->multipliedBy($rate));
+            $grniValue = $grniValue->plus($line->netReceived()->minus($line->qty_invoiced)->multipliedBy($line->unit_price)->multipliedBy($rate));
             $grniOrders[$line->purchase_order_id] = true;
         }
 

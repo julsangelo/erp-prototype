@@ -13,6 +13,7 @@ use App\Purchasing\Enums\DebitMemoStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -25,6 +26,8 @@ use Illuminate\Support\Facades\DB;
 class DebitMemoService
 {
     public const string PREFIX = 'DM';
+
+    public const string SOD_MESSAGE = 'The person who raised this debit memo cannot post it.';
 
     public function __construct(
         private readonly PurchasingNumberer $numberer,
@@ -78,6 +81,10 @@ class DebitMemoService
 
             if ($memo->status !== DebitMemoStatus::Draft) {
                 throw new DocumentStateException("Debit memo {$memo->number} is already {$memo->status->label()}.");
+            }
+
+            if ($memo->created_by === $user->id) {
+                throw new AuthorizationException(self::SOD_MESSAGE);
             }
 
             $memo->status = DebitMemoStatus::Posted;

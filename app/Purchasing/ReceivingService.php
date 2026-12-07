@@ -16,11 +16,13 @@ use App\Models\PurchaseReceipt;
 use App\Models\PurchasingSetting;
 use App\Models\ServiceAcceptance;
 use App\Models\StockDocument;
+use App\Models\SupplierInvoice;
 use App\Models\Uom;
 use App\Models\User;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchasingFeature;
+use App\Purchasing\Enums\SupplierInvoiceStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -262,6 +264,16 @@ class ReceivingService
 
             if ($order->pending_revision !== null) {
                 throw new DocumentStateException("Amendment Rev {$order->pending_revision} is waiting for approval; finish it before closing the order.");
+            }
+
+            $pending = SupplierInvoice::query()
+                ->whereIn('status', [SupplierInvoiceStatus::Draft->value, SupplierInvoiceStatus::Matched->value, SupplierInvoiceStatus::Exception->value, SupplierInvoiceStatus::OnHold->value])
+                ->whereHas('lines', fn ($query) => $query->whereIn('purchase_order_line_id', $order->lines()->select('id')))
+                ->orderBy('id')
+                ->first();
+
+            if ($pending !== null) {
+                throw new DocumentStateException("Supplier invoice {$pending->number} is not posted yet; post or cancel it before closing {$order->number}.");
             }
 
             $before = $order->status;

@@ -39,7 +39,7 @@ class PurchaseOrderBilling
         $lines = PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->get();
         $fullyReceived = $lines->every(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_received)->isGreaterThanOrEqualTo($line->qty_ordered));
         $fullyInvoiced = $lines->every(fn (PurchaseOrderLine $line): bool => BigDecimal::of($line->qty_invoiced)->isGreaterThanOrEqualTo(
-            $order->match_mode === MatchMode::ThreeWay ? $line->qty_received : $line->qty_ordered,
+            $order->match_mode === MatchMode::ThreeWay ? (string) $line->netReceived() : $line->qty_ordered,
         ));
 
         $before = $order->status;

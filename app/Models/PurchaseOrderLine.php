@@ -26,6 +26,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $qty_received
  * @property string $qty_invoiced
  * @property string $qty_returned
+ * @property string $qty_returned_credit
  * @property int|null $uom_id
  * @property string|null $uom_label
  * @property string $unit_price
@@ -55,7 +56,19 @@ class PurchaseOrderLine extends Model
         'qty_received' => '0',
         'qty_invoiced' => '0',
         'qty_returned' => '0',
+        'qty_returned_credit' => '0',
     ];
+
+    /**
+     * Qty that can still be billed against: received minus what went back to the supplier under a debit
+     * memo or refund (a replacement return already lowers qty_received itself).
+     */
+    public function netReceived(): BigDecimal
+    {
+        $net = BigDecimal::of($this->qty_received)->minus($this->qty_returned_credit);
+
+        return $net->isNegative() ? BigDecimal::zero() : $net;
+    }
 
     /** @return BelongsTo<PurchaseOrder, $this> */
     public function order(): BelongsTo
@@ -125,6 +138,7 @@ class PurchaseOrderLine extends Model
             'qty_received' => 'decimal:4',
             'qty_invoiced' => 'decimal:4',
             'qty_returned' => 'decimal:4',
+            'qty_returned_credit' => 'decimal:4',
             'uom_id' => 'integer',
             'unit_price' => 'decimal:6',
             'amount' => 'decimal:4',

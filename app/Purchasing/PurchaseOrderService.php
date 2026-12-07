@@ -19,8 +19,10 @@ use App\Models\PurchaseOrderRevision;
 use App\Models\PurchaseRequestLine;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\Uom;
 use App\Models\User;
+use App\Models\VendorReturn;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\LineType;
@@ -28,8 +30,10 @@ use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchaseRequestStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RevisionStatus;
+use App\Purchasing\Enums\SupplierInvoiceStatus;
 use App\Purchasing\Enums\VatStatus;
 use App\Purchasing\Enums\VatType;
+use App\Purchasing\Enums\VendorReturnStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -321,6 +325,27 @@ class PurchaseOrderService
 
             if (! in_array($order->status, $cancellable, true)) {
                 throw new DocumentStateException("A {$order->status->label()} purchase order cannot be cancelled.");
+            }
+
+            $lineIds = $order->lines()->select('id');
+            $invoice = SupplierInvoice::query()
+                ->where('status', '!=', SupplierInvoiceStatus::Voided->value)
+                ->whereHas('lines', fn ($query) => $query->whereIn('purchase_order_line_id', $lineIds))
+                ->orderBy('id')
+                ->first();
+
+            if ($invoice !== null) {
+                throw new DocumentStateException("Supplier invoice {$invoice->number} is recorded against {$order->number}; void it before cancelling the order.");
+            }
+
+            $return = VendorReturn::query()
+                ->where('purchase_order_id', $order->id)
+                ->where('status', '!=', VendorReturnStatus::Cancelled->value)
+                ->orderBy('id')
+                ->first();
+
+            if ($return !== null) {
+                throw new DocumentStateException("Return {$return->number} references {$order->number}; it cannot be cancelled.");
             }
 
             $before = $order->status;

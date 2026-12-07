@@ -21,14 +21,17 @@ use App\Models\StockDocument;
 use App\Models\StockDocumentLine;
 use App\Models\StockMove;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Models\VendorReturn;
 use App\Purchasing\Enums\DebitMemoStatus;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\ReturnSettlement;
+use App\Purchasing\Enums\SupplierInvoiceStatus;
 use App\Purchasing\Enums\VendorReturnStatus;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\ReceivingService;
+use App\Purchasing\SupplierInvoiceService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
@@ -153,6 +156,7 @@ class VendorReturnFlowTest extends TestCase
     {
         [$order, $line] = $this->receivedOrder();
         $orderLine = $order->lines()->firstOrFail();
+        $this->invoiceAndPost($order);
         $return = $this->approvedReturn($order, $line, '60', ReturnSettlement::DebitMemo);
 
         $this->actingAs($this->manager)
@@ -177,9 +181,9 @@ class VendorReturnFlowTest extends TestCase
 
         $orderLine->refresh();
         $this->assertSame('60.0000', $orderLine->qty_returned);
-        // The posted RV document is not a receipt: received qty and PO status are untouched.
+        // The posted RV document is not a receipt: received qty is untouched (the order stays billed: nothing more to bill).
         $this->assertSame('100.0000', $orderLine->qty_received);
-        $this->assertSame(PurchaseOrderStatus::Received, $order->refresh()->status);
+        $this->assertSame(PurchaseOrderStatus::Billed, $order->refresh()->status);
         $this->assertSame(VendorReturnStatus::Shipped, $return->status);
         $this->assertNotNull($return->shipped_at);
         $this->assertTrue(ActivityLog::query()->where('event', 'vendor_return.shipped')->where('subject_id', $return->id)->exists());
@@ -209,6 +213,7 @@ class VendorReturnFlowTest extends TestCase
     public function test_debit_memo_settlement_raises_a_draft_with_vat_and_posting_it_settles_the_return(): void
     {
         [$order, $line] = $this->receivedOrder();
+        $this->invoiceAndPost($order);
         $return = $this->approvedReturn($order, $line, '60', ReturnSettlement::DebitMemo);
         $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $return))->assertSessionHasNoErrors();
 
@@ -241,6 +246,7 @@ class VendorReturnFlowTest extends TestCase
         [$order, $line] = $this->receivedOrder([
             ['line_type' => 'stock', 'item_id' => $this->bottle->id, 'qty' => '100', 'uom_id' => $this->bottle->base_uom_id, 'unit_price' => '8.50', 'vat_type' => 'exempt'],
         ]);
+        $this->invoiceAndPost($order);
         $return = $this->approvedReturn($order, $line, '10', ReturnSettlement::DebitMemo);
         $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $return))->assertSessionHasNoErrors();
 
@@ -288,6 +294,7 @@ class VendorReturnFlowTest extends TestCase
     public function test_only_a_refund_return_can_be_marked_refunded(): void
     {
         [$order, $line] = $this->receivedOrder();
+        $this->invoiceAndPost($order);
         $return = $this->approvedReturn($order, $line, '20', ReturnSettlement::DebitMemo);
         $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $return))->assertSessionHasNoErrors();
 
@@ -426,6 +433,21 @@ class VendorReturnFlowTest extends TestCase
             ->firstOrFail();
 
         return [$order->refresh(), $line];
+    }
+
+    /** Invoice everything received on the order's first line at the PO price and post it (as someone else). */
+    private function invoiceAndPost(PurchaseOrder $order): SupplierInvoice
+    {
+        $orderLine = $order->lines()->firstOrFail();
+        $invoices = app(SupplierInvoiceService::class);
+        $invoice = $invoices->create($this->buyer, [
+            'supplier_invoice_no' => 'INV-'.Str::random(6),
+            'invoice_date' => now()->toDateString(),
+            'lines' => [['purchase_order_line_id' => $orderLine->id, 'qty' => $orderLine->qty_received, 'unit_price' => $orderLine->unit_price]],
+        ], true);
+        $this->assertSame(SupplierInvoiceStatus::Matched, $invoice->status);
+
+        return $invoices->post($invoice, User::factory()->withRole('accountant')->create());
     }
 
     /** @param  list<array<string, mixed>>|null  $lines */

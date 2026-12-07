@@ -255,7 +255,7 @@ final class PurchasingRouteFixtures
         $service = app(SupplierInvoiceService::class);
         $invoice = $service->create($buyer, self::invoicePayload($line->id, $state === 'exception' ? '1400' : '1250'), $state !== 'draft');
 
-        return $state === 'posted' ? $service->post($invoice, $buyer) : $invoice;
+        return $state === 'posted' ? $service->post($invoice, User::factory()->withRole('accountant')->create()) : $invoice;
     }
 
     private static function debitMemo(): DebitMemo

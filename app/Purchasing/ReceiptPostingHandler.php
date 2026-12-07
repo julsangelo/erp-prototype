@@ -11,7 +11,9 @@ use App\Models\PurchaseOrderLine;
 use App\Models\StockDocument;
 use App\Models\StockDocumentLine;
 use App\Models\Uom;
+use App\Models\VendorReturn;
 use App\Purchasing\Enums\LineType;
+use App\Purchasing\Enums\VendorReturnStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -44,6 +46,16 @@ class ReceiptPostingHandler
     {
         if ($original->doc_type !== DocumentType::Receipt) {
             return;
+        }
+
+        $open = VendorReturn::query()
+            ->whereIn('status', [VendorReturnStatus::Draft, VendorReturnStatus::ForApproval, VendorReturnStatus::Approved])
+            ->whereHas('lines', fn ($query) => $query->whereIn('stock_document_line_id', StockDocumentLine::query()->where('document_id', $original->id)->select('id')))
+            ->orderBy('id')
+            ->first();
+
+        if ($open !== null) {
+            throw new DocumentStateException("Return {$open->number} against this receipt is {$open->status->label()} and not shipped yet. Cancel it before reversing the receipt.");
         }
 
         $this->apply($reversal, $this->links($reversal), true);
@@ -93,8 +105,8 @@ class ReceiptPostingHandler
             if ($reversal) {
                 $received = $received->minus($qty);
 
-                if ($received->isNegative()) {
-                    throw new DocumentStateException("Line {$line->line_no}: line {$orderLine->line_no} of {$order->number} has less received than this reversal takes back.", "{$field}.qty");
+                if ($received->isNegative() || $received->minus($orderLine->qty_returned_credit)->isNegative()) {
+                    throw new DocumentStateException("Line {$line->line_no}: line {$orderLine->line_no} of {$order->number} has less kept (received, net of returns to the supplier) than this reversal takes back.", "{$field}.qty");
                 }
 
                 if ($received->isLessThan($orderLine->qty_invoiced)) {

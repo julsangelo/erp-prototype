@@ -143,7 +143,7 @@ class SupplierInvoicePresenter
                 'key' => $line->id.'-qty',
                 'label' => $label.' · qty',
                 'po' => $this->qty($orderLine->qty_ordered),
-                'received' => $invoice->match_mode === MatchMode::ThreeWay ? $this->qty($orderLine->qty_received) : '—',
+                'received' => $invoice->match_mode === MatchMode::ThreeWay ? $this->qty((string) $orderLine->netReceived()) : '—',
                 'invoice' => $this->qty($line->qty),
                 'difference' => $result['qty_ok'] && $result['status'] !== MatchStatus::NoReceipt
                     ? null
@@ -245,7 +245,7 @@ class SupplierInvoicePresenter
             foreach ($order->lines as $orderLine) {
                 $saved = $existing[$orderLine->id] ?? null;
                 $other = BigDecimal::of($elsewhere[$orderLine->id] ?? '0');
-                $basis = BigDecimal::of($supplier?->match_mode === MatchMode::TwoWay ? $orderLine->qty_ordered : $orderLine->qty_received);
+                $basis = BigDecimal::of($supplier?->match_mode === MatchMode::TwoWay ? $orderLine->qty_ordered : $orderLine->netReceived());
                 $open = $basis->minus($other);
                 $default = $open->isNegative() ? BigDecimal::zero() : $open;
 
@@ -262,7 +262,7 @@ class SupplierInvoicePresenter
                     'label' => $this->lineLabel($orderLine),
                     'unit' => $orderLine->unitLabel(),
                     'qty_ordered' => $this->qty($orderLine->qty_ordered),
-                    'qty_received' => $this->qty($orderLine->qty_received),
+                    'qty_received' => $this->qty((string) $orderLine->netReceived()),
                     'qty_invoiced' => $this->qty((string) $other),
                     'po_price' => $prices ? Format::raw($orderLine->unit_price) : null,
                     'vat_type' => $orderLine->vat_type->value,
@@ -329,7 +329,7 @@ class SupplierInvoicePresenter
             'total' => $this->money($memo->total, $prices),
             'status' => $memo->status->value,
             'status_label' => $memo->status->label(),
-            'reason' => $memo->reason,
+            'reason' => $prices ? $memo->reason : $this->maskedReason($memo->reason),
             'created_by' => $memo->creator?->name,
             'created_at' => $memo->created_at?->toIso8601String(),
             'posted_by' => $memo->poster?->name,
@@ -429,7 +429,7 @@ class SupplierInvoicePresenter
             'line_type' => $orderLine?->line_type->value,
             'unit' => $orderLine?->unitLabel() ?? '',
             'qty_ordered' => $orderLine === null ? '—' : $this->qty($orderLine->qty_ordered),
-            'qty_received' => $orderLine === null ? '—' : $this->qty($orderLine->qty_received),
+            'qty_received' => $orderLine === null ? '—' : $this->qty((string) $orderLine->netReceived()),
             'qty' => $this->qty($line->qty),
             'po_price' => $prices && $orderLine !== null ? $this->price($orderLine->unit_price) : null,
             'unit_price' => $prices ? $this->price($line->unit_price) : null,
@@ -499,6 +499,12 @@ class SupplierInvoicePresenter
         ];
     }
 
+    /** A memo reason without prices: older over-billing reasons spelled out "qty @ price → qty @ price". */
+    private function maskedReason(string $reason): string
+    {
+        return preg_replace('/[\d,.]+ @ [\d,.]+ → [\d,.]+ @ [\d,.]+/u', 'billed above the PO price or qty', $reason) ?? $reason;
+    }
+
     /** @return array<string, bool|string|null> */
     private function abilities(SupplierInvoice $invoice, User $user): array
     {
@@ -519,7 +525,7 @@ class SupplierInvoicePresenter
                 ? 'Needs purchasing.match.override.'
                 : ($creator ? SupplierInvoiceService::SOD_MESSAGE : null)),
             'debit_memo' => $create && $resolvable,
-            'post' => $post && $invoice->status === SupplierInvoiceStatus::Matched,
+            'post' => $post && $invoice->status === SupplierInvoiceStatus::Matched && ! $creator && $invoice->resolved_by !== $user->id,
             'cancel' => $create && $invoice->status->isOpen(),
             'void' => $post && $invoice->status === SupplierInvoiceStatus::Posted,
         ];
