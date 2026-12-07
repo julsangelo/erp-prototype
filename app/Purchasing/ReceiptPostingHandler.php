@@ -26,6 +26,7 @@ class ReceiptPostingHandler
         private readonly ReceiptPricing $pricing,
         private readonly PurchaseOrderProgress $progress,
         private readonly ReceiptApprovalService $approvals,
+        private readonly VendorReturnService $returns,
     ) {}
 
     /** A goods receipt was posted: add each PO-linked line's qty to the order line's received qty. */
@@ -76,6 +77,7 @@ class ReceiptPostingHandler
         $orders = PurchaseOrder::query()->whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         $orderLines = PurchaseOrderLine::query()->whereIn('purchase_order_id', $orderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         $touched = [];
+        $added = [];
 
         foreach ($links as [$line, $orderLineId]) {
             $field = 'lines.'.max(0, $line->line_no - 1);
@@ -112,6 +114,7 @@ class ReceiptPostingHandler
             } else {
                 $this->progress->assertReceivable($order);
                 $received = $received->plus($qty);
+                $added[$orderLine->id] = ($added[$orderLine->id] ?? BigDecimal::zero())->plus($qty);
                 $breach = $this->progress->toleranceBreach($orderLine, $received);
 
                 // Over the tolerance only with an approved over-receipt that covers this cumulative qty.
@@ -128,6 +131,11 @@ class ReceiptPostingHandler
             if ($orderLine->isDirty('qty_received')) {
                 $orderLine->save();
             }
+        }
+
+        // Goods that arrive replace what shipped replacement returns reopened, oldest return first.
+        foreach ($added as $orderLineId => $qty) {
+            $this->returns->replacementReceived($orderLines->get($orderLineId) ?? throw new DocumentStateException('The purchase order line is missing.'), $qty, $document->number);
         }
 
         foreach ($touched as $order) {

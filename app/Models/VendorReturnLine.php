@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $lot_id
  * @property int $from_location_id
  * @property string $qty
+ * @property string $qty_reopened replacement returns: qty reopened on the PO line (order unit)
+ * @property string $qty_replaced replacement returns: how much of it receipts have replaced
  * @property int $uom_id
  * @property string $unit_cost
  * @property int|null $reason_code_id
@@ -90,6 +92,8 @@ class VendorReturnLine extends Model
             'lot_id' => 'integer',
             'from_location_id' => 'integer',
             'qty' => 'decimal:4',
+            'qty_reopened' => 'decimal:4',
+            'qty_replaced' => 'decimal:4',
             'uom_id' => 'integer',
             'unit_cost' => 'decimal:6',
             'reason_code_id' => 'integer',

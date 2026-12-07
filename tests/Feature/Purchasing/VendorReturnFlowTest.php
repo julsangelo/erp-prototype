@@ -311,7 +311,7 @@ class VendorReturnFlowTest extends TestCase
         $this->assertSame('85.0000', $memo->total);
     }
 
-    public function test_replacement_reopens_the_qty_on_the_order_and_settles_on_shipping(): void
+    public function test_replacement_reopens_the_qty_and_stays_shipped_until_the_replacement_is_received(): void
     {
         [$order, $line] = $this->receivedOrder();
         $orderLine = $order->lines()->firstOrFail();
@@ -323,13 +323,50 @@ class VendorReturnFlowTest extends TestCase
         $this->assertSame('60.0000', $orderLine->qty_received);
         $this->assertSame('40.0000', $orderLine->qty_returned);
         $this->assertSame(PurchaseOrderStatus::PartiallyReceived, $order->refresh()->status);
-        $this->assertSame(VendorReturnStatus::Settled, $return->refresh()->status);
+        $this->assertSame(VendorReturnStatus::Shipped, $return->refresh()->status);
+        $this->assertSame('40.0000', $return->lines()->sole()->qty_reopened);
         $this->assertSame(0, DebitMemo::query()->count());
 
-        // The reopened qty can be received again, and the order is complete once it is.
+        // The reopened qty can be received again, and the order is complete once it is: that settles the return.
         $this->receive($order, qty: '40');
         $this->assertSame('100.0000', $orderLine->refresh()->qty_received);
         $this->assertSame(PurchaseOrderStatus::Received, $order->refresh()->status);
+        $this->assertSame(VendorReturnStatus::Settled, $return->refresh()->status);
+        $this->assertTrue(ActivityLog::query()->where('event', 'vendor_return.settled')->where('subject_id', $return->id)->where('description', 'like', '%replacement received%')->exists());
+    }
+
+    public function test_a_partial_replacement_receipt_leaves_the_return_shipped(): void
+    {
+        [$order, $line] = $this->receivedOrder();
+        $return = $this->approvedReturn($order, $line, '40', ReturnSettlement::Replacement);
+        $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $return))->assertSessionHasNoErrors();
+
+        $this->receive($order, qty: '25');
+
+        $this->assertSame(VendorReturnStatus::Shipped, $return->refresh()->status);
+        $this->assertSame('25.0000', $return->lines()->sole()->qty_replaced);
+
+        $this->receive($order, qty: '15');
+
+        $this->assertSame(VendorReturnStatus::Settled, $return->refresh()->status);
+    }
+
+    public function test_two_replacement_returns_settle_oldest_first(): void
+    {
+        [$order, $line] = $this->receivedOrder();
+        $first = $this->approvedReturn($order, $line, '40', ReturnSettlement::Replacement);
+        $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $first))->assertSessionHasNoErrors();
+        $second = $this->approvedReturn($order, $line, '30', ReturnSettlement::Replacement);
+        $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $second))->assertSessionHasNoErrors();
+
+        // 45 covers the first return (40) and part of the second (5 of 30).
+        $this->receive($order, qty: '45');
+        $this->assertSame(VendorReturnStatus::Settled, $first->refresh()->status);
+        $this->assertSame(VendorReturnStatus::Shipped, $second->refresh()->status);
+        $this->assertSame('5.0000', $second->lines()->sole()->qty_replaced);
+
+        $this->receive($order, qty: '25');
+        $this->assertSame(VendorReturnStatus::Settled, $second->refresh()->status);
     }
 
     public function test_refund_is_settled_by_marking_it_refunded(): void
