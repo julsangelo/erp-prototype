@@ -10,6 +10,7 @@ use App\Inventory\Enums\JournalStatus;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\LotStatus;
 use App\Inventory\Enums\RecordStatus;
+use App\Inventory\LotTraceService;
 use App\Inventory\PostingService;
 use App\Manufacturing\Enums\Consumption;
 use App\Manufacturing\Enums\ProductionOrderStatus;
@@ -58,6 +59,7 @@ class ProductionOrderService
         private readonly BomStructure $structure,
         private readonly ReservationService $reservations,
         private readonly AccountResolver $accounts,
+        private readonly LotTraceService $trace,
     ) {}
 
     /**
@@ -345,6 +347,7 @@ class ProductionOrderService
                     'lines' => $lines,
                 ], $order);
                 $document = $this->posting->post($document, $user, (string) Str::uuid());
+                $this->trace->blockFromComponents($document);
 
                 foreach (StockMove::query()->where('document_id', $document->id)->get() as $move) {
                     if ($move->item_id === $item->id) {

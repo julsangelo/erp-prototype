@@ -49,6 +49,8 @@ export default function BirInventoryList({
     total: string | null;
     dueDate: string;
 }) {
+    const wip = filters.tab === 'wip';
+
     return (
         <AppLayout
             title="BIR inventory list"
@@ -108,20 +110,24 @@ export default function BirInventoryList({
                 <Table>
                     <TableHeader className="bg-muted/60">
                         <TableRow>
-                            <TableHead scope="col">Item code</TableHead>
-                            <TableHead scope="col">Description</TableHead>
+                            <TableHead scope="col">
+                                {wip ? 'Production order' : 'Item code'}
+                            </TableHead>
+                            <TableHead scope="col">
+                                {wip ? 'Item' : 'Description'}
+                            </TableHead>
                             <TableHead scope="col">UoM</TableHead>
                             <TableHead scope="col" className={numCell}>
                                 Opening qty
                             </TableHead>
                             <TableHead scope="col" className={numCell}>
-                                In
+                                {wip ? 'Planned' : 'In'}
                             </TableHead>
                             <TableHead scope="col" className={numCell}>
-                                Out
+                                {wip ? 'Produced' : 'Out'}
                             </TableHead>
                             <TableHead scope="col" className={numCell}>
-                                Closing qty
+                                {wip ? 'In process' : 'Closing qty'}
                             </TableHead>
                             <TableHead scope="col" className={numCell}>
                                 Unit cost
@@ -165,8 +171,8 @@ export default function BirInventoryList({
                                     colSpan={9}
                                     className="py-8 text-center text-muted-foreground"
                                 >
-                                    {filters.tab === 'wip'
-                                        ? 'Work in process comes from open production orders (not available yet).'
+                                    {wip
+                                        ? 'No production orders in process at year end.'
                                         : 'No items in this class for the year.'}
                                 </TableCell>
                             </TableRow>

@@ -28,7 +28,8 @@ use Inertia\Response;
 
 /**
  * Approvals inbox: adjustments, scrap, opening balances, count adjustments and stock counts waiting for approval.
- * The creator's own documents never appear as approvable (separation of duties).
+ * The creator's own documents never appear as approvable (separation of duties). Production documents (issue,
+ * return, output) are posted by their production order and never pass through this inbox.
  */
 class ApprovalController extends Controller
 {
@@ -81,7 +82,7 @@ class ApprovalController extends Controller
 
     public function approve(Request $request, StockDocument $document): RedirectResponse
     {
-        abort_unless($document->company_id === Company::current()->id, 404);
+        abort_unless($document->company_id === Company::current()->id && self::approvable($document), 404);
         Gate::authorize('approve', $document);
 
         $document = $this->documents->approve($document, $this->actor($request), (string) $request->input('idempotency_key', ''));
@@ -92,7 +93,7 @@ class ApprovalController extends Controller
 
     public function reject(Request $request, StockDocument $document): RedirectResponse
     {
-        abort_unless($document->company_id === Company::current()->id, 404);
+        abort_unless($document->company_id === Company::current()->id && self::approvable($document), 404);
         Gate::authorize('approve', $document);
 
         $data = $request->validate(['comment' => ['required', 'string', 'max:1000']], ['comment.required' => 'Write a comment to reject the document.']);
@@ -116,6 +117,12 @@ class ApprovalController extends Controller
             ->where('status', DocumentStatus::ForApproval)
             ->whereIn('doc_type', $types === [] ? ['-'] : $types)
             ->where(fn (Builder $query) => $query->whereNull('created_by')->orWhere('created_by', '!=', $user->id));
+    }
+
+    /** The inbox handles only the approvable types; anything else (e.g. production documents) is not found here. */
+    public static function approvable(StockDocument $document): bool
+    {
+        return in_array($document->doc_type, self::TYPES, true);
     }
 
     /** @return Builder<StockCount> */

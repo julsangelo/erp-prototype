@@ -61,6 +61,8 @@ class ReportController extends Controller
                 'allowance' => $money($data['allowance']),
                 'slow_value' => $money($data['slow_value']),
                 'slow_count' => $data['slow_count'],
+                'wip_value' => $money($data['wip']),
+                'wip_orders' => $data['wip_orders'],
             ],
             'groups' => array_map(fn (array $group): array => [
                 'label' => $group['label'],
@@ -157,8 +159,8 @@ class ReportController extends Controller
 
             foreach ($tabs[$key] as $row) {
                 $rows[] = [
-                    $row['item']->sku,
-                    $row['item']->name,
+                    $row['reference'] ?? $row['item']->sku,
+                    isset($row['reference']) ? "{$row['item']->sku} · {$row['item']->name}" : $row['item']->name,
                     $row['item']->baseUom->symbol ?? '',
                     $row['opening']->toFloat(),
                     $row['in']->toFloat(),
@@ -262,7 +264,7 @@ class ReportController extends Controller
     }
 
     /**
-     * @param  array{item: Item, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}  $row
+     * @param  array{item: Item, reference?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}  $row
      * @return array<string, string|null>
      */
     private function birRow(array $row, bool $costs): array
@@ -270,8 +272,8 @@ class ReportController extends Controller
         $precision = $row['item']->baseUom->rounding_precision ?? 4;
 
         return [
-            'code' => $row['item']->sku,
-            'description' => $row['item']->name,
+            'code' => $row['reference'] ?? $row['item']->sku,
+            'description' => isset($row['reference']) ? "{$row['item']->sku} · {$row['item']->name}" : $row['item']->name,
             'uom' => $row['item']->baseUom->symbol ?? '',
             'opening' => Format::qty($row['opening'], $precision),
             'in' => Format::qty($row['in'], $precision),

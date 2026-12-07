@@ -154,6 +154,46 @@ class LotTraceService
     }
 
     /**
+     * Recall propagation for output posted AFTER a component lot was blocked: when any lot issued to the
+     * output's production order is blocked, the lots this output document produced are blocked too.
+     *
+     * @return list<string> lot numbers put on hold
+     */
+    public function blockFromComponents(StockDocument $output): array
+    {
+        if ($output->doc_type !== DocumentType::ProductionOutput || $output->source_id === null) {
+            return [];
+        }
+
+        $blocked = array_values(array_unique($this->componentMoves($output)
+            ->filter(fn (StockMove $move): bool => $move->lot !== null && $move->lot->qc_status === LotStatus::Blocked)
+            ->map(fn (StockMove $move): string => $move->lot->lot_no ?? '')
+            ->all()));
+
+        if ($blocked === []) {
+            return [];
+        }
+
+        $lotIds = StockMove::query()->where('document_id', $output->id)->whereNotNull('lot_id')->pluck('lot_id')->unique()->all();
+        $numbers = [];
+
+        foreach (Lot::query()->whereIn('id', $lotIds)->lockForUpdate()->get() as $lot) {
+            if ($lot->qc_status !== LotStatus::Blocked) {
+                $lot->qc_status = LotStatus::Blocked;
+                $lot->save();
+                ActivityLogger::record('lot.recalled', $lot, "Put lot {$lot->lot_no} on hold: made from blocked component lot(s) ".implode(', ', $blocked).'.', [
+                    'lots' => [$lot->lot_no],
+                    'components' => $blocked,
+                ]);
+            }
+
+            $numbers[] = $lot->lot_no;
+        }
+
+        return $numbers;
+    }
+
+    /**
      * CSV rows of the trace (header first).
      *
      * @return list<list<string>>
@@ -199,6 +239,8 @@ class LotTraceService
                 ->where('stock_moves.lot_id', $current)
                 ->where('stock_documents.doc_type', DocumentType::ProductionIssue->value)
                 ->whereNotNull('stock_documents.source_id')
+                ->whereNull('stock_documents.reversed_by_id')
+                ->whereNull('stock_moves.reversal_of_id')
                 ->get(['stock_documents.source_type', 'stock_documents.source_id']);
 
             foreach ($sources as $source) {
@@ -270,7 +312,8 @@ class LotTraceService
             ->whereHas('document', fn ($query) => $query
                 ->where('doc_type', DocumentType::ProductionIssue)
                 ->where('source_type', $output->source_type)
-                ->where('source_id', $output->source_id))
+                ->where('source_id', $output->source_id)
+                ->whereNull('reversed_by_id'))
             ->whereNull('reversal_of_id')
             ->get();
     }

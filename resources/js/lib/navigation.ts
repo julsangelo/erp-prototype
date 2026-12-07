@@ -57,7 +57,7 @@ export type NavItem = {
     badge?: NavBadgeKey;
 };
 
-export type NavBadgeKey = 'approvals' | 'qc' | 'replen';
+export type NavBadgeKey = 'approvals' | 'qc' | 'replen' | 'production';
 
 export const navGroups: NavGroup[] = [
     'Inventory',
@@ -188,6 +188,7 @@ export const navItems: NavItem[] = [
         icon: 'production',
         permission: 'manufacturing.view',
         feature: 'manufacturing',
+        badge: 'production',
     },
     {
         key: 'manufacturing-work-centers',

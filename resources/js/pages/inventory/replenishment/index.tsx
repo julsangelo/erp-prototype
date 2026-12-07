@@ -18,7 +18,11 @@ import {
     TableRow,
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
-import { index, purchaseRequest } from '@/routes/inventory/replenishment';
+import {
+    index,
+    productionOrders,
+    purchaseRequest,
+} from '@/routes/inventory/replenishment';
 
 type Source = 'all' | 'buy' | 'make';
 
@@ -238,6 +242,27 @@ export default function ReplenishmentIndex({
                             }
                         >
                             Create purchase request ({buy.length})
+                        </Button>
+                    )}
+                    {can.produce && (
+                        <Button
+                            size="sm"
+                            variant={can.purchase ? 'outline' : 'default'}
+                            disabled={make.length === 0}
+                            onClick={() =>
+                                router.post(
+                                    productionOrders(),
+                                    {
+                                        rule_ids: make.map(
+                                            (row) => row.rule_id,
+                                        ),
+                                        warehouse: filters.warehouse,
+                                    },
+                                    { onSuccess: () => setSelected([]) },
+                                )
+                            }
+                        >
+                            Create production orders ({make.length})
                         </Button>
                     )}
                 </div>

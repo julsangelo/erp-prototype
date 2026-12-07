@@ -7,7 +7,10 @@ use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\Feature;
 use App\Inventory\QualityHoldService;
 use App\Inventory\ReplenishmentService;
+use App\Manufacturing\Enums\ProductionOrderStatus;
+use App\Models\Company;
 use App\Models\InventorySetting;
+use App\Models\ProductionOrder;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -94,11 +97,13 @@ class HandleInertiaRequests extends Middleware
     /**
      * Sidebar badge counts, only for signed-in users and only for what they can see.
      *
-     * @return array{approvals: int, qc: int, replen: int}
+     * production = open production orders on the floor (released, in progress, or completed awaiting close).
+     *
+     * @return array{approvals: int, qc: int, replen: int, production: int}
      */
     private function badges(?User $user): array
     {
-        $badges = ['approvals' => 0, 'qc' => 0, 'replen' => 0];
+        $badges = ['approvals' => 0, 'qc' => 0, 'replen' => 0, 'production' => 0];
 
         if ($user === null || ! $user->hasPermission('inventory.items.view')) {
             return $badges;
@@ -116,6 +121,13 @@ class HandleInertiaRequests extends Middleware
         }
 
         $badges['replen'] = app(ReplenishmentService::class)->countBelowMin();
+
+        if (InventorySetting::current()->enabled(Feature::Manufacturing) && $user->hasPermission('manufacturing.view')) {
+            $badges['production'] = ProductionOrder::query()
+                ->where('company_id', Company::current()->id)
+                ->whereIn('status', [ProductionOrderStatus::Released, ProductionOrderStatus::InProgress, ProductionOrderStatus::Completed])
+                ->count();
+        }
 
         return $badges;
     }

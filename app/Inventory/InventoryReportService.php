@@ -7,11 +7,13 @@ use App\Inventory\Enums\ItemClass;
 use App\Inventory\Enums\JournalStatus;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Exceptions\StockRuleException;
+use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Models\Company;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemNrvEstimate;
+use App\Models\ProductionOrder;
 use App\Models\StockMove;
 use App\Models\User;
 use App\Support\ActivityLogger;
@@ -25,6 +27,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Read models of the inventory reports, all built from posted stock moves (never from balances), so any
  * past date can be reported: stock valuation as of a date, the BIR inventory list and the inventory book.
+ * Work in process (production orders, GL 1160) comes from the WIP journals of each order.
  */
 class InventoryReportService
 {
@@ -83,7 +86,9 @@ class InventoryReportService
      *     nrv_rows: list<array{item: Item, qty: BigDecimal, unit_cost: BigDecimal, nrv: BigDecimal|null, write_down: BigDecimal}>,
      *     write_down_needed: BigDecimal,
      *     slow_value: BigDecimal,
-     *     slow_count: int
+     *     slow_count: int,
+     *     wip: BigDecimal,
+     *     wip_orders: int
      * }
      */
     public function valuation(string $asOf, ?int $warehouseId, string $groupBy): array
@@ -119,6 +124,14 @@ class InventoryReportService
             }
         }
 
+        $wip = array_filter($this->wipAsOf($asOf, $warehouseId), fn (BigDecimal $value): bool => ! $value->isZero());
+        $wipTotal = array_reduce($wip, fn (BigDecimal $sum, BigDecimal $value): BigDecimal => $sum->plus($value), BigDecimal::zero());
+
+        if ($wip !== []) {
+            $total = $total->plus($wipTotal);
+            $groups['Work in process'] = ['label' => 'Work in process', 'costing' => 'Actual (production orders)', 'items' => count($wip), 'value' => $wipTotal];
+        }
+
         usort($nrvRows, fn (array $a, array $b): int => $b['write_down']->compareTo($a['write_down']) ?: strcmp($a['item']->sku, $b['item']->sku));
         $allowance = $this->accountBalance([self::ALLOWANCE_ACCOUNT], $asOf)->negated();
         [$slowValue, $slowCount] = $this->slowMoving($stock, $asOf);
@@ -140,7 +153,87 @@ class InventoryReportService
             'write_down_needed' => $needed->isNegative() ? BigDecimal::zero() : $needed,
             'slow_value' => $slowValue,
             'slow_count' => $slowCount,
+            'wip' => $wipTotal,
+            'wip_orders' => count($wip),
         ];
+    }
+
+    /**
+     * WIP value per production order at the end of $asOf: debits minus credits of the WIP account(s) on the
+     * order's journals (stock moves of its production documents, applied labour/overhead, scrap, variance).
+     * With a warehouse, only orders whose source location is in it.
+     *
+     * @return array<int, BigDecimal> production order id => WIP value
+     */
+    public function wipAsOf(string $asOf, ?int $warehouseId = null): array
+    {
+        $accounts = $this->wipAccounts();
+        $marks = implode(', ', array_fill(0, count($accounts), '?'));
+        $rows = DB::table('inventory_journal_entries as j')
+            ->leftJoin('stock_documents as d', 'd.id', '=', 'j.stock_document_id')
+            ->where('j.company_id', Company::current()->id)
+            ->whereDate('j.entry_date', '<=', $asOf)
+            ->where(fn (QueryBuilder $query) => $query->whereIn('j.debit_account', $accounts)->orWhereIn('j.credit_account', $accounts))
+            ->selectRaw('COALESCE(j.production_order_id, CASE WHEN d.source_type = ? THEN d.source_id END) as order_id', [(new ProductionOrder)->getMorphClass()])
+            ->selectRaw("SUM(CASE WHEN j.debit_account IN ({$marks}) THEN j.amount ELSE 0 END) as debit", $accounts)
+            ->selectRaw("SUM(CASE WHEN j.credit_account IN ({$marks}) THEN j.amount ELSE 0 END) as credit", $accounts)
+            ->groupBy('order_id')
+            ->get();
+        $values = [];
+
+        foreach ($rows as $row) {
+            if ($row->order_id !== null) {
+                $values[(int) $row->order_id] = BigDecimal::of((string) $row->debit)->minus(BigDecimal::of((string) $row->credit));
+            }
+        }
+
+        if ($warehouseId !== null && $values !== []) {
+            $inWarehouse = ProductionOrder::query()
+                ->join('locations', 'locations.id', '=', 'production_orders.source_location_id')
+                ->whereIn('production_orders.id', array_keys($values))
+                ->where('locations.warehouse_id', $warehouseId)
+                ->pluck('production_orders.id')
+                ->map(fn ($id): int => (int) $id)
+                ->all();
+            $values = array_intersect_key($values, array_flip($inWarehouse));
+        }
+
+        return $values;
+    }
+
+    /**
+     * Production orders in process at the end of $asOf (released on or before it, not closed or cancelled by then)
+     * with their WIP value.
+     *
+     * @return list<array{order: ProductionOrder, value: BigDecimal}>
+     */
+    public function wipOrders(string $asOf, ?int $warehouseId = null): array
+    {
+        $values = $this->wipAsOf($asOf, $warehouseId);
+        $end = CarbonImmutable::parse($asOf)->endOfDay();
+        $orders = ProductionOrder::query()
+            ->with(['item.baseUom', 'sourceLocation'])
+            ->where('company_id', Company::current()->id)
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $open) => $open
+                    ->whereNotNull('released_at')
+                    ->where('released_at', '<=', $end)
+                    ->where('status', '!=', ProductionOrderStatus::Cancelled)
+                    ->where(fn (Builder $closed) => $closed->whereNull('closed_at')->orWhere('closed_at', '>', $end)))
+                ->orWhereIn('id', array_keys(array_filter($values, fn (BigDecimal $value): bool => ! $value->isZero()))))
+            ->orderBy('number')
+            ->get();
+        $rows = [];
+
+        foreach ($orders as $order) {
+            if ($warehouseId !== null && $order->sourceLocation?->warehouse_id !== $warehouseId) {
+                continue;
+            }
+
+            $rows[] = ['order' => $order, 'value' => $values[$order->id] ?? BigDecimal::zero()];
+        }
+
+        return $rows;
     }
 
     /**
@@ -195,7 +288,10 @@ class InventoryReportService
     /**
      * BIR inventory list for a calendar year: one row per item with opening, in, out, closing, unit cost, total.
      *
-     * @return array<string, list<array{item: Item, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>>
+     * The WIP tab lists production orders in process at year end: in = planned, out = produced so far,
+     * closing = still in process, total = the order's WIP value (GL 1160).
+     *
+     * @return array<string, list<array{item: Item, reference?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>>
      */
     public function birList(int $year, ?int $warehouseId = null): array
     {
@@ -232,11 +328,32 @@ class InventoryReportService
             ];
         }
 
+        foreach ($this->wipOrders($end, $warehouseId) as ['order' => $order, 'value' => $value]) {
+            if ($order->item === null) {
+                continue;
+            }
+
+            $planned = BigDecimal::of($order->planned_qty);
+            $produced = BigDecimal::of($order->produced_qty);
+            $remaining = $planned->minus($produced);
+            $remaining = $remaining->isNegative() ? BigDecimal::zero() : $remaining;
+            $tabs['wip'][] = [
+                'item' => $order->item,
+                'reference' => $order->number,
+                'opening' => BigDecimal::zero(),
+                'in' => $planned,
+                'out' => $produced,
+                'closing' => $remaining,
+                'unit_cost' => $remaining->isPositive() ? $value->dividedBy($remaining, 4, RoundingMode::HalfUp) : BigDecimal::zero(),
+                'total' => $value->toScale(2, RoundingMode::HalfUp),
+            ];
+        }
+
         return $tabs;
     }
 
     /**
-     * BIR class of an item class. WIP holds open production orders (filled once manufacturing exists);
+     * BIR class of an item class. WIP holds open production orders (see birList), not items;
      * semi-finished stock goes to FG until the accountant confirms otherwise.
      */
     public static function birClass(ItemClass $class): string
@@ -328,6 +445,20 @@ class InventoryReportService
         $defaults = InventorySetting::current()->defaultAccounts();
 
         return array_values(array_unique([...self::INVENTORY_ACCOUNTS, $defaults[AccountRole::Inventory->value], $defaults[AccountRole::Wip->value]]));
+    }
+
+    /** @return list<string> */
+    private function wipAccounts(): array
+    {
+        $categoryAccounts = DB::table('item_categories')
+            ->where('company_id', Company::current()->id)
+            ->whereNotNull('wip_account')
+            ->distinct()
+            ->pluck('wip_account')
+            ->map(fn ($account): string => (string) $account)
+            ->all();
+
+        return array_values(array_unique(['1160', InventorySetting::current()->defaultAccounts()[AccountRole::Wip->value], ...$categoryAccounts]));
     }
 
     /**

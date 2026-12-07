@@ -1,6 +1,7 @@
 import type { Auth } from '@/types/auth';
 import type { InventoryShared } from '@/types/inventory';
 import type { UserActionFeedback } from '@/components/user-action-notice';
+import type { NavBadgeKey } from '@/lib/navigation';
 
 declare module 'react' {
     interface InputHTMLAttributes<T> {
@@ -19,7 +20,7 @@ declare module '@inertiajs/core' {
             auth: Auth;
             features: Record<string, boolean>;
             inventory: InventoryShared | null;
-            navBadges: Record<'approvals' | 'qc' | 'replen', number>;
+            navBadges: Record<NavBadgeKey, number>;
             sidebarOpen: boolean;
             [key: string]: unknown;
         };

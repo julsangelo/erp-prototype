@@ -56,6 +56,8 @@ export default function StockValuation({
         allowance: string | null;
         slow_value: string | null;
         slow_count: number;
+        wip_value: string | null;
+        wip_orders: number;
     };
     groups: {
         label: string;
@@ -160,7 +162,17 @@ export default function StockValuation({
                 <Kpi
                     label="Inventory value"
                     value={money(kpis.inventory_value)}
-                    note={kpis.item_count + ' items with stock'}
+                    note={
+                        kpis.item_count +
+                        ' items with stock' +
+                        (kpis.wip_orders > 0
+                            ? ' · WIP ' +
+                              money(kpis.wip_value) +
+                              ' in ' +
+                              kpis.wip_orders +
+                              ' orders'
+                            : '')
+                    }
                 />
                 <Kpi
                     label="GL 1140–1160"

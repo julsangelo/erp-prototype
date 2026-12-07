@@ -102,6 +102,7 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('inventory/replenishment', [ReplenishmentController::class, 'index'])->name('inventory.replenishment.index');
     Route::post('inventory/replenishment/purchase-request', [ReplenishmentController::class, 'purchaseRequest'])->name('inventory.replenishment.purchase-request');
+    Route::post('inventory/replenishment/production-orders', [ReplenishmentController::class, 'productionOrders'])->name('inventory.replenishment.production-orders');
 
     Route::get('reports/stock-valuation', [ReportController::class, 'valuation'])->name('inventory.reports.valuation');
     Route::post('reports/stock-valuation/write-down', [ReportController::class, 'writeDown'])->name('inventory.reports.write-down');

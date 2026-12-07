@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Inventory;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\InventoryPages;
+use App\Inventory\Enums\Feature;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Format;
 use App\Inventory\ReplenishmentService;
 use App\Models\Company;
+use App\Models\InventorySetting;
+use App\Models\User;
 use App\Models\Warehouse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -69,9 +72,35 @@ class ReplenishmentController extends Controller
             }, $rows),
             'can' => [
                 'purchase' => class_exists(self::PURCHASE_REQUESTS) && Gate::allows('purchasing.requests.manage'),
-                'produce' => false,
+                'produce' => InventorySetting::current()->enabled(Feature::Manufacturing) && Gate::allows('manufacturing.orders.manage'),
             ],
         ]);
+    }
+
+    /** Make rows → draft production orders (manufacturing), one per selected rule with an active BOM. */
+    public function productionOrders(Request $request): RedirectResponse
+    {
+        Gate::authorize('manufacturing.orders.manage');
+        abort_unless(InventorySetting::current()->enabled(Feature::Manufacturing), 404);
+
+        $data = $request->validate([
+            'rule_ids' => ['required', 'array', 'min:1'],
+            'rule_ids.*' => ['integer'],
+        ]);
+        $user = $request->user();
+        abort_unless($user instanceof User, 403);
+
+        $result = $this->replenishment->createProductionOrders($user, array_values(array_map('intval', $data['rule_ids'])));
+        $numbers = array_map(fn ($order): string => $order->number, $result['orders']);
+        $message = $numbers === [] ? 'No production orders created.' : count($numbers).' draft production order(s) created: '.implode(', ', $numbers).'.';
+
+        if ($result['skipped'] !== []) {
+            $message .= ' Skipped (no active BOM): '.implode(', ', $result['skipped']).'.';
+        }
+
+        Inertia::flash('message', $message);
+
+        return to_route('inventory.replenishment.index', ['warehouse' => $request->integer('warehouse') ?: null, 'source' => 'make']);
     }
 
     public function purchaseRequest(Request $request): RedirectResponse
