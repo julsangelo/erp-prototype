@@ -497,7 +497,8 @@ class VendorReturnService
             $part = $part->isGreaterThan($qty) ? $qty : $part;
 
             if ($part->isPositive()) {
-                $amount = $part->multipliedBy($line->unit_cost)->toScale(4, RoundingMode::HalfUp);
+                // $part is in PO-line units; unit_cost is per return-line UoM, so take the share of the return line.
+                $amount = $part->multipliedBy($line->qty)->multipliedBy($line->unit_cost)->dividedBy($qty, 4, RoundingMode::HalfUp);
                 $net = $net->plus($amount);
 
                 if ($orderLine->vat_type === VatType::Vatable) {

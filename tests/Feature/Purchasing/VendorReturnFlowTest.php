@@ -4,12 +4,14 @@ namespace Tests\Feature\Purchasing;
 
 use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\DocumentType;
+use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\InventoryBootstrapper;
 use App\Models\ActivityLog;
 use App\Models\ApprovalStep;
 use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Item;
+use App\Models\ItemUomConversion;
 use App\Models\Location;
 use App\Models\Permission;
 use App\Models\PurchaseJournalEntry;
@@ -22,6 +24,7 @@ use App\Models\StockDocumentLine;
 use App\Models\StockMove;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
+use App\Models\Uom;
 use App\Models\User;
 use App\Models\VendorReturn;
 use App\Purchasing\Enums\DebitMemoStatus;
@@ -239,6 +242,58 @@ class VendorReturnFlowTest extends TestCase
         $this->assertSame('510.0000', (string) $entries->firstWhere('credit_account', '2110')?->amount);
         $this->assertSame('61.2000', (string) $entries->firstWhere('credit_account', '1410')?->amount);
         $this->assertTrue($entries->every(fn (PurchaseJournalEntry $entry): bool => $entry->debit_account === '2100'));
+    }
+
+    public function test_the_invoiced_part_is_priced_per_return_unit_when_the_po_unit_differs(): void
+    {
+        // PO in boxes of 12 at 102.00 a box (8.50 a piece); received and returned in pieces.
+        $box = Uom::factory()->sameCategoryAs(Uom::query()->findOrFail($this->bottle->base_uom_id), '1')->create(['symbol' => 'box', 'rounding_precision' => 0]);
+        ItemUomConversion::query()->create([
+            'company_id' => $this->bottle->company_id, 'item_id' => $this->bottle->id, 'uom_id' => $box->id,
+            'factor_to_base' => '12', 'is_purchase' => true, 'is_sales' => false,
+        ]);
+        $order = $this->sentOrder([
+            ['line_type' => 'stock', 'item_id' => $this->bottle->id, 'qty' => '10', 'uom_id' => $box->id, 'unit_price' => '102', 'vat_type' => 'exempt'],
+        ]);
+        $this->receive($order, qty: '120');
+        $orderLine = $order->lines()->firstOrFail();
+        $this->assertSame('10.0000', $orderLine->refresh()->qty_received);
+        $line = StockDocumentLine::query()->where('purchase_order_line_id', $orderLine->id)->firstOrFail();
+        $this->invoiceAndPost($order);
+
+        // 60 pieces = 5 boxes, all of them already billed: the memo claims 60 × 8.50, not 5 × 8.50.
+        $return = $this->approvedReturn($order, $line, '60', ReturnSettlement::DebitMemo);
+        $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $return))->assertSessionHasNoErrors();
+
+        $memo = DebitMemo::query()->where('vendor_return_id', $return->id)->sole();
+        $this->assertSame('510.0000', $memo->amount);
+        $this->assertSame('510.0000', $memo->total);
+    }
+
+    public function test_a_posted_invoice_cannot_be_voided_while_a_vendor_return_memo_stands_on_its_lines(): void
+    {
+        [$order, $line] = $this->receivedOrder();
+        $invoice = $this->invoiceAndPost($order);
+        $return = $this->approvedReturn($order, $line, '60', ReturnSettlement::DebitMemo);
+        $this->actingAs($this->manager)->post(route('purchasing.returns.ship', $return))->assertSessionHasNoErrors();
+        $memo = DebitMemo::query()->where('vendor_return_id', $return->id)->sole();
+        $this->assertNull($memo->supplier_invoice_id);
+
+        try {
+            app(SupplierInvoiceService::class)->void($invoice, User::factory()->withRole('accountant')->create(), 'Keyed wrong.');
+            $this->fail('The invoice was voided.');
+        } catch (DocumentStateException $e) {
+            $this->assertSame('reason', $e->field());
+            $this->assertStringContainsString($memo->number, $e->getMessage());
+        }
+
+        $this->assertSame(SupplierInvoiceStatus::Posted, $invoice->refresh()->status);
+
+        // Once the memo is cancelled the void goes through.
+        $memo->status = DebitMemoStatus::Cancelled;
+        $memo->save();
+        app(SupplierInvoiceService::class)->void($invoice, User::factory()->withRole('accountant')->create(), 'Keyed wrong.');
+        $this->assertSame(SupplierInvoiceStatus::Voided, $invoice->refresh()->status);
     }
 
     public function test_the_debit_memo_has_no_vat_for_exempt_lines(): void

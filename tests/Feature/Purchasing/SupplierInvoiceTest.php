@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Purchasing;
 
+use App\Inventory\Exceptions\DocumentStateException;
 use App\Models\PurchaseJournalEntry;
 use App\Models\PurchasingSetting;
 use App\Models\SupplierInvoice;
@@ -75,6 +76,27 @@ class SupplierInvoiceTest extends TestCase
             ->post(route('purchasing.invoices.store'), $this->invoicePayload($order, [['6000', '8.50']], 'SI-88213'))
             ->assertSessionHasNoErrors();
         $this->assertSame(2, SupplierInvoice::query()->count());
+    }
+
+    public function test_a_matched_invoice_still_posts_after_another_invoice_for_the_same_lines_is_entered(): void
+    {
+        $order = $this->sentOrder(received: ['12000', '0']);
+        $a = $this->service()->create($this->buyer, $this->invoicePayload($order, [['12000', '8.50']]), true);
+        $b = $this->service()->create($this->buyer, $this->invoicePayload($order, [['12000', '8.50']]), true);
+
+        $this->assertSame(SupplierInvoiceStatus::Matched, $a->refresh()->status);
+        $this->assertSame(SupplierInvoiceStatus::Exception, $b->refresh()->status);
+
+        // B is not posted, so it has not used up any billable qty: A posts.
+        $this->service()->post($a, $this->accountant);
+        $this->assertSame(SupplierInvoiceStatus::Posted, $a->refresh()->status);
+        $this->assertSame('12000.0000', $order->lines()->firstOrFail()->qty_invoiced);
+
+        // B now has nothing left to bill: it cannot match or post.
+        $this->service()->match($b, $this->buyer);
+        $this->assertSame(SupplierInvoiceStatus::Exception, $b->refresh()->status);
+        $this->expectException(DocumentStateException::class);
+        $this->service()->post($b, $this->accountant);
     }
 
     public function test_lines_must_come_from_invoiceable_orders_of_one_supplier(): void

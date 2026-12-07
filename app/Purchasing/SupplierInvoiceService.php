@@ -12,6 +12,7 @@ use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierInvoiceLine;
 use App\Models\User;
+use App\Purchasing\Enums\DebitMemoStatus;
 use App\Purchasing\Enums\InvoiceResolution;
 use App\Purchasing\Enums\MatchMode;
 use App\Purchasing\Enums\MatchStatus;
@@ -356,7 +357,7 @@ class SupplierInvoiceService
             $settled = in_array($invoice->resolution, [InvoiceResolution::AcceptDifference, InvoiceResolution::DebitMemo], true);
 
             if (! $settled) {
-                foreach ($this->results($invoice, $lines) as $result) {
+                foreach ($this->results($invoice, $lines, true) as $result) {
                     if ($result['status'] !== MatchStatus::Ok) {
                         throw new DocumentStateException('The purchase order lines changed since this invoice was matched (received qty or price). Match it again first.');
                     }
@@ -434,6 +435,20 @@ class SupplierInvoiceService
 
             if ($invoice->status !== SupplierInvoiceStatus::Posted) {
                 throw new DocumentStateException('Only posted invoices are voided this way; cancel an unposted invoice instead.');
+            }
+
+            // A vendor-return memo is not tied to the invoice, but it credits AP for goods this invoice billed.
+            $returnMemo = DebitMemo::query()
+                ->whereNotNull('vendor_return_id')
+                ->where('status', '!=', DebitMemoStatus::Cancelled->value)
+                ->whereIn('vendor_return_id', DB::table('vendor_return_lines')
+                    ->whereIn('purchase_order_line_id', SupplierInvoiceLine::query()->where('supplier_invoice_id', $invoice->id)->select('purchase_order_line_id'))
+                    ->select('vendor_return_id'))
+                ->orderBy('id')
+                ->first();
+
+            if ($returnMemo !== null) {
+                throw new DocumentStateException("Debit memo {$returnMemo->number} was raised for goods returned from the lines of {$invoice->number}, so the invoice cannot be voided. Cancel that memo or the return first.", 'reason');
             }
 
             $this->debitMemos->releaseForInvoice($invoice, $user);
@@ -517,11 +532,11 @@ class SupplierInvoiceService
      * @param  Collection<int, SupplierInvoiceLine>|null  $lines
      * @return list<LineResult>
      */
-    public function results(SupplierInvoice $invoice, ?Collection $lines = null): array
+    public function results(SupplierInvoice $invoice, ?Collection $lines = null, bool $postedOnly = false): array
     {
         $lines ??= $this->lines($invoice);
 
-        return array_map($this->matcher->line(...), $this->matchInputs($invoice, $lines));
+        return array_map($this->matcher->line(...), $this->matchInputs($invoice, $lines, $postedOnly));
     }
 
     /**
@@ -571,7 +586,7 @@ class SupplierInvoiceService
      * @param  Collection<int, SupplierInvoiceLine>  $lines
      * @return list<MatchInput>
      */
-    private function matchInputs(SupplierInvoice $invoice, Collection $lines): array
+    private function matchInputs(SupplierInvoice $invoice, Collection $lines, bool $postedOnly = false): array
     {
         $tolerance = $this->supplier($invoice)->effectiveTolerance(PurchasingSetting::current());
         $lines->loadMissing('orderLine');
@@ -587,7 +602,7 @@ class SupplierInvoiceService
                 'po_price' => $orderLine->unit_price,
                 'qty_ordered' => $orderLine->qty_ordered,
                 'qty_received' => (string) $orderLine->netReceived(),
-                'qty_invoiced_other' => $elsewhere[$orderLine->id] ?? '0',
+                'qty_invoiced_other' => $postedOnly ? (string) $orderLine->qty_invoiced : ($elsewhere[$orderLine->id] ?? '0'),
                 'qty_pct' => $tolerance['qty_pct'],
                 'price_pct' => $tolerance['price_pct'],
                 'price_amount' => $tolerance['price_amount'],

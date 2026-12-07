@@ -119,6 +119,7 @@ class PurchasingSeeder extends Seeder
             'm.santos@example.com' => ['M. Santos', 'department_head'],
             'r.cruz@example.com' => ['R. Cruz', 'ops_head'],
             'l.tan@example.com' => ['L. Tan', 'finance'],
+            'a.lim@example.com' => ['A. Lim', 'accountant'],
         ];
 
         foreach ($users as $email => [$name, $roleKey]) {
