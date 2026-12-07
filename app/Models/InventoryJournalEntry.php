@@ -19,6 +19,8 @@ use LogicException;
  * @property int|null $stock_document_id
  * @property int|null $stock_move_id
  * @property int|null $production_order_id
+ * @property string|null $source_type
+ * @property int|null $source_id
  * @property CarbonInterface $entry_date
  * @property string $debit_account
  * @property string $credit_account
@@ -68,6 +70,7 @@ class InventoryJournalEntry extends Model
             'stock_document_id' => 'integer',
             'stock_move_id' => 'integer',
             'production_order_id' => 'integer',
+            'source_id' => 'integer',
             'entry_date' => 'date',
             'amount' => 'decimal:4',
             'status' => JournalStatus::class,

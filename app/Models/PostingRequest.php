@@ -10,9 +10,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * @property int $id
  * @property string $idempotency_key
- * @property int $stock_document_id
+ * @property int|null $stock_document_id
  * @property PostingAction $action
- * @property int $result_document_id
+ * @property int|null $result_document_id
+ * @property string|null $source_type
+ * @property int|null $source_id
+ * @property array<string, mixed>|null $result
  * @property int|null $user_id
  * @property CarbonInterface|null $created_at
  * @property-read StockDocument|null $resultDocument
@@ -36,6 +39,8 @@ class PostingRequest extends Model
             'stock_document_id' => 'integer',
             'action' => PostingAction::class,
             'result_document_id' => 'integer',
+            'source_id' => 'integer',
+            'result' => 'array',
             'user_id' => 'integer',
         ];
     }

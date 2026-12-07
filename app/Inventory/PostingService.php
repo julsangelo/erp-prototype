@@ -109,6 +109,7 @@ class PostingService
                 PostingAction::Approve => $this->postDocument($locked, $user, $settings, true),
                 PostingAction::Receive => $this->receiveDocument($locked, $user, $settings),
                 PostingAction::Reverse => $this->reverseDocument($locked, $user, $settings),
+                PostingAction::Revalue => throw new DocumentStateException('Revaluations are posted by ReceiptRevaluationService.'),
             };
 
             PostingRequest::query()->create([
