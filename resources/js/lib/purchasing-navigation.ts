@@ -13,7 +13,7 @@ export type PurchasingNavIcon =
     | 'requests'
     | 'orders'
     | 'suppliers'
-    | 'approvals'
+    | 'inbox'
     | 'invoices'
     | 'exceptions'
     | 'memos'
@@ -82,7 +82,7 @@ export const purchasingNavItems: NavItem[] = [
         label: 'Approvals',
         group: 'Purchasing',
         href: () => approvals().url,
-        icon: 'approvals',
+        icon: 'inbox',
         permission: [
             'purchasing.requests.approve',
             'purchasing.orders.approve',
@@ -107,7 +107,7 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
         'M15 21V11h6v10',
         'M2 21h20M7 10h4M7 14h4M7 18h4',
     ],
-    approvals: ['M4 4h16v12H4Z', 'M8 20h8M12 16v4', 'm9 10 2 2 4-4'],
+    inbox: ['M4 4h16v12H4Z', 'M8 20h8M12 16v4', 'm9 10 2 2 4-4'],
     invoices: ['M6 2h12v20l-3-2-3 2-3-2-3 2Z', 'M9 7h6M9 11h6M9 15h4'],
     exceptions: ['M12 3 2 20h20Z', 'M12 10v4M12 17h.01'],
     memos: ['M5 3h14v18H5Z', 'M9 8h6M9 12h6', 'M9 16h3'],
