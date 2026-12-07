@@ -18,6 +18,28 @@ export function parseDecimal(value: string): Decimal | null {
     return { n: BigInt(whole + fraction), scale: fraction.length };
 }
 
+export const ZERO: Decimal = { n: 0n, scale: 0 };
+
+/** Both values at the larger of their scales. */
+function align(a: Decimal, b: Decimal): [bigint, bigint, number] {
+    const scale = Math.max(a.scale, b.scale);
+
+    return [a.n * pow10(scale - a.scale), b.n * pow10(scale - b.scale), scale];
+}
+
+export function add(a: Decimal, b: Decimal): Decimal {
+    const [x, y, scale] = align(a, b);
+
+    return { n: x + y, scale };
+}
+
+/** a − b; callers keep a ≥ b, since values are non-negative. */
+export function subtract(a: Decimal, b: Decimal): Decimal {
+    const [x, y, scale] = align(a, b);
+
+    return { n: x - y, scale };
+}
+
 export function multiply(a: Decimal, b: Decimal): Decimal {
     return { n: a.n * b.n, scale: a.scale + b.scale };
 }

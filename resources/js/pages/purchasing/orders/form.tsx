@@ -10,6 +10,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/app-layout';
+import { formatDecimal, roundTo } from '@/lib/decimal';
+import type { Decimal } from '@/lib/decimal';
+import { previewAmount, previewTotals } from '@/lib/purchase-orders';
 import { cn } from '@/lib/utils';
 import {
     amend,
@@ -61,10 +64,8 @@ type OrderForm = {
     lines: LineForm[];
 };
 
-const pesos = new Intl.NumberFormat('en-PH', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-});
+/** Two decimals with thousands separators, rounded HALF_UP like the server. */
+const pesos = (value: Decimal) => formatDecimal(roundTo(value, 2));
 
 let nextKey = 0;
 const newKey = () => 'line-' + nextKey++;
@@ -92,7 +93,7 @@ export default function PurchaseOrderFormPage({
         options.items.map((item) => [String(item.id), item]),
     );
     const ewtRate = new Map(
-        options.ewtCodes.map((code) => [code.code, Number(code.rate)]),
+        options.ewtCodes.map((code) => [code.code, code.rate]),
     );
 
     function ewtFor(supplierId: string, type: LineTypeKey): string {
@@ -322,37 +323,15 @@ export default function PurchaseOrderFormPage({
         });
     }
 
-    function lineAmount(line: LineForm) {
-        const amount = Number(line.qty || 0) * Number(line.unit_price || 0);
-
-        return Number.isFinite(amount) ? amount : 0;
-    }
-
-    const preview = data.lines.reduce(
-        (totals, line) => {
-            const amount = lineAmount(line);
-            const vatable = line.vat_type === 'vatable';
-            const base =
-                vatable && settings.prices_include_vat ? amount / 1.12 : amount;
-            const vat = vatable
-                ? settings.prices_include_vat
-                    ? amount - base
-                    : amount * 0.12
-                : 0;
-            const rate =
-                settings.ewt_enabled && line.ewt_atc
-                    ? (ewtRate.get(line.ewt_atc) ?? 0)
-                    : 0;
-
-            return {
-                base: totals.base + base,
-                vat: totals.vat + vat,
-                ewt: totals.ewt + (base * rate) / 100,
-            };
-        },
-        { base: 0, vat: 0, ewt: 0 },
+    const preview = previewTotals(
+        data.lines.map((line) => ({
+            qty: line.qty,
+            unit_price: line.unit_price,
+            vat_type: line.vat_type,
+            ewt_rate: line.ewt_atc ? (ewtRate.get(line.ewt_atc) ?? '') : '',
+        })),
+        settings,
     );
-    const total = preview.base + preview.vat;
 
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -734,7 +713,7 @@ export default function PurchaseOrderFormPage({
                                     </span>
                                     <div className="flex items-center gap-3">
                                         <span className="text-sm tabular-nums">
-                                            {pesos.format(lineAmount(line))}
+                                            {pesos(previewAmount(line))}
                                         </span>
                                         <Button
                                             type="button"
@@ -1101,21 +1080,21 @@ export default function PurchaseOrderFormPage({
                         </h2>
                         <dl className="grid gap-1.5 text-sm">
                             <PreviewRow label="Net of VAT">
-                                {pesos.format(preview.base)}
+                                {pesos(preview.base)}
                             </PreviewRow>
                             <PreviewRow label="VAT 12%">
-                                {pesos.format(preview.vat)}
+                                {pesos(preview.vat)}
                             </PreviewRow>
                             <PreviewRow label="Total" strong>
-                                {pesos.format(total)}
+                                {pesos(preview.total)}
                             </PreviewRow>
                             {settings.ewt_enabled && (
                                 <PreviewRow label="EWT to withhold" minus>
-                                    {pesos.format(preview.ewt)}
+                                    {pesos(preview.ewt)}
                                 </PreviewRow>
                             )}
                             <PreviewRow label="Net payable" strong>
-                                {pesos.format(total - preview.ewt)}
+                                {pesos(preview.net_payable)}
                             </PreviewRow>
                         </dl>
                         <p className="text-xs text-muted-foreground">
