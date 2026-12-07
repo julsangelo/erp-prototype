@@ -1,0 +1,891 @@
+<?php
+
+namespace App\Purchasing;
+
+use App\Approvals\ApprovalService;
+use App\Inventory\Enums\ItemType;
+use App\Inventory\Enums\LocationType;
+use App\Inventory\Exceptions\DocumentStateException;
+use App\Inventory\Exceptions\UomConversionException;
+use App\Inventory\UomConverter;
+use App\Models\ApprovalStep;
+use App\Models\Company;
+use App\Models\Department;
+use App\Models\Item;
+use App\Models\Location;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
+use App\Models\PurchaseOrderRevision;
+use App\Models\PurchasingSetting;
+use App\Models\Supplier;
+use App\Models\Uom;
+use App\Models\User;
+use App\Purchasing\Enums\ApprovalDocumentType;
+use App\Purchasing\Enums\ApprovalStepStatus;
+use App\Purchasing\Enums\LineType;
+use App\Purchasing\Enums\PurchaseOrderStatus;
+use App\Purchasing\Enums\PurchasingFeature;
+use App\Purchasing\Enums\RevisionStatus;
+use App\Purchasing\Enums\VatStatus;
+use App\Purchasing\Enums\VatType;
+use App\Support\ActivityLogger;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Purchase order lifecycle: draft → for approval → approved → sent, amendments (revision n+1
+ * through approval, applied only when approved) and cancellation.
+ *
+ * Payload (create, update, amend):
+ * {supplier_id, order_date, expected_date?, department_id?, ship_to_location_id?, currency?, fx_rate?,
+ *  payment_terms_days?, notes?, lines: [{id?, line_type, item_id?, description?, expense_account?, asset_class?,
+ *  deliver_to_location_id?, qty, uom_id?, uom_label?, unit_price, vat_type?, ewt_atc?, expected_date?}]}
+ *
+ * @phpstan-type LineSnapshot array{id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
+ * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null}
+ * @phpstan-type Totals array{subtotal: string, vatable_amount: string, zero_rated_amount: string, exempt_amount: string, vat_amount: string, total: string, ewt_amount: string, net_payable: string}
+ * @phpstan-type Snapshot array{header: Header, lines: list<LineSnapshot>, totals: Totals}
+ */
+class PurchaseOrderService
+{
+    public const string PREFIX = 'PUR';
+
+    public const string SENT_EDIT_MESSAGE = 'Sent purchase orders cannot be edited. Create an amendment.';
+
+    public const string RECEIVED_CANCEL_MESSAGE = 'Received purchase orders cannot be cancelled; close the remaining qty instead.';
+
+    public function __construct(
+        private readonly ApprovalService $approvals,
+        private readonly PurchasingNumberer $numberer,
+        private readonly UomConverter $converter,
+    ) {}
+
+    /** @param array<string, mixed> $data */
+    public function createDraft(User $user, array $data): PurchaseOrder
+    {
+        return DB::transaction(function () use ($user, $data): PurchaseOrder {
+            $settings = PurchasingSetting::current();
+            $companyId = Company::current()->id;
+            $snapshot = $this->build($data, $settings);
+
+            $order = new PurchaseOrder;
+            $order->company_id = $companyId;
+            $order->number = $this->numberer->next(self::PREFIX, $companyId, now()->year);
+            $order->status = PurchaseOrderStatus::Draft;
+            $order->revision = 1;
+            $order->buyer_id = $user->id;
+            $order->created_by = $user->id;
+            $order->updated_by = $user->id;
+            $this->applyHeader($order, $snapshot);
+            $order->save();
+            $this->syncLines($order, $snapshot['lines']);
+
+            ActivityLogger::record('purchase_order.created', $order, "Created purchase order {$order->number}.", [
+                'after' => ['total' => $order->total, 'lines' => count($snapshot['lines'])],
+            ]);
+
+            return $order;
+        }, attempts: 3);
+    }
+
+    /** @param array<string, mixed> $data */
+    public function updateDraft(PurchaseOrder $order, User $user, array $data): PurchaseOrder
+    {
+        return DB::transaction(function () use ($order, $user, $data): PurchaseOrder {
+            $order = $this->lock($order);
+            $this->assertDraft($order);
+            $before = ['total' => $order->total, 'supplier_id' => $order->supplier_id];
+
+            $snapshot = $this->build($data, PurchasingSetting::current(), $order);
+            $this->applyHeader($order, $snapshot);
+            $order->updated_by = $user->id;
+            $order->save();
+            $this->syncLines($order, $snapshot['lines']);
+
+            ActivityLogger::record('purchase_order.updated', $order, "Updated purchase order {$order->number}.", [
+                'before' => $before,
+                'after' => ['total' => $order->total, 'supplier_id' => $order->supplier_id],
+            ]);
+
+            return $order;
+        }, attempts: 3);
+    }
+
+    public function submit(PurchaseOrder $order, User $user): PurchaseOrder
+    {
+        return DB::transaction(function () use ($order, $user): PurchaseOrder {
+            $order = $this->lock($order);
+            $this->assertDraft($order);
+
+            if (! $order->lines()->exists()) {
+                throw new DocumentStateException('Add at least one line before submitting.', 'lines');
+            }
+
+            $order->status = PurchaseOrderStatus::ForApproval;
+            $order->submitted_at = now();
+            $order->updated_by = $user->id;
+            $order->save();
+
+            ActivityLogger::record('purchase_order.submitted', $order, "Submitted purchase order {$order->number} for approval.", [
+                'before' => ['status' => PurchaseOrderStatus::Draft->value],
+                'after' => ['status' => PurchaseOrderStatus::ForApproval->value],
+            ]);
+
+            $this->approvals->start($order);
+
+            return $order;
+        }, attempts: 3);
+    }
+
+    /**
+     * Called by the approval engine (inside its transaction) after the last step is approved.
+     */
+    public function applyApproval(PurchaseOrder $order, User $approver): void
+    {
+        $order = $this->lock($order);
+
+        if ($order->pending_revision !== null) {
+            $this->applyAmendment($order, $approver);
+
+            return;
+        }
+
+        if ($order->status !== PurchaseOrderStatus::ForApproval) {
+            throw new DocumentStateException('This purchase order is not waiting for approval.');
+        }
+
+        $order->status = PurchaseOrderStatus::Approved;
+        $order->approved_at = now();
+        $order->save();
+
+        $revision = PurchaseOrderRevision::query()->firstOrNew(['purchase_order_id' => $order->id, 'revision' => $order->revision]);
+        $revision->purchase_order_id = $order->id;
+        $revision->status = RevisionStatus::Approved;
+        $revision->snapshot = $this->snapshot($order);
+        $revision->created_by ??= $order->created_by;
+        $revision->approved_by = $approver->id;
+        $revision->approved_at = now();
+        $revision->save();
+
+        ActivityLogger::record('purchase_order.approved', $order, "Purchase order {$order->number} approved.", [
+            'before' => ['status' => PurchaseOrderStatus::ForApproval->value],
+            'after' => ['status' => PurchaseOrderStatus::Approved->value],
+            'revision' => $order->revision,
+        ]);
+    }
+
+    /**
+     * Called by the approval engine (inside its transaction) when a step is rejected.
+     * A rejected order goes back to draft; a rejected amendment leaves the order unchanged.
+     */
+    public function applyRejection(PurchaseOrder $order, User $approver, string $comment): void
+    {
+        $order = $this->lock($order);
+
+        if ($order->pending_revision !== null) {
+            $revision = $this->pendingRevision($order);
+            $revision->status = RevisionStatus::Rejected;
+            $revision->save();
+
+            $number = $order->pending_revision;
+            $order->pending_revision = null;
+            $order->save();
+            $order->unsetRelation('pendingRevision');
+
+            ActivityLogger::record('purchase_order.amendment_rejected', $order, "Amendment Rev {$number} of {$order->number} rejected; the order is unchanged.", [
+                'revision' => $number,
+                'comment' => $comment,
+            ]);
+
+            return;
+        }
+
+        $order->status = PurchaseOrderStatus::Draft;
+        $order->save();
+
+        ActivityLogger::record('purchase_order.rejected', $order, "Purchase order {$order->number} rejected and returned to draft.", [
+            'before' => ['status' => PurchaseOrderStatus::ForApproval->value],
+            'after' => ['status' => PurchaseOrderStatus::Draft->value],
+            'comment' => $comment,
+        ]);
+    }
+
+    public function send(PurchaseOrder $order, User $user): PurchaseOrder
+    {
+        return DB::transaction(function () use ($order, $user): PurchaseOrder {
+            $order = $this->lock($order);
+
+            if ($order->status !== PurchaseOrderStatus::Approved) {
+                throw new DocumentStateException('Only approved purchase orders can be sent.');
+            }
+
+            $order->status = PurchaseOrderStatus::Sent;
+            $order->sent_at = now();
+            $order->updated_by = $user->id;
+            $order->save();
+
+            ActivityLogger::record('purchase_order.sent', $order, "Sent purchase order {$order->number} to the supplier.", [
+                'before' => ['status' => PurchaseOrderStatus::Approved->value],
+                'after' => ['status' => PurchaseOrderStatus::Sent->value],
+            ]);
+
+            return $order;
+        }, attempts: 3);
+    }
+
+    /**
+     * Propose a change to a sent order: a new revision that goes through approval with the new total.
+     * Nothing on the order changes until the amendment is approved.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function amend(PurchaseOrder $order, User $user, array $data, ?string $changeNote): PurchaseOrderRevision
+    {
+        return DB::transaction(function () use ($order, $user, $data, $changeNote): PurchaseOrderRevision {
+            $order = $this->lock($order);
+
+            if (! $order->isAmendable()) {
+                throw new DocumentStateException('Only sent purchase orders can be amended. Edit the draft instead.');
+            }
+
+            if ($order->pending_revision !== null) {
+                throw new DocumentStateException("Amendment Rev {$order->pending_revision} is still waiting for approval.");
+            }
+
+            $snapshot = $this->build($data, PurchasingSetting::current(), $order, amending: true);
+            $number = (int) PurchaseOrderRevision::query()->where('purchase_order_id', $order->id)->max('revision');
+            $number = max($number, $order->revision) + 1;
+            $note = $changeNote === null ? null : trim($changeNote);
+
+            $revision = new PurchaseOrderRevision([
+                'revision' => $number,
+                'status' => RevisionStatus::ForApproval,
+                'snapshot' => $snapshot,
+                'change_note' => $note === '' ? null : $note,
+            ]);
+            $revision->purchase_order_id = $order->id;
+            $revision->created_by = $user->id;
+            $revision->save();
+
+            $order->pending_revision = $number;
+            $order->updated_by = $user->id;
+            $order->save();
+            $order->unsetRelation('pendingRevision');
+
+            ActivityLogger::record('purchase_order.amendment_requested', $order, "Requested amendment Rev {$number} of {$order->number}.", [
+                'revision' => $number,
+                'before' => ['total' => $order->total],
+                'after' => ['total' => $snapshot['totals']['total']],
+                'change_note' => $revision->change_note,
+            ]);
+
+            $this->approvals->start($order);
+
+            return $revision;
+        }, attempts: 3);
+    }
+
+    public function cancel(PurchaseOrder $order, User $user, string $reason): PurchaseOrder
+    {
+        $reason = trim($reason);
+
+        if ($reason === '') {
+            throw ValidationException::withMessages(['reason' => 'Give a reason for cancelling.']);
+        }
+
+        return DB::transaction(function () use ($order, $user, $reason): PurchaseOrder {
+            $order = $this->lock($order);
+            $cancellable = [PurchaseOrderStatus::Draft, PurchaseOrderStatus::ForApproval, PurchaseOrderStatus::Approved, PurchaseOrderStatus::Sent];
+            $received = $order->lines()->where('qty_received', '>', 0)->exists();
+
+            if ($received || $order->status === PurchaseOrderStatus::PartiallyReceived || $order->status === PurchaseOrderStatus::Received) {
+                throw new DocumentStateException(self::RECEIVED_CANCEL_MESSAGE);
+            }
+
+            if (! in_array($order->status, $cancellable, true)) {
+                throw new DocumentStateException("A {$order->status->label()} purchase order cannot be cancelled.");
+            }
+
+            $before = $order->status;
+
+            ApprovalStep::query()
+                ->where('company_id', $order->company_id)
+                ->where('document_type', ApprovalDocumentType::PurchaseOrder)
+                ->where('document_id', $order->id)
+                ->whereIn('status', [ApprovalStepStatus::Waiting, ApprovalStepStatus::Pending])
+                ->update(['status' => ApprovalStepStatus::Skipped->value, 'updated_at' => now()]);
+
+            if ($order->pending_revision !== null) {
+                $revision = $this->pendingRevision($order);
+                $revision->status = RevisionStatus::Rejected;
+                $revision->save();
+                $order->pending_revision = null;
+            }
+
+            $order->status = PurchaseOrderStatus::Cancelled;
+            $order->void_reason = $reason;
+            $order->cancelled_at = now();
+            $order->cancelled_by = $user->id;
+            $order->updated_by = $user->id;
+            $order->save();
+
+            ActivityLogger::record('purchase_order.cancelled', $order, "Cancelled purchase order {$order->number}.", [
+                'before' => ['status' => $before->value],
+                'after' => ['status' => PurchaseOrderStatus::Cancelled->value],
+                'reason' => $reason,
+            ]);
+
+            return $order;
+        }, attempts: 3);
+    }
+
+    /**
+     * The order as stored: header, lines and totals.
+     *
+     * @return Snapshot
+     */
+    public function snapshot(PurchaseOrder $order): array
+    {
+        $lines = [];
+
+        foreach ($order->lines()->get() as $line) {
+            $lines[] = [
+                'id' => $line->id,
+                'line_no' => $line->line_no,
+                'line_type' => $line->line_type->value,
+                'item_id' => $line->item_id,
+                'description' => $line->description,
+                'expense_account' => $line->expense_account,
+                'asset_class' => $line->asset_class,
+                'deliver_to_location_id' => $line->deliver_to_location_id,
+                'qty_ordered' => $line->qty_ordered,
+                'uom_id' => $line->uom_id,
+                'uom_label' => $line->uom_label,
+                'unit_price' => $line->unit_price,
+                'amount' => $line->amount,
+                'vat_type' => $line->vat_type->value,
+                'vat_amount' => $line->vat_amount,
+                'ewt_atc' => $line->ewt_atc,
+                'ewt_rate' => $line->ewt_rate,
+                'ewt_amount' => $line->ewt_amount,
+                'expected_date' => $line->expected_date?->toDateString(),
+            ];
+        }
+
+        return [
+            'header' => [
+                'supplier_id' => $order->supplier_id,
+                'order_date' => $order->order_date->toDateString(),
+                'expected_date' => $order->expected_date?->toDateString(),
+                'department_id' => $order->department_id,
+                'ship_to_location_id' => $order->ship_to_location_id,
+                'currency' => $order->currency,
+                'fx_rate' => $order->fx_rate,
+                'payment_terms_days' => $order->payment_terms_days,
+                'match_mode' => $order->match_mode->value,
+                'notes' => $order->notes,
+            ],
+            'lines' => $lines,
+            'totals' => [
+                'subtotal' => $order->subtotal,
+                'vatable_amount' => $order->vatable_amount,
+                'zero_rated_amount' => $order->zero_rated_amount,
+                'exempt_amount' => $order->exempt_amount,
+                'vat_amount' => $order->vat_amount,
+                'total' => $order->total,
+                'ewt_amount' => $order->ewt_amount,
+                'net_payable' => $order->net_payable,
+            ],
+        ];
+    }
+
+    private function applyAmendment(PurchaseOrder $order, User $approver): void
+    {
+        $revision = $this->pendingRevision($order);
+        /** @var Snapshot $snapshot */
+        $snapshot = $revision->snapshot;
+        $before = $order->total;
+
+        $this->assertReceiptsKept($order, $snapshot['lines']);
+        $this->applyHeader($order, $snapshot);
+        $order->revision = $revision->revision;
+        $order->pending_revision = null;
+        $order->save();
+        $order->unsetRelation('pendingRevision');
+        $this->syncLines($order, $snapshot['lines']);
+
+        $revision->status = RevisionStatus::Approved;
+        $revision->snapshot = $this->snapshot($order);
+        $revision->approved_by = $approver->id;
+        $revision->approved_at = now();
+        $revision->save();
+
+        ActivityLogger::record('purchase_order.amended', $order, "Amendment Rev {$revision->revision} of {$order->number} approved and applied.", [
+            'revision' => $revision->revision,
+            'before' => ['total' => $before],
+            'after' => ['total' => $order->total],
+        ]);
+    }
+
+    private function pendingRevision(PurchaseOrder $order): PurchaseOrderRevision
+    {
+        return PurchaseOrderRevision::query()
+            ->where('purchase_order_id', $order->id)
+            ->where('revision', $order->pending_revision)
+            ->lockForUpdate()
+            ->firstOrFail();
+    }
+
+    private function lock(PurchaseOrder $order): PurchaseOrder
+    {
+        return PurchaseOrder::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+    }
+
+    private function assertDraft(PurchaseOrder $order): void
+    {
+        if ($order->isDraft()) {
+            return;
+        }
+
+        throw new DocumentStateException(match ($order->status) {
+            PurchaseOrderStatus::ForApproval => 'This purchase order is waiting for approval and cannot be edited.',
+            PurchaseOrderStatus::Approved => 'Approved purchase orders cannot be edited. Send it, or cancel and raise a new one.',
+            PurchaseOrderStatus::Cancelled => 'Cancelled purchase orders cannot be edited.',
+            default => self::SENT_EDIT_MESSAGE,
+        });
+    }
+
+    /** @param Snapshot $snapshot */
+    private function applyHeader(PurchaseOrder $order, array $snapshot): void
+    {
+        $header = $snapshot['header'];
+        $totals = $snapshot['totals'];
+
+        $order->fill([
+            'supplier_id' => $header['supplier_id'],
+            'order_date' => $header['order_date'],
+            'expected_date' => $header['expected_date'],
+            'department_id' => $header['department_id'],
+            'ship_to_location_id' => $header['ship_to_location_id'],
+            'currency' => $header['currency'],
+            'fx_rate' => $header['fx_rate'],
+            'payment_terms_days' => $header['payment_terms_days'],
+            'match_mode' => $header['match_mode'],
+            'notes' => $header['notes'],
+        ]);
+
+        foreach ($totals as $field => $value) {
+            $order->{$field} = $value;
+        }
+    }
+
+    /**
+     * Make the order's lines match the given lines: update by id, add new ones, remove the rest.
+     *
+     * @param  list<LineSnapshot>  $lines
+     */
+    private function syncLines(PurchaseOrder $order, array $lines): void
+    {
+        $existing = $order->lines()->get()->keyBy('id');
+        $kept = [];
+
+        foreach ($lines as $position => $values) {
+            $line = $values['id'] !== null ? $existing->get($values['id']) : null;
+            $line ??= new PurchaseOrderLine;
+            $line->purchase_order_id = $order->id;
+            $line->fill([
+                'line_no' => $position + 1,
+                'line_type' => $values['line_type'],
+                'item_id' => $values['item_id'],
+                'description' => $values['description'],
+                'expense_account' => $values['expense_account'],
+                'asset_class' => $values['asset_class'],
+                'deliver_to_location_id' => $values['deliver_to_location_id'],
+                'qty_ordered' => $values['qty_ordered'],
+                'uom_id' => $values['uom_id'],
+                'uom_label' => $values['uom_label'],
+                'unit_price' => $values['unit_price'],
+                'amount' => $values['amount'],
+                'vat_type' => $values['vat_type'],
+                'vat_amount' => $values['vat_amount'],
+                'ewt_atc' => $values['ewt_atc'],
+                'ewt_rate' => $values['ewt_rate'],
+                'ewt_amount' => $values['ewt_amount'],
+                'expected_date' => $values['expected_date'],
+            ]);
+            $line->save();
+            $kept[] = $line->id;
+        }
+
+        PurchaseOrderLine::query()
+            ->where('purchase_order_id', $order->id)
+            ->whereNotIn('id', $kept)
+            ->delete();
+
+        $order->unsetRelation('lines');
+    }
+
+    /**
+     * Receipts recorded since the amendment was raised must still fit it.
+     *
+     * @param  list<LineSnapshot>  $lines
+     */
+    private function assertReceiptsKept(PurchaseOrder $order, array $lines): void
+    {
+        $proposed = [];
+
+        foreach ($lines as $line) {
+            if ($line['id'] !== null) {
+                $proposed[$line['id']] = $line;
+            }
+        }
+
+        foreach ($order->lines()->get() as $live) {
+            $touched = BigDecimal::of($live->qty_received)->isPositive() || BigDecimal::of($live->qty_invoiced)->isPositive();
+            $line = $proposed[$live->id] ?? null;
+
+            if ($touched && $line === null) {
+                throw new DocumentStateException("Line {$live->line_no} has been received and cannot be removed.");
+            }
+
+            if ($line !== null && BigDecimal::of($line['qty_ordered'])->isLessThan($live->qty_received)) {
+                throw new DocumentStateException("Line {$live->line_no}: the ordered qty cannot go below the {$live->qty_received} already received.");
+            }
+        }
+    }
+
+    /**
+     * Validate a payload against the business rules and turn it into a snapshot with amounts.
+     *
+     * @param  array<string, mixed>  $data
+     * @return Snapshot
+     */
+    private function build(array $data, PurchasingSetting $settings, ?PurchaseOrder $order = null, bool $amending = false): array
+    {
+        $errors = [];
+        $companyId = Company::current()->id;
+
+        $supplierId = $amending && $order !== null ? $order->supplier_id : $this->intOrNull($data['supplier_id'] ?? null);
+        $supplier = $supplierId === null ? null : Supplier::query()->where('company_id', $companyId)->find($supplierId);
+
+        if ($supplier === null) {
+            throw ValidationException::withMessages(['supplier_id' => 'Choose a supplier.']);
+        }
+
+        if ($supplier->isArchived() && ! ($order !== null && $order->supplier_id === $supplier->id)) {
+            $errors['supplier_id'] = 'This supplier is archived. Choose an active supplier.';
+        }
+
+        $departmentId = $this->intOrNull($data['department_id'] ?? null);
+
+        if ($departmentId !== null && ! Department::query()->where('company_id', $companyId)->whereKey($departmentId)->where('status', 'active')->exists()) {
+            $errors['department_id'] = 'Choose an active department.';
+        }
+
+        $shipToId = $this->intOrNull($data['ship_to_location_id'] ?? null);
+
+        if ($shipToId !== null && ! $this->isInternalLocation($shipToId)) {
+            $errors['ship_to_location_id'] = 'Choose an active warehouse location.';
+        }
+
+        [$currency, $fxRate] = $this->currency($data, $settings, $supplier, $errors);
+
+        $orderDate = $data['order_date'] ?? ($order?->order_date->toDateString() ?? now()->toDateString());
+        $terms = $this->intOrNull($data['payment_terms_days'] ?? null) ?? ($order !== null && $order->supplier_id === $supplier->id ? $order->payment_terms_days : $supplier->payment_terms_days);
+        $matchMode = $order !== null && $order->supplier_id === $supplier->id ? $order->match_mode->value : $supplier->match_mode->value;
+        $notes = isset($data['notes']) && is_string($data['notes']) && trim($data['notes']) !== '' ? trim($data['notes']) : null;
+
+        $rawLines = is_array($data['lines'] ?? null) ? array_values($data['lines']) : [];
+        $existing = $order?->lines()->get()->keyBy('id');
+        $lines = [];
+
+        foreach ($rawLines as $position => $raw) {
+            $lines[] = $this->line(is_array($raw) ? $raw : [], $position, $settings, $supplier, $existing, $amending, $errors);
+        }
+
+        if ($amending && $existing !== null) {
+            $proposedIds = array_filter(array_map(fn (array $line): ?int => $line['id'], $lines));
+
+            foreach ($existing as $live) {
+                $touched = BigDecimal::of($live->qty_received)->isPositive() || BigDecimal::of($live->qty_invoiced)->isPositive();
+
+                if ($touched && ! in_array($live->id, $proposedIds, true)) {
+                    $errors['lines'] = "Line {$live->line_no} has been received and cannot be removed.";
+                }
+            }
+        }
+
+        if ($amending && $lines === []) {
+            $errors['lines'] = 'An amendment needs at least one line. Cancel the order instead.';
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        $calculation = PurchaseOrderCalculator::forSettings($settings)->calculate(array_map(fn (array $line): array => [
+            'qty' => $line['qty_ordered'],
+            'unit_price' => $line['unit_price'],
+            'vat_type' => $line['vat_type'],
+            'ewt_rate' => $line['ewt_rate'],
+        ], $lines));
+
+        $priced = [];
+
+        foreach ($lines as $position => $line) {
+            $result = $calculation['lines'][$position];
+            $priced[] = [
+                ...$line,
+                'amount' => $result['amount'],
+                'vat_amount' => $result['vat_amount'],
+                'ewt_amount' => $result['ewt_amount'],
+            ];
+        }
+
+        return [
+            'header' => [
+                'supplier_id' => $supplier->id,
+                'order_date' => is_string($orderDate) ? Carbon::parse($orderDate)->toDateString() : now()->toDateString(),
+                'expected_date' => $this->dateOrNull($data['expected_date'] ?? null),
+                'department_id' => $departmentId,
+                'ship_to_location_id' => $shipToId,
+                'currency' => $currency,
+                'fx_rate' => $fxRate,
+                'payment_terms_days' => $terms,
+                'match_mode' => $matchMode,
+                'notes' => $notes,
+            ],
+            'lines' => $priced,
+            'totals' => $calculation['totals'],
+        ];
+    }
+
+    /**
+     * Currency and rate; forced to PHP @ 1 while multi-currency is off.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, string>  $errors
+     * @return array{string, string}
+     */
+    private function currency(array $data, PurchasingSetting $settings, Supplier $supplier, array &$errors): array
+    {
+        if (! $settings->enabled(PurchasingFeature::MultiCurrency)) {
+            return ['PHP', '1'];
+        }
+
+        $currency = $data['currency'] ?? null;
+        $currency = is_string($currency) && $currency !== '' ? strtoupper($currency) : $supplier->currency;
+
+        if (preg_match('/^[A-Z]{3}$/', $currency) !== 1) {
+            $errors['currency'] = 'Use a three-letter currency code, e.g. USD.';
+
+            return ['PHP', '1'];
+        }
+
+        if ($currency === 'PHP') {
+            return ['PHP', '1'];
+        }
+
+        $rate = $data['fx_rate'] ?? null;
+
+        if (! is_numeric($rate) || BigDecimal::of((string) $rate)->isNegativeOrZero()) {
+            $errors['fx_rate'] = 'Enter the exchange rate to pesos.';
+
+            return [$currency, '1'];
+        }
+
+        return [$currency, (string) BigDecimal::of((string) $rate)->toScale(6, RoundingMode::HalfUp)];
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @param  Collection<int, PurchaseOrderLine>|null  $existing
+     * @param  array<string, string>  $errors
+     * @return LineSnapshot
+     */
+    private function line(array $raw, int $position, PurchasingSetting $settings, Supplier $supplier, $existing, bool $amending, array &$errors): array
+    {
+        $key = "lines.{$position}";
+        $companyId = Company::current()->id;
+        $type = LineType::tryFrom(is_string($raw['line_type'] ?? null) ? $raw['line_type'] : '');
+        $id = $this->intOrNull($raw['id'] ?? null);
+        $live = $id === null ? null : $existing?->get($id);
+
+        if ($id !== null && $live === null) {
+            $errors["{$key}.id"] = 'This line does not belong to the purchase order.';
+        }
+
+        if ($type === null) {
+            $errors["{$key}.line_type"] = 'Choose a line type.';
+            $type = LineType::NonStock;
+        } elseif ($type === LineType::Stock && ! $settings->enabled(PurchasingFeature::StockLines)) {
+            $errors["{$key}.line_type"] = 'Stock lines are switched off in Purchasing settings. Use non-stock, service or asset.';
+        }
+
+        $qty = $this->decimalOrNull($raw['qty'] ?? null);
+
+        if ($qty === null || $qty->isNegativeOrZero()) {
+            $errors["{$key}.qty"] = 'Enter a quantity above zero.';
+        }
+
+        $price = $this->decimalOrNull($raw['unit_price'] ?? null);
+
+        if ($price === null || $price->isNegative()) {
+            $errors["{$key}.unit_price"] = 'Enter a unit price of zero or more.';
+        }
+
+        $itemId = $this->intOrNull($raw['item_id'] ?? null);
+        $item = $itemId === null ? null : Item::query()->with('baseUom')->where('company_id', $companyId)->find($itemId);
+        $uomId = $this->intOrNull($raw['uom_id'] ?? null);
+        $uomLabel = $this->stringOrNull($raw['uom_label'] ?? null, 20);
+
+        if ($itemId !== null && ($item === null || $item->status->value !== 'active' || ! $item->is_purchasable)) {
+            $errors["{$key}.item_id"] = 'Choose an active item that can be purchased.';
+            $item = null;
+        } elseif ($type === LineType::Stock && $item === null) {
+            $errors["{$key}.item_id"] = 'Stock lines need an item.';
+        } elseif ($type === LineType::Stock && $item->type !== ItemType::Stockable) {
+            $errors["{$key}.item_id"] = 'Only stockable items can be bought on a stock line. Use a non-stock line.';
+        }
+
+        if ($item !== null) {
+            $uomId ??= $item->base_uom_id;
+            $uom = Uom::query()->where('company_id', $companyId)->find($uomId);
+
+            if ($uom === null) {
+                $errors["{$key}.uom_id"] = 'Choose a unit.';
+            } else {
+                try {
+                    $this->converter->factor($item, $uom);
+                    $uomLabel = null;
+                } catch (UomConversionException $exception) {
+                    $errors["{$key}.uom_id"] = $exception->getMessage();
+                }
+            }
+        } else {
+            $uomId = null;
+        }
+
+        $description = $this->stringOrNull($raw['description'] ?? null, 255) ?? $item?->name;
+
+        if ($description === null) {
+            $errors["{$key}.description"] = 'Describe what is being bought.';
+        }
+
+        $expenseAccount = $this->stringOrNull($raw['expense_account'] ?? null, 100);
+        $assetClass = $this->stringOrNull($raw['asset_class'] ?? null, 100);
+
+        if (($type === LineType::NonStock || $type === LineType::Service) && $expenseAccount === null) {
+            $errors["{$key}.expense_account"] = 'Non-stock and service lines need an expense account.';
+        }
+
+        if ($type === LineType::Asset && $assetClass === null) {
+            $errors["{$key}.asset_class"] = 'Asset lines need an asset class.';
+        }
+
+        $deliverTo = $this->intOrNull($raw['deliver_to_location_id'] ?? null);
+
+        if ($deliverTo !== null && ! $this->isInternalLocation($deliverTo)) {
+            $errors["{$key}.deliver_to_location_id"] = 'Choose an active warehouse location.';
+        }
+
+        $vatType = VatType::tryFrom(is_string($raw['vat_type'] ?? null) ? $raw['vat_type'] : '')
+            ?? ($supplier->vat_status === VatStatus::NonVat ? VatType::Exempt : VatType::Vatable);
+
+        if (array_key_exists('ewt_atc', $raw)) {
+            $atc = $this->stringOrNull($raw['ewt_atc'], 10);
+        } else {
+            $atc = $type === LineType::Service ? $supplier->service_ewt_atc : $supplier->default_ewt_atc;
+        }
+
+        if ($atc !== null && ! EwtCode::exists($atc)) {
+            $errors["{$key}.ewt_atc"] = 'Choose a withholding tax code from the list.';
+            $atc = null;
+        }
+
+        if ($live !== null && $amending) {
+            $received = BigDecimal::of($live->qty_received);
+
+            if ($received->isPositive() && ($live->line_type !== $type || $live->item_id !== $item?->id)) {
+                $errors["{$key}.line_type"] = 'This line has been received; its type and item cannot change.';
+            }
+
+            if ($qty !== null && $qty->isLessThan($received)) {
+                $errors["{$key}.qty"] = "The qty cannot go below the {$live->qty_received} already received.";
+            }
+        }
+
+        return [
+            'id' => $live?->id,
+            'line_no' => $position + 1,
+            'line_type' => $type->value,
+            'item_id' => $item?->id,
+            'description' => (string) $description,
+            'expense_account' => $type === LineType::Stock ? null : $expenseAccount,
+            'asset_class' => $type === LineType::Asset ? $assetClass : null,
+            'deliver_to_location_id' => $deliverTo,
+            'qty_ordered' => $qty === null ? '0' : (string) $qty->toScale(4, RoundingMode::HalfUp),
+            'uom_id' => $uomId,
+            'uom_label' => $uomLabel,
+            'unit_price' => $price === null ? '0' : (string) $price->toScale(6, RoundingMode::HalfUp),
+            'amount' => '0',
+            'vat_type' => $vatType->value,
+            'vat_amount' => '0',
+            'ewt_atc' => $atc,
+            'ewt_rate' => $atc === null ? null : EwtCode::rate($atc),
+            'ewt_amount' => '0',
+            'expected_date' => $this->dateOrNull($raw['expected_date'] ?? null),
+        ];
+    }
+
+    private function isInternalLocation(int $id): bool
+    {
+        return Location::query()
+            ->where('company_id', Company::current()->id)
+            ->whereKey($id)
+            ->where('type', LocationType::Internal)
+            ->where('status', 'active')
+            ->exists();
+    }
+
+    private function intOrNull(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+
+        return is_string($value) && ctype_digit($value) ? (int) $value : null;
+    }
+
+    private function decimalOrNull(mixed $value): ?BigDecimal
+    {
+        if (is_int($value) || (is_string($value) && is_numeric($value))) {
+            return BigDecimal::of((string) $value);
+        }
+
+        // JSON clients may send numbers; take the shortest decimal text of the number.
+        if (is_float($value) && is_finite($value)) {
+            return BigDecimal::of(rtrim(rtrim(sprintf('%.6F', $value), '0'), '.'));
+        }
+
+        return null;
+    }
+
+    private function stringOrNull(mixed $value, int $max): ?string
+    {
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        return mb_substr(trim($value), 0, $max);
+    }
+
+    private function dateOrNull(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? Carbon::parse($value)->toDateString() : null;
+    }
+}

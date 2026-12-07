@@ -15,7 +15,7 @@ class ApprovalInboxPageTest extends TestCase
 {
     use LazilyRefreshDatabase, UsesFakeApprovalDocuments;
 
-    public function test_with_no_document_types_registered_the_inbox_is_empty(): void
+    public function test_with_nothing_waiting_the_inbox_is_empty(): void
     {
         $this->withoutVite();
 
@@ -24,7 +24,10 @@ class ApprovalInboxPageTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('purchasing/approvals/index')
-                ->where('tabs', [['value' => 'all', 'label' => 'All', 'count' => 0]])
+                ->where('tabs', [
+                    ['value' => 'all', 'label' => 'All', 'count' => 0],
+                    ['value' => 'purchase_order', 'label' => 'Purchase orders', 'count' => 0],
+                ])
                 ->where('items', [])
                 ->where('selected', null));
     }

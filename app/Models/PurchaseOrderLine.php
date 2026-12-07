@@ -1,0 +1,109 @@
+<?php
+
+namespace App\Models;
+
+use App\Purchasing\Enums\LineType;
+use App\Purchasing\Enums\VatType;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * @property int $id
+ * @property int $purchase_order_id
+ * @property int $line_no
+ * @property LineType $line_type
+ * @property int|null $item_id
+ * @property string $description
+ * @property string|null $expense_account
+ * @property string|null $asset_class
+ * @property int|null $deliver_to_location_id
+ * @property string $qty_ordered
+ * @property string $qty_received
+ * @property string $qty_invoiced
+ * @property string $qty_returned
+ * @property int|null $uom_id
+ * @property string|null $uom_label
+ * @property string $unit_price
+ * @property string $amount
+ * @property VatType $vat_type
+ * @property string $vat_amount
+ * @property string|null $ewt_atc
+ * @property string|null $ewt_rate
+ * @property string $ewt_amount
+ * @property CarbonInterface|null $expected_date
+ * @property CarbonInterface|null $created_at
+ * @property CarbonInterface|null $updated_at
+ * @property-read PurchaseOrder|null $order
+ * @property-read Item|null $item
+ * @property-read Uom|null $uom
+ * @property-read Location|null $deliverTo
+ */
+#[Fillable([
+    'line_no', 'line_type', 'item_id', 'description', 'expense_account', 'asset_class', 'deliver_to_location_id',
+    'qty_ordered', 'uom_id', 'uom_label', 'unit_price', 'amount', 'vat_type', 'vat_amount', 'ewt_atc',
+    'ewt_rate', 'ewt_amount', 'expected_date',
+])]
+class PurchaseOrderLine extends Model
+{
+    protected $attributes = [
+        'qty_received' => '0',
+        'qty_invoiced' => '0',
+        'qty_returned' => '0',
+    ];
+
+    /** @return BelongsTo<PurchaseOrder, $this> */
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id');
+    }
+
+    /** @return BelongsTo<Item, $this> */
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(Item::class);
+    }
+
+    /** @return BelongsTo<Uom, $this> */
+    public function uom(): BelongsTo
+    {
+        return $this->belongsTo(Uom::class);
+    }
+
+    /** @return BelongsTo<Location, $this> */
+    public function deliverTo(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'deliver_to_location_id');
+    }
+
+    /** Unit shown next to the quantity: the UoM symbol, else the free-text unit. */
+    public function unitLabel(): string
+    {
+        return $this->uom->symbol ?? ($this->uom_label ?? '');
+    }
+
+    /** @return array<string, string> */
+    protected function casts(): array
+    {
+        return [
+            'purchase_order_id' => 'integer',
+            'line_no' => 'integer',
+            'line_type' => LineType::class,
+            'item_id' => 'integer',
+            'deliver_to_location_id' => 'integer',
+            'qty_ordered' => 'decimal:4',
+            'qty_received' => 'decimal:4',
+            'qty_invoiced' => 'decimal:4',
+            'qty_returned' => 'decimal:4',
+            'uom_id' => 'integer',
+            'unit_price' => 'decimal:6',
+            'amount' => 'decimal:4',
+            'vat_type' => VatType::class,
+            'vat_amount' => 'decimal:4',
+            'ewt_rate' => 'decimal:4',
+            'ewt_amount' => 'decimal:4',
+            'expected_date' => 'date',
+        ];
+    }
+}
