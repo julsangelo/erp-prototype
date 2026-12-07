@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ActivityLog;
 use App\Models\Role;
 use App\Models\User;
 use App\Support\ActivityLogger;
@@ -167,5 +168,92 @@ class ActivityLogTest extends TestCase
         }
 
         $this->assertModelExists($entry);
+    }
+
+    public function test_query_builder_mass_writes_are_refused_too(): void
+    {
+        $entry = ActivityLogger::record('user.created', null, 'Created.');
+        $writes = [
+            'mass update' => fn () => ActivityLog::query()->update(['description' => 'Tampered.']),
+            'mass delete' => fn () => ActivityLog::query()->delete(),
+            'where delete' => fn () => ActivityLog::query()->whereKey($entry->id)->delete(),
+            'increment' => fn () => ActivityLog::query()->increment('subject_id'),
+            'truncate' => fn () => ActivityLog::query()->truncate(),
+            'upsert' => fn () => ActivityLog::query()->upsert([['id' => $entry->id, 'event' => 'x', 'description' => 'x']], ['id']),
+            'model delete by key' => fn () => ActivityLog::destroy($entry->id),
+        ];
+
+        foreach ($writes as $label => $write) {
+            try {
+                $write();
+                $this->fail("{$label} was not refused.");
+            } catch (LogicException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        $this->assertDatabaseHas('activity_log', ['id' => $entry->id, 'description' => 'Created.']);
+    }
+
+    public function test_the_entry_records_a_null_user_when_nobody_is_signed_in_and_the_request_ip(): void
+    {
+        $entry = ActivityLogger::record('user.created', null, 'System change.');
+
+        $this->assertNull($entry->user_id);
+        $this->assertSame('127.0.0.1', $entry->ip_address);
+
+        $admin = User::factory()->admin()->create();
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.4.21'])->actingAs($admin)
+            ->put(route('roles.update', Role::forKey('viewer')), ['name' => 'Viewer', 'permissions' => ['inventory.items.view']])
+            ->assertSessionHasNoErrors();
+
+        $logged = ActivityLog::query()->where('event', 'role.updated')->sole();
+        $this->assertSame('10.0.4.21', $logged->ip_address);
+        $this->assertSame($admin->id, $logged->user_id);
+    }
+
+    public function test_the_export_neutralises_every_formula_trigger_in_every_column(): void
+    {
+        $this->actingAs(User::factory()->admin()->create(['name' => '@SUM(1+1)']));
+
+        foreach (['=1+1', '+1+1', '-1+1', '@SUM(1)', '	TAB', '
+CR'] as $payload) {
+            ActivityLogger::record('user.updated', null, $payload, ['before' => ['name' => 'a'], 'after' => ['name' => $payload]]);
+        }
+
+        $csv = $this->get(route('activity.export'))->assertOk()->streamedContent();
+
+        $handle = fopen('php://temp', 'r+');
+        $this->assertNotFalse($handle);
+        fwrite($handle, $csv);
+        rewind($handle);
+        $cells = 0;
+
+        while (($row = fgetcsv($handle, 0, ',', '"', '')) !== false) {
+            foreach ($row as $cell) {
+                $cells++;
+                $this->assertDoesNotMatchRegularExpression('/^[=+\-@	]/', (string) $cell, 'Unescaped cell: '.$cell);
+            }
+        }
+
+        $this->assertGreaterThan(60, $cells);
+
+        $this->assertStringContainsString("'@SUM(1+1)", $csv);
+    }
+
+    public function test_the_export_respects_filters_and_the_index_ignores_unknown_users(): void
+    {
+        $this->withoutVite();
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin);
+        ActivityLogger::record('role.updated', null, 'Role thing.');
+        ActivityLogger::record('user.updated', null, 'User thing.');
+
+        $csv = $this->get(route('activity.export', ['search' => 'Role thing']))->streamedContent();
+        $this->assertStringContainsString('Role thing.', $csv);
+        $this->assertStringNotContainsString('User thing.', $csv);
+
+        $this->get(route('activity.index', ['user_id' => 'abc']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('filters.user_id', null)->where('entries.total', 2));
     }
 }

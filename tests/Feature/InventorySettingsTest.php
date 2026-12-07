@@ -219,6 +219,76 @@ class InventorySettingsTest extends TestCase
             ->where('inventory.profile_label', 'Retail'));
     }
 
+    public function test_boundary_values_are_accepted_and_just_outside_values_rejected(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+
+        foreach ([0, 100, 0.01, 99.99] as $tolerance) {
+            $this->put(route('inventory.settings.update'), [...$this->validInput(), 'over_receipt_tolerance_pct' => $tolerance])->assertSessionHasNoErrors();
+            $this->assertSame((float) $tolerance, (float) InventorySetting::current()->over_receipt_tolerance_pct);
+        }
+
+        foreach ([-0.01, 100.01, 'abc', 1.234, ''] as $tolerance) {
+            $this->put(route('inventory.settings.update'), [...$this->validInput(), 'over_receipt_tolerance_pct' => $tolerance])
+                ->assertSessionHasErrors('over_receipt_tolerance_pct');
+        }
+
+        foreach ([5, 10] as $years) {
+            $this->put(route('inventory.settings.update'), [...$this->validInput(), 'retention_years' => $years])->assertSessionHasNoErrors();
+            $this->assertSame($years, InventorySetting::current()->retention_years);
+        }
+
+        foreach ([0, 4, 6, 7, 11, 'ten', ''] as $years) {
+            $this->put(route('inventory.settings.update'), [...$this->validInput(), 'retention_years' => $years])->assertSessionHasErrors('retention_years');
+        }
+
+        foreach (['fifo', 'standard', 'lifo', 'Moving_Average', ''] as $method) {
+            $this->put(route('inventory.settings.update'), [...$this->validInput(), 'default_costing_method' => $method])->assertSessionHasErrors('default_costing_method');
+        }
+
+        $this->assertSame(CostingMethod::MovingAverage, InventorySetting::current()->default_costing_method);
+    }
+
+    public function test_the_frozen_date_is_stored_validated_and_can_be_cleared(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+
+        $this->put(route('inventory.settings.update'), [...$this->validInput(), 'stock_frozen_until' => '2026-02-28'])->assertSessionHasNoErrors();
+        $this->assertSame('2026-02-28', InventorySetting::current()->stock_frozen_until?->toDateString());
+
+        foreach (['2026-02-30', '2026-13-01', '2026-1-5', 'tomorrow', ['2026-01-01']] as $bad) {
+            $this->put(route('inventory.settings.update'), [...$this->validInput(), 'stock_frozen_until' => $bad])->assertSessionHasErrors('stock_frozen_until');
+        }
+
+        $this->assertSame('2026-02-28', InventorySetting::current()->stock_frozen_until?->toDateString());
+
+        $this->put(route('inventory.settings.update'), [...$this->validInput(), 'stock_frozen_until' => null])->assertSessionHasNoErrors();
+        $this->assertNull(InventorySetting::current()->stock_frozen_until);
+    }
+
+    public function test_features_must_be_a_list_of_strings_not_a_map(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+
+        $this->put(route('inventory.settings.update'), [...$this->validInput(), 'features' => ['lots' => true]])->assertSessionHasErrors();
+        $this->put(route('inventory.settings.update'), [...$this->validInput(), 'features' => ['lots', 'lots']])->assertSessionHasErrors('features.1');
+        $this->put(route('inventory.settings.update'), [...$this->validInput(), 'features' => 'lots'])->assertSessionHasErrors('features');
+    }
+
+    public function test_every_profile_preset_can_be_saved_as_sent_by_the_page(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+
+        foreach (BusinessProfile::cases() as $profile) {
+            $features = array_map(fn (Feature $feature): string => $feature->value, $profile->presetFeatures());
+            $this->put(route('inventory.settings.update'), [...$this->validInput(), 'business_profile' => $profile->value, 'features' => $features])->assertSessionHasNoErrors();
+
+            $settings = InventorySetting::current();
+            $this->assertSame($profile, $settings->business_profile);
+            $this->assertSame(Feature::map($profile->presetFeatures()), $settings->featureMap());
+        }
+    }
+
     /** @return array{business_profile: string, features: list<string>, default_costing_method: string, stock_frozen_until: string, over_receipt_tolerance_pct: float, retention_years: int} */
     private function validInput(): array
     {
