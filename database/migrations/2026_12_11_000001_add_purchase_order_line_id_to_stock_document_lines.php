@@ -9,15 +9,17 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('stock_document_lines', function (Blueprint $table): void {
-            $table->foreignId('purchase_order_line_id')->nullable()->after('document_id')
-                ->constrained('purchase_order_lines')->nullOnDelete();
+            // Plain indexed column, no FK constraint: Inventory owns this table and copies the link
+            // onto reversal lines; Purchasing validates the link when it creates receipts and returns.
+            $table->unsignedBigInteger('purchase_order_line_id')->nullable()->after('document_id')->index();
         });
     }
 
     public function down(): void
     {
         Schema::table('stock_document_lines', function (Blueprint $table): void {
-            $table->dropConstrainedForeignId('purchase_order_line_id');
+            $table->dropIndex(['purchase_order_line_id']);
+            $table->dropColumn('purchase_order_line_id');
         });
     }
 };
