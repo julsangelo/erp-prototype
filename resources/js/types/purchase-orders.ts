@@ -3,6 +3,7 @@ import type {
     DebitMemoStatus,
     SupplierInvoiceStatus,
 } from '@/types/supplier-invoices';
+import type { OrderReturns } from '@/types/vendor-returns';
 
 export type PurchaseOrderStatus =
     | 'draft'
@@ -197,6 +198,7 @@ export type PurchaseOrderShowProps = {
         }[];
     };
     receiving: PurchaseOrderReceiving;
+    returns: OrderReturns;
     can: {
         update: boolean;
         submit: boolean;

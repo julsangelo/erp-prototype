@@ -5,6 +5,7 @@ import { index as exceptions } from '@/routes/purchasing/exceptions';
 import { index as invoices } from '@/routes/purchasing/invoices';
 import { index as orders } from '@/routes/purchasing/orders';
 import { index as requests } from '@/routes/purchasing/requests';
+import { index as returns } from '@/routes/purchasing/returns';
 import { edit as purchasingSettings } from '@/routes/purchasing/settings';
 import { index as suppliers } from '@/routes/purchasing/suppliers';
 
@@ -15,7 +16,8 @@ export type PurchasingNavIcon =
     | 'approvals'
     | 'invoices'
     | 'exceptions'
-    | 'memos';
+    | 'memos'
+    | 'returns';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -67,6 +69,15 @@ export const purchasingNavItems: NavItem[] = [
         permission: 'purchasing.orders.view',
     },
     {
+        key: 'purchasing-returns',
+        label: 'Returns to vendor',
+        group: 'Purchasing',
+        href: () => returns().url,
+        icon: 'returns',
+        permission: ['purchasing.returns.manage', 'purchasing.orders.view'],
+        purchasingFeature: 'vendor_returns',
+    },
+    {
         key: 'purchasing-approvals',
         label: 'Approvals',
         group: 'Purchasing',
@@ -75,6 +86,7 @@ export const purchasingNavItems: NavItem[] = [
         permission: [
             'purchasing.requests.approve',
             'purchasing.orders.approve',
+            'purchasing.returns.manage',
         ],
     },
     {
@@ -99,4 +111,5 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
     invoices: ['M6 2h12v20l-3-2-3 2-3-2-3 2Z', 'M9 7h6M9 11h6M9 15h4'],
     exceptions: ['M12 3 2 20h20Z', 'M12 10v4M12 17h.01'],
     memos: ['M5 3h14v18H5Z', 'M9 8h6M9 12h6', 'M9 16h3'],
+    returns: ['M9 14 4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
 };

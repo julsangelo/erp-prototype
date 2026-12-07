@@ -4,7 +4,9 @@ namespace Tests\Support;
 
 use App\Approvals\ApprovalRegistry;
 use App\Approvals\ApprovalService;
+use App\Inventory\InventoryBootstrapper;
 use App\Models\ApprovalStep;
+use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Department;
 use App\Models\Item;
@@ -13,16 +15,22 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
 use App\Models\Role;
+use App\Models\StockDocumentLine;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierPrice;
 use App\Models\User;
+use App\Models\VendorReturn;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
+use App\Purchasing\Enums\VendorReturnStatus;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseRequestService;
+use App\Purchasing\ReceivingService;
 use App\Purchasing\SupplierInvoiceService;
+use App\Purchasing\VendorReturnService;
+use Illuminate\Support\Str;
 
 /**
  * Purchasing rows, URLs and valid payloads for RoutePermissionMatrixTest.
@@ -57,7 +65,7 @@ final class PurchasingRouteFixtures
             'purchasing.requests.update' => ['put', 'purchasing.requests.create'],
             'purchasing.requests.submit' => ['post', 'purchasing.requests.create'],
             'purchasing.requests.cancel' => ['post', 'purchasing.requests.create'],
-            'purchasing.approvals.index' => ['get', ['purchasing.requests.approve', 'purchasing.orders.approve']],
+            'purchasing.approvals.index' => ['get', ['purchasing.requests.approve', 'purchasing.orders.approve', 'purchasing.returns.manage']],
             'purchasing.approvals.approve' => ['post', 'purchasing.orders.approve'],
             'purchasing.approvals.reject' => ['post', 'purchasing.orders.approve'],
             'purchasing.orders.index' => ['get', 'purchasing.orders.view'],
@@ -95,6 +103,14 @@ final class PurchasingRouteFixtures
             'purchasing.debit-memos.index' => ['get', 'purchasing.orders.view'],
             'purchasing.debit-memos.show' => ['get', 'purchasing.orders.view'],
             'purchasing.debit-memos.post' => ['post', 'accounting.journals.post'],
+            'purchasing.returns.index' => ['get', ['purchasing.returns.manage', 'purchasing.orders.view']],
+            'purchasing.returns.create' => ['get', 'purchasing.returns.manage'],
+            'purchasing.returns.store' => ['post', 'purchasing.returns.manage'],
+            'purchasing.returns.show' => ['get', ['purchasing.returns.manage', 'purchasing.orders.view']],
+            'purchasing.returns.submit' => ['post', 'purchasing.returns.manage'],
+            'purchasing.returns.ship' => ['post', 'purchasing.returns.manage'],
+            'purchasing.returns.cancel' => ['post', 'purchasing.returns.manage'],
+            'purchasing.returns.refunded' => ['post', 'purchasing.returns.manage'],
         ];
     }
 
@@ -117,6 +133,10 @@ final class PurchasingRouteFixtures
             'purchasing.invoices.post' => route($name, self::invoice('matched')),
             'purchasing.invoices.void' => route($name, self::invoice('posted')),
             'purchasing.debit-memos.show', 'purchasing.debit-memos.post' => route($name, self::debitMemo()),
+            'purchasing.returns.create', 'purchasing.returns.store' => route($name, self::returnOrder()),
+            'purchasing.returns.show', 'purchasing.returns.submit', 'purchasing.returns.cancel' => route($name, self::vendorReturn(VendorReturnStatus::Draft)),
+            'purchasing.returns.ship' => route($name, self::vendorReturn(VendorReturnStatus::Approved)),
+            'purchasing.returns.refunded' => route($name, self::vendorReturn(VendorReturnStatus::Shipped)),
             default => route($name),
         };
     }
@@ -156,6 +176,12 @@ final class PurchasingRouteFixtures
             'purchasing.orders.store', 'purchasing.orders.update' => self::orderPayload(Supplier::factory()->create()->id),
             'purchasing.orders.amend' => [...self::orderPayload(null), 'change_note' => 'Matrix amendment'],
             'purchasing.orders.cancel' => ['reason' => 'Supplier cannot deliver.'],
+            'purchasing.returns.store' => [
+                'settlement' => 'debit_memo',
+                'reason' => 'Failed QC.',
+                'lines' => [['stock_document_line_id' => StockDocumentLine::query()->where('purchase_order_line_id', self::$returnOrder?->lines()->value('id'))->value('id'), 'qty' => '2']],
+            ],
+            'purchasing.returns.cancel' => ['reason' => 'Supplier took it back.'],
             'purchasing.orders.close' => ['reason' => 'Rest is not coming.'],
             'purchasing.orders.receive.store' => [
                 'posting_date' => now()->toDateString(),
@@ -283,6 +309,56 @@ final class PurchasingRouteFixtures
         $order->save();
 
         return self::$receivingOrder = $order;
+    }
+
+    private static ?PurchaseOrder $returnOrder = null;
+
+    /** A sent order whose single stock line (10 units) is received and posted, so it can be returned. */
+    private static function returnOrder(): PurchaseOrder
+    {
+        app(InventoryBootstrapper::class)->ensureForCompany(Company::current());
+        $item = self::item();
+        $buyer = User::factory()->withRole('buyer')->create();
+        $order = app(PurchaseOrderService::class)->createDraft($buyer, [
+            'supplier_id' => Supplier::factory()->create()->id,
+            'order_date' => now()->toDateString(),
+            'lines' => [['line_type' => 'stock', 'item_id' => $item->id, 'qty' => '10', 'uom_id' => $item->base_uom_id, 'unit_price' => '5', 'vat_type' => 'vatable']],
+        ]);
+        $order->status = PurchaseOrderStatus::Sent;
+        $order->save();
+        app(ReceivingService::class)->receiveGoods($order, $buyer, [
+            'posting_date' => now()->toDateString(),
+            'lines' => [[
+                'row' => 0,
+                'purchase_order_line_id' => (int) $order->lines()->value('id'),
+                'qty' => '10',
+                'uom_id' => $item->base_uom_id,
+                'to_location_id' => (int) Location::query()->where('code', 'MAIN/RCV')->value('id'),
+            ]],
+        ], (string) Str::uuid());
+
+        return self::$returnOrder = $order->refresh();
+    }
+
+    /** A return of 1 unit from a fresh received order, in the given status (shipped ones are refunds). */
+    private static function vendorReturn(VendorReturnStatus $status): VendorReturn
+    {
+        $order = self::returnOrder();
+        $buyer = User::factory()->withRole('buyer')->create();
+        $line = StockDocumentLine::query()->where('purchase_order_line_id', $order->lines()->value('id'))->firstOrFail();
+        $service = app(VendorReturnService::class);
+        $return = $service->create($order, $buyer, [
+            'settlement' => $status === VendorReturnStatus::Shipped ? 'refund' : 'debit_memo',
+            'reason' => 'Failed QC.',
+            'lines' => [['stock_document_line_id' => $line->id, 'qty' => '1']],
+        ]);
+
+        if ($status === VendorReturnStatus::Approved || $status === VendorReturnStatus::Shipped) {
+            $return->status = VendorReturnStatus::Approved;
+            $return->save();
+        }
+
+        return $status === VendorReturnStatus::Shipped ? $service->ship($return, $buyer) : $return->refresh();
     }
 
     private static function receivingLine(LineType $type): PurchaseOrderLine

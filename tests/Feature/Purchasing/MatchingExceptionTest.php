@@ -6,11 +6,14 @@ use App\Models\DebitMemo;
 use App\Models\PurchaseJournalEntry;
 use App\Models\SupplierInvoice;
 use App\Models\User;
+use App\Models\VendorReturn;
 use App\Purchasing\DebitMemoService;
 use App\Purchasing\Enums\DebitMemoStatus;
 use App\Purchasing\Enums\InvoiceResolution;
 use App\Purchasing\Enums\MatchStatus;
+use App\Purchasing\Enums\ReturnSettlement;
 use App\Purchasing\Enums\SupplierInvoiceStatus;
+use App\Purchasing\Enums\VendorReturnStatus;
 use App\Purchasing\SupplierInvoiceService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Inertia\Testing\AssertableInertia;
@@ -208,15 +211,25 @@ class MatchingExceptionTest extends TestCase
 
     public function test_a_debit_memo_for_returned_goods_posts_a_balanced_journal(): void
     {
+        $return = new VendorReturn;
+        $return->company_id = $this->supplier->company_id;
+        $return->number = 'RTV-2026-0001';
+        $return->supplier_id = $this->supplier->id;
+        $return->purchase_order_id = $this->draftOrder($this->supplier)->id;
+        $return->settlement = ReturnSettlement::DebitMemo;
+        $return->status = VendorReturnStatus::Shipped;
+        $return->reason = 'Returned damaged bottles.';
+        $return->save();
         $memo = app(DebitMemoService::class)->createDraft($this->buyer, $this->supplier, [
             'amount' => '1000',
             'vat_amount' => '120',
             'currency' => 'PHP',
             'fx_rate' => '1',
             'reason' => 'Returned damaged bottles.',
-        ], vendorReturnId: 99);
+        ], vendorReturnId: $return->id);
 
         app(DebitMemoService::class)->post($memo, $this->accountant);
+        $this->assertSame(VendorReturnStatus::Settled, $return->refresh()->status);
 
         $entries = PurchaseJournalEntry::query()->where('source_id', $memo->id)->where('source_type', $memo->getMorphClass())->get();
         $this->assertSame(['2100' => '1120.0000'], $this->debits($entries));

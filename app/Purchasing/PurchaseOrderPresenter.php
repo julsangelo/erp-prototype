@@ -55,6 +55,7 @@ class PurchaseOrderPresenter
     public function __construct(
         private readonly ApprovalService $approvals,
         private readonly ReceivingPresenter $receiving,
+        private readonly VendorReturnPresenter $vendorReturns,
     ) {}
 
     /** @return array<string, mixed> */
@@ -129,6 +130,7 @@ class PurchaseOrderPresenter
             'activity' => $this->activity($order),
             'receiving' => $this->receiving->forOrder($order),
             'billing' => $this->billing($order, $prices),
+            'returns' => $this->vendorReturns->forOrder($order),
             'can' => [...$this->abilities($order, $received), 'view_prices' => $prices],
         ];
     }
