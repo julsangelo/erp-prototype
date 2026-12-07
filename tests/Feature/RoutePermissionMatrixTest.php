@@ -114,6 +114,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.reports.write-down' => ['post', 'accounting.journals.post'],
             'inventory.reports.bir' => ['get', 'inventory.reports.view'],
             'inventory.reports.bir-export' => ['get', 'inventory.reports.view'],
+            'inventory.reports.bir-declaration' => ['get', 'inventory.reports.view'],
             'inventory.reports.book' => ['get', 'inventory.reports.view'],
             'inventory.reports.book-export' => ['get', 'inventory.reports.view'],
             'inventory.reports.cost-variance' => ['get', 'inventory.reports.view'],

@@ -14,7 +14,7 @@ use App\Models\Item;
 use App\Models\ProductionOrder;
 use App\Models\ProductionOrderVariance;
 use App\Models\WorkCenter;
-use App\Support\SimpleXlsxWriter;
+use App\Support\XlsxTable;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -104,7 +104,7 @@ class CostVarianceController extends Controller
         }
 
         $path = (string) tempnam(sys_get_temp_dir(), 'cv');
-        (new SimpleXlsxWriter)->addSheet('By order', $byOrder)->addSheet('By cause', $causes)->save($path);
+        (new XlsxTable)->addSheet('By order', $byOrder)->addSheet('By cause', $causes)->save($path);
 
         return response()->download($path, "cost-variance-{$filters['period']}.xlsx", [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

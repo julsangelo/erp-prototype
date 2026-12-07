@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Inventory;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\InventoryPages;
 use App\Inventory\Enums\RecordStatus;
+use App\Inventory\Exports\BirInventoryWorkbook;
+use App\Inventory\Exports\BirSwornDeclaration;
 use App\Inventory\Format;
 use App\Inventory\InventoryReportService;
 use App\Models\Company;
@@ -13,7 +15,6 @@ use App\Models\StockMove;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Support\CsvCell;
-use App\Support\SimpleXlsxWriter;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
@@ -134,59 +135,35 @@ class ReportController extends Controller
         ]);
     }
 
-    public function birExport(Request $request): BinaryFileResponse
+    public function birExport(Request $request, BirInventoryWorkbook $workbook): BinaryFileResponse
     {
         Gate::authorize('inventory.reports.view');
 
         $year = $this->year($request);
-        $tabs = $this->reports->birList($year);
-        $costs = $this->canSeeCosts();
         $header = $this->reports->taxpayerHeader($request->user() instanceof User ? $request->user() : null);
-        $writer = new SimpleXlsxWriter;
-
-        foreach (self::BIR_TABS as $key => $label) {
-            $rows = [
-                ['Taxpayer', $header['taxpayer']],
-                ['TIN', $header['tin']],
-                ['Branch', $header['branch']],
-                ['Address', $header['address']],
-                ['Software', $header['software']],
-                ['Printed by', $header['printed_by'].' · '.$header['printed_at']],
-                ['Inventory list', "{$label} · year {$year}"],
-                [],
-                ['Item code', 'Description', 'UoM', 'Opening qty', 'In', 'Out', 'Closing qty', 'Unit cost', 'Total cost'],
-            ];
-            $total = BigDecimal::zero();
-
-            foreach ($tabs[$key] as $row) {
-                $rows[] = [
-                    $row['reference'] ?? $row['item']->sku,
-                    isset($row['reference']) ? "{$row['item']->sku} · {$row['item']->name}" : $row['item']->name,
-                    $row['item']->baseUom->symbol ?? '',
-                    $row['opening']->toFloat(),
-                    $row['in']->toFloat(),
-                    $row['out']->toFloat(),
-                    $row['closing']->toFloat(),
-                    $costs ? $row['unit_cost']->toFloat() : null,
-                    $costs ? $row['total']->toFloat() : null,
-                ];
-                $total = $total->plus($row['total']);
-            }
-
-            $rows[] = ['Total', null, null, null, null, null, null, null, $costs ? $total->toFloat() : null];
-            $writer->addSheet($label, $rows);
-        }
-
-        $path = tempnam(sys_get_temp_dir(), 'bir');
-
-        if ($path === false) {
-            abort(500);
-        }
-
-        $writer->save($path);
+        $path = $this->temporaryFile('bir');
+        $workbook->save($workbook->build(self::BIR_TABS, $this->reports->birList($year), $header, $year, $this->canSeeCosts()), $path);
 
         return response()->download($path, "bir-inventory-list-{$year}.xlsx", [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend();
+    }
+
+    /** The sworn declaration that goes with the annual inventory list (.docx), with the same per-class totals. */
+    public function birDeclaration(Request $request, BirSwornDeclaration $declaration): BinaryFileResponse
+    {
+        Gate::authorize('inventory.reports.view');
+
+        $year = $this->year($request);
+        $totals = array_map(fn (array $rows): array => [
+            'count' => count($rows),
+            'total' => array_reduce($rows, fn (BigDecimal $sum, array $row): BigDecimal => $sum->plus($row['total']), BigDecimal::zero()),
+        ], $this->reports->birList($year));
+        $path = $this->temporaryFile('bird');
+        $declaration->save($declaration->build(Company::current(), $year, self::BIR_TABS, $totals, $this->canSeeCosts()), $path);
+
+        return response()->download($path, "bir-sworn-declaration-{$year}.docx", [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         ])->deleteFileAfterSend();
     }
 
@@ -283,6 +260,17 @@ class ReportController extends Controller
             'unit_cost' => $costs ? Format::cost($row['unit_cost']) : null,
             'total' => $costs ? Format::money($row['total']) : null,
         ];
+    }
+
+    private function temporaryFile(string $prefix): string
+    {
+        $path = tempnam(sys_get_temp_dir(), $prefix);
+
+        if ($path === false) {
+            abort(500);
+        }
+
+        return $path;
     }
 
     private function year(Request $request): int
