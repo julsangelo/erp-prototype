@@ -12,6 +12,7 @@ import { edit as inventorySettings } from '@/routes/inventory/settings';
 import { index as stock } from '@/routes/inventory/stock';
 import { index as boms } from '@/routes/manufacturing/boms';
 import { index as productionOrders } from '@/routes/manufacturing/orders';
+import { index as materialPlanning } from '@/routes/manufacturing/planning';
 import { index as workCenters } from '@/routes/manufacturing/work-centers';
 import { index as roles } from '@/routes/roles';
 import { index as users } from '@/routes/users';
@@ -37,6 +38,7 @@ export type NavIcon =
     | 'bom'
     | 'production'
     | 'workcenter'
+    | 'planning'
     | 'valuation'
     | 'report'
     | 'settings'
@@ -200,6 +202,15 @@ export const navItems: NavItem[] = [
         feature: 'manufacturing',
     },
     {
+        key: 'manufacturing-planning',
+        label: 'Material planning',
+        group: 'Manufacturing',
+        href: () => materialPlanning().url,
+        icon: 'planning',
+        permission: 'manufacturing.view',
+        feature: 'manufacturing',
+    },
+    {
         key: 'inventory-settings',
         label: 'Inventory settings',
         group: 'Settings',
@@ -267,6 +278,7 @@ export const navIconPaths: Record<NavIcon, string[]> = {
     ],
     production: ['M3 21V10l6 4V10l6 4V6l6 4v11Z'],
     workcenter: ['M4 20h16M6 20V9h4v11M14 20V5h4v15', 'M6 13h4M14 9h4M14 13h4'],
+    planning: ['M4 5h16v15H4Z', 'M4 9h16M9 5v15M15 5v15', 'M8 2v3M16 2v3'],
     valuation: ['M4 20V10M10 20V4M16 20v-7M22 20H2'],
     report: ['M14 3H6v18h12V7l-4-4Z', 'M14 3v4h4M9 13h6M9 17h6'],
     settings: [
