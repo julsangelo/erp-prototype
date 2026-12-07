@@ -169,7 +169,13 @@ export type ItemShow = {
         opening: { date: string; balance: string; unit_cost: Display };
         rows: StockCardRow[];
     } | null;
-    bom: unknown;
+    bom: {
+        id: number;
+        code: string;
+        version: number;
+        output_qty: string;
+        uom: string;
+    } | null;
 };
 
 // ------------------------------------------------------------------- stock

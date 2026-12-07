@@ -29,6 +29,11 @@ import { money, qty } from '@/lib/inventory-format';
 import { useCan, useFeature } from '@/lib/permissions';
 import { show as showDocument } from '@/routes/inventory/documents';
 import { archive, index, store, update } from '@/routes/inventory/items';
+import {
+    create as createBom,
+    show as showBom,
+} from '@/routes/manufacturing/boms';
+import { create as createOrder } from '@/routes/manufacturing/orders';
 import type { ItemShow } from '@/types/inventory';
 
 type TabKey =
@@ -127,6 +132,7 @@ export default function ItemShowPage({
     valuation,
     reorderRule,
     stockCard,
+    bom,
 }: ItemShow) {
     const can = useCan();
     const hasFeature = useFeature();
@@ -777,9 +783,53 @@ export default function ItemShowPage({
                             checked={data.is_manufactured}
                             onChange={(value) => set('is_manufactured', value)}
                         />
-                        <p className="text-sm text-muted-foreground">
-                            Bills of materials arrive with production.
-                        </p>
+                        {bom ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                                <p>
+                                    Default BOM{' '}
+                                    <Link
+                                        href={showBom(bom.id).url}
+                                        className="font-medium underline-offset-2 hover:underline"
+                                    >
+                                        {bom.code} v{bom.version}
+                                    </Link>{' '}
+                                    · output {bom.output_qty} {bom.uom} per
+                                    batch
+                                </p>
+                                {item && can('manufacturing.orders.manage') && (
+                                    <Button asChild size="sm" variant="outline">
+                                        <Link
+                                            href={
+                                                createOrder({
+                                                    query: { item: item.id },
+                                                }).url
+                                            }
+                                        >
+                                            New production order
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
+                        ) : (
+                            <p className="text-sm text-muted-foreground">
+                                No active bill of materials.
+                                {item && can('manufacturing.bom.manage') && (
+                                    <>
+                                        {' '}
+                                        <Link
+                                            href={
+                                                createBom({
+                                                    query: { item: item.id },
+                                                }).url
+                                            }
+                                            className="underline-offset-2 hover:underline"
+                                        >
+                                            Create a BOM
+                                        </Link>
+                                    </>
+                                )}
+                            </p>
+                        )}
                     </section>
                 )}
             </form>

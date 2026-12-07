@@ -5,14 +5,21 @@ namespace Tests\Feature;
 use App\Auth\PermissionCatalogue;
 use App\Inventory\DocumentService;
 use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\Feature;
 use App\Inventory\InventoryBootstrapper;
+use App\Manufacturing\BomService;
+use App\Manufacturing\ProductionOrderService;
+use App\Models\Bom;
 use App\Models\Company;
+use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\Location;
 use App\Models\Permission;
+use App\Models\ProductionOrder;
 use App\Models\Role;
 use App\Models\StockDocument;
 use App\Models\User;
+use App\Models\WorkCenter;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Routing\Route as LaravelRoute;
 use Illuminate\Support\Facades\Notification;
@@ -67,6 +74,27 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.approve' => ['post', 'inventory.adjustments.approve'],
             'activity.index' => ['get', 'inventory.audit.view'],
             'activity.export' => ['get', 'inventory.audit.view'],
+            'manufacturing.boms.index' => ['get', 'manufacturing.view'],
+            'manufacturing.boms.show' => ['get', 'manufacturing.view'],
+            'manufacturing.boms.create' => ['get', 'manufacturing.bom.manage'],
+            'manufacturing.boms.store' => ['post', 'manufacturing.bom.manage'],
+            'manufacturing.boms.update' => ['put', 'manufacturing.bom.manage'],
+            'manufacturing.boms.new-version' => ['post', 'manufacturing.bom.manage'],
+            'manufacturing.boms.activate' => ['post', 'manufacturing.bom.manage'],
+            'manufacturing.orders.index' => ['get', 'manufacturing.view'],
+            'manufacturing.orders.show' => ['get', 'manufacturing.view'],
+            'manufacturing.orders.create' => ['get', 'manufacturing.orders.manage'],
+            'manufacturing.orders.store' => ['post', 'manufacturing.orders.manage'],
+            'manufacturing.orders.release' => ['post', 'manufacturing.orders.manage'],
+            'manufacturing.orders.issue' => ['post', 'manufacturing.orders.manage'],
+            'manufacturing.orders.output' => ['post', 'manufacturing.orders.manage'],
+            'manufacturing.orders.return' => ['post', 'manufacturing.orders.manage'],
+            'manufacturing.orders.hours' => ['post', 'manufacturing.orders.manage'],
+            'manufacturing.orders.cancel' => ['post', 'manufacturing.orders.manage'],
+            'manufacturing.orders.close' => ['post', 'manufacturing.orders.complete'],
+            'manufacturing.work-centers.index' => ['get', 'manufacturing.view'],
+            'manufacturing.work-centers.store' => ['post', 'manufacturing.bom.manage'],
+            'manufacturing.work-centers.update' => ['put', 'manufacturing.bom.manage'],
         ];
     }
 
@@ -130,7 +158,7 @@ class RoutePermissionMatrixTest extends TestCase
 
         $response = $this->call(strtoupper($method), $this->url($name, $user), $this->payload($name));
 
-        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.')) {
+        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || str_starts_with($name, 'manufacturing.')) {
             // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
             $this->assertNotSame(403, $response->getStatusCode());
             $method === 'get' && $response->assertOk();
@@ -181,6 +209,10 @@ class RoutePermissionMatrixTest extends TestCase
             return route($name, $this->inventoryDraft($creator));
         }
 
+        if (str_starts_with($name, 'manufacturing.')) {
+            return $this->manufacturingUrl($name);
+        }
+
         return match (true) {
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
@@ -205,6 +237,14 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
             'inventory.documents.update' => $this->documentPayload(),
             'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
+            'manufacturing.boms.store', 'manufacturing.boms.update' => $this->bomPayload($name === 'manufacturing.boms.store'),
+            'manufacturing.orders.store' => ['item_id' => $this->manufacturingFixtures()['product']->id, 'planned_qty' => '1', 'planned_date' => now()->toDateString(), 'source_location_id' => $this->inventoryFixtures()['location']->id, 'output_location_id' => $this->inventoryFixtures()['location']->id],
+            'manufacturing.orders.output' => ['good_qty' => '1'],
+            'manufacturing.orders.issue' => ['lines' => [['material_id' => 0, 'qty' => '0']]],
+            'manufacturing.orders.return' => ['return_lines' => [['material_id' => 0, 'qty' => '0']]],
+            'manufacturing.orders.hours' => ['operations' => [['id' => 0, 'actual_hours' => '0']]],
+            'manufacturing.work-centers.store' => ['code' => 'WC-NEW', 'name' => 'New', 'cost_per_hour' => '1', 'overhead_per_hour' => '1', 'capacity_hours_per_day' => '8', 'efficiency_pct' => '100'],
+            'manufacturing.work-centers.update' => ['code' => 'WC-M', 'name' => 'Renamed', 'capacity_hours_per_day' => '8', 'efficiency_pct' => '100'],
             'inventory.settings.update' => [
                 'business_profile' => 'manufacturing',
                 'features' => ['lots'],
@@ -253,6 +293,68 @@ class RoutePermissionMatrixTest extends TestCase
             'posting_date' => now()->toDateString(),
             'lines' => [['item_id' => $fixtures['item']->id, 'qty' => '1', 'uom_id' => $fixtures['item']->base_uom_id, 'direction' => 'gain', 'to_location_id' => $fixtures['location']->id]],
         ];
+    }
+
+    /** @var array{product: Item, draft: Bom, order: ProductionOrder, center: WorkCenter}|null */
+    private ?array $manufacturing = null;
+
+    /** @return array{product: Item, draft: Bom, order: ProductionOrder, center: WorkCenter} */
+    private function manufacturingFixtures(): array
+    {
+        if ($this->manufacturing === null) {
+            $fixtures = $this->inventoryFixtures();
+            $settings = InventorySetting::current();
+            $settings->features = [...$settings->featureMap(), Feature::Manufacturing->value => true];
+            $settings->save();
+            $planner = User::factory()->withRole('production_planner')->create();
+            $boms = app(BomService::class);
+            $product = Item::factory()->create(['sku' => 'MATRIX-FG']);
+            $boms->activate($boms->create($planner, $this->bomPayload(true, $product)), $planner);
+            $draftItem = Item::factory()->create(['sku' => 'MATRIX-SF']);
+            $this->manufacturing = [
+                'product' => $product,
+                'draft' => $boms->create($planner, $this->bomPayload(true, $draftItem)),
+                'order' => app(ProductionOrderService::class)->create($planner, [
+                    'item_id' => $product->id,
+                    'planned_qty' => '1',
+                    'planned_date' => now()->toDateString(),
+                    'source_location_id' => $fixtures['location']->id,
+                    'output_location_id' => $fixtures['location']->id,
+                ]),
+                'center' => WorkCenter::query()->create(['company_id' => Company::current()->id, 'code' => 'WC-M', 'name' => 'Matrix']),
+            ];
+        }
+
+        return $this->manufacturing;
+    }
+
+    private function manufacturingUrl(string $name): string
+    {
+        $fixtures = $this->manufacturingFixtures();
+
+        return match (true) {
+            in_array($name, ['manufacturing.boms.show', 'manufacturing.boms.update', 'manufacturing.boms.new-version', 'manufacturing.boms.activate'], true) => route($name, $fixtures['draft']),
+            str_starts_with($name, 'manufacturing.orders.') && ! in_array($name, ['manufacturing.orders.index', 'manufacturing.orders.create', 'manufacturing.orders.store'], true) => route($name, $fixtures['order']),
+            $name === 'manufacturing.work-centers.update' => route($name, $fixtures['center']),
+            default => route($name),
+        };
+    }
+
+    /** @return array<string, mixed> */
+    private function bomPayload(bool $withItem, ?Item $item = null): array
+    {
+        $component = $this->inventoryFixtures()['item'];
+        $payload = [
+            'output_qty' => '1',
+            'output_uom_id' => $component->base_uom_id,
+            'lines' => [['component_item_id' => $component->id, 'qty' => '1', 'uom_id' => $component->base_uom_id]],
+        ];
+
+        if ($withItem) {
+            $payload['item_id'] = ($item ?? Item::factory()->create())->id;
+        }
+
+        return $payload;
     }
 
     private function inventoryDraft(User $creator): StockDocument

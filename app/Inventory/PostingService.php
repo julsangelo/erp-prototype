@@ -17,6 +17,7 @@ use App\Inventory\Exceptions\PostingDateException;
 use App\Inventory\Exceptions\StockRuleException;
 use App\Inventory\Posting\Leg;
 use App\Inventory\Posting\LineRules;
+use App\Manufacturing\Enums\ReservationStatus;
 use App\Models\CostLayer;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
@@ -26,6 +27,7 @@ use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
 use App\Models\PostingRequest;
+use App\Models\Reservation;
 use App\Models\Serial;
 use App\Models\StockBalance;
 use App\Models\StockDocument;
@@ -329,6 +331,7 @@ class PostingService
 
         $valuations = $this->lockValuations($document->company_id, $legs);
         $balances = $this->lockBalances($document->company_id, $legs);
+        $this->consumeReservations($document, $legs, $balances);
         $lots = Lot::query()->whereIn('id', array_filter(array_map(fn (Leg $leg): ?int => $leg->lotId, $legs)))->get()->keyBy('id');
         $reasonAccount = $document->reasonCode?->gl_account;
         $originalJournals = $this->originalJournals($legs);
@@ -393,6 +396,57 @@ class PostingService
 
         Item::query()->whereIn('id', $itemIds)->whereNull('costing_locked_at')->update(['costing_locked_at' => $now]);
         Item::query()->whereIn('id', $itemIds)->whereNull('base_uom_locked_at')->update(['base_uom_locked_at' => $now]);
+    }
+
+    /**
+     * Phase 3 (reservations): outbound moves of a document whose source holds open reservations (a production
+     * order) consume those reservations first, so the reserved stock becomes available to that document only.
+     * Runs on the LOCKED balance rows, before the availability check.
+     *
+     * @param  list<Leg>  $legs
+     * @param  array<string, StockBalance>  $balances
+     */
+    private function consumeReservations(StockDocument $document, array $legs, array $balances): void
+    {
+        if ($document->source_type === null || $document->source_id === null || $document->reversal_of_id !== null) {
+            return;
+        }
+
+        foreach ($legs as $leg) {
+            if ($leg->isReversal || ! $leg->from->holdsStock()) {
+                continue;
+            }
+
+            $balance = $balances[$this->balanceKey($leg->item->id, $leg->from->id, $leg->lotId)];
+            $remaining = $leg->qty;
+            $reservations = Reservation::query()
+                ->where('source_type', $document->source_type)
+                ->where('source_id', $document->source_id)
+                ->where('item_id', $leg->item->id)
+                ->where('location_id', $leg->from->id)
+                ->where('lot_key', $leg->lotId ?? 0)
+                ->where('status', ReservationStatus::Open)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($reservations as $reservation) {
+                if ($remaining->isNegativeOrZero()) {
+                    break;
+                }
+
+                $open = BigDecimal::of($reservation->qty);
+                $take = $open->isLessThan($remaining) ? $open : $remaining;
+                $left = $open->minus($take);
+                $reservation->qty = (string) $left->toScale(4);
+                $reservation->status = $left->isZero() ? ReservationStatus::Consumed : ReservationStatus::Open;
+                $reservation->save();
+
+                $reserved = BigDecimal::of($balance->qty_reserved)->minus($take);
+                $balance->qty_reserved = (string) ($reserved->isNegative() ? BigDecimal::zero() : $reserved)->toScale(4);
+                $remaining = $remaining->minus($take);
+            }
+        }
     }
 
     /** Inbound lot items get their lot here (created on first receipt); outbound lines keep the chosen lot. */

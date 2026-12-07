@@ -4,6 +4,9 @@ import { index as documents } from '@/routes/inventory/documents';
 import { index as items } from '@/routes/inventory/items';
 import { edit as inventorySettings } from '@/routes/inventory/settings';
 import { index as stock } from '@/routes/inventory/stock';
+import { index as boms } from '@/routes/manufacturing/boms';
+import { index as productionOrders } from '@/routes/manufacturing/orders';
+import { index as workCenters } from '@/routes/manufacturing/work-centers';
 import { index as roles } from '@/routes/roles';
 import { index as users } from '@/routes/users';
 import type { FeatureKey } from '@/types/inventory';
@@ -23,6 +26,7 @@ export type NavIcon =
     | 'counts'
     | 'bom'
     | 'production'
+    | 'workcenter'
     | 'valuation'
     | 'report'
     | 'settings'
@@ -84,6 +88,33 @@ export const navItems: NavItem[] = [
         permission: 'inventory.items.view',
     },
     {
+        key: 'manufacturing-boms',
+        label: 'Bills of materials',
+        group: 'Manufacturing',
+        href: () => boms().url,
+        icon: 'bom',
+        permission: 'manufacturing.view',
+        feature: 'manufacturing',
+    },
+    {
+        key: 'manufacturing-orders',
+        label: 'Production orders',
+        group: 'Manufacturing',
+        href: () => productionOrders().url,
+        icon: 'production',
+        permission: 'manufacturing.view',
+        feature: 'manufacturing',
+    },
+    {
+        key: 'manufacturing-work-centers',
+        label: 'Work centers',
+        group: 'Manufacturing',
+        href: () => workCenters().url,
+        icon: 'workcenter',
+        permission: 'manufacturing.view',
+        feature: 'manufacturing',
+    },
+    {
         key: 'inventory-settings',
         label: 'Inventory settings',
         group: 'Settings',
@@ -138,6 +169,7 @@ export const navIconPaths: Record<NavIcon, string[]> = {
         'M12 8v4M6 16v-4h12v4',
     ],
     production: ['M3 21V10l6 4V10l6 4V6l6 4v11Z'],
+    workcenter: ['M4 20h16M6 20V9h4v11M14 20V5h4v15', 'M6 13h4M14 9h4M14 13h4'],
     valuation: ['M4 20V10M10 20V4M16 20v-7M22 20H2'],
     report: ['M14 3H6v18h12V7l-4-4Z', 'M14 3v4h4M9 13h6M9 17h6'],
     settings: [

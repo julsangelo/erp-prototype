@@ -9,6 +9,9 @@ use App\Http\Controllers\Inventory\MovementController;
 use App\Http\Controllers\Inventory\OverviewController;
 use App\Http\Controllers\Inventory\StockController;
 use App\Http\Controllers\Inventory\StockDocumentController;
+use App\Http\Controllers\Manufacturing\BomController;
+use App\Http\Controllers\Manufacturing\ProductionOrderController;
+use App\Http\Controllers\Manufacturing\WorkCenterController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
 use Illuminate\Http\RedirectResponse;
@@ -63,6 +66,30 @@ Route::middleware('auth')->group(function (): void {
     foreach (['submit', 'approve', 'post', 'cancel', 'reverse', 'receive'] as $action) {
         Route::post("inventory/documents/{document}/{$action}", [StockDocumentController::class, $action])->name("inventory.documents.{$action}");
     }
+
+    // Phase 3 – manufacturing. Every route answers 404 while the feature is off; controllers check the keys.
+    Route::middleware('feature:manufacturing')->prefix('manufacturing')->name('manufacturing.')->group(function (): void {
+        Route::get('boms', [BomController::class, 'index'])->name('boms.index');
+        Route::get('boms/create', [BomController::class, 'create'])->name('boms.create');
+        Route::post('boms', [BomController::class, 'store'])->name('boms.store');
+        Route::get('boms/{bom}', [BomController::class, 'show'])->name('boms.show');
+        Route::put('boms/{bom}', [BomController::class, 'update'])->name('boms.update');
+        Route::post('boms/{bom}/new-version', [BomController::class, 'newVersion'])->name('boms.new-version');
+        Route::post('boms/{bom}/activate', [BomController::class, 'activate'])->name('boms.activate');
+
+        Route::get('orders', [ProductionOrderController::class, 'index'])->name('orders.index');
+        Route::get('orders/create', [ProductionOrderController::class, 'create'])->name('orders.create');
+        Route::post('orders', [ProductionOrderController::class, 'store'])->name('orders.store');
+        Route::get('orders/{order}', [ProductionOrderController::class, 'show'])->name('orders.show');
+
+        foreach (['release' => 'release', 'issue' => 'issue', 'output' => 'output', 'return' => 'returnMaterial', 'hours' => 'hours', 'close' => 'close', 'cancel' => 'cancel'] as $action => $method) {
+            Route::post("orders/{order}/{$action}", [ProductionOrderController::class, $method])->name("orders.{$action}");
+        }
+
+        Route::get('work-centers', [WorkCenterController::class, 'index'])->name('work-centers.index');
+        Route::post('work-centers', [WorkCenterController::class, 'store'])->name('work-centers.store');
+        Route::put('work-centers/{workCenter}', [WorkCenterController::class, 'update'])->name('work-centers.update');
+    });
 
     Route::middleware('can:inventory.settings.manage')->group(function (): void {
         Route::get('settings/inventory', [InventorySettingsController::class, 'edit'])->name('inventory.settings.edit');
