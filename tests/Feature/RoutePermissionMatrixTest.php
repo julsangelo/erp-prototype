@@ -9,6 +9,7 @@ use App\Inventory\Enums\Feature;
 use App\Inventory\InventoryBootstrapper;
 use App\Inventory\OpeningBalanceImporter;
 use App\Inventory\StockCountService;
+use App\Inventory\Variants\ItemFamilyService;
 use App\Manufacturing\BomService;
 use App\Manufacturing\ProductionOrderService;
 use App\Models\Bom;
@@ -16,7 +17,9 @@ use App\Models\Company;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
+use App\Models\ItemFamily;
 use App\Models\ItemUomConversion;
+use App\Models\JournalExportBatch;
 use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
@@ -113,6 +116,12 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.reports.bir-declaration' => ['get', 'inventory.reports.view'],
             'inventory.reports.book' => ['get', 'inventory.reports.view'],
             'inventory.reports.book-export' => ['get', 'inventory.reports.view'],
+            'inventory.reports.cost-variance' => ['get', 'inventory.reports.view'],
+            'inventory.reports.cost-variance-export' => ['get', 'inventory.reports.view'],
+            'accounting.journals.index' => ['get', 'inventory.reports.view'],
+            'accounting.journals.post-to-gl' => ['post', 'accounting.journals.post'],
+            'accounting.journals.export-csv' => ['post', 'accounting.journals.post'],
+            'accounting.journals.batches.download' => ['get', 'accounting.journals.post'],
             'activity.index' => ['get', 'inventory.audit.view'],
             'activity.export' => ['get', 'inventory.audit.view'],
             'inventory.warehouses.index' => ['get', 'inventory.settings.manage'],
@@ -138,6 +147,13 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.opening-balances.show' => ['get', 'inventory.settings.manage'],
             'inventory.opening-balances.errors' => ['get', 'inventory.settings.manage'],
             'inventory.opening-balances.post' => ['post', 'inventory.settings.manage'],
+            'inventory.families.index' => ['get', 'inventory.items.view'],
+            'inventory.families.show' => ['get', 'inventory.items.view'],
+            'inventory.families.store' => ['post', 'inventory.items.manage'],
+            'inventory.families.update' => ['put', 'inventory.items.manage'],
+            'inventory.families.attributes.store' => ['post', 'inventory.items.manage'],
+            'inventory.families.attributes.values.store' => ['post', 'inventory.items.manage'],
+            'inventory.families.variants.store' => ['post', 'inventory.items.manage'],
             'manufacturing.boms.index' => ['get', 'manufacturing.view'],
             'manufacturing.boms.show' => ['get', 'manufacturing.view'],
             'manufacturing.boms.create' => ['get', 'manufacturing.bom.manage'],
@@ -159,6 +175,11 @@ class RoutePermissionMatrixTest extends TestCase
             'manufacturing.work-centers.index' => ['get', 'manufacturing.view'],
             'manufacturing.work-centers.store' => ['post', 'manufacturing.bom.manage'],
             'manufacturing.work-centers.update' => ['put', 'manufacturing.bom.manage'],
+            'manufacturing.planning.index' => ['get', 'manufacturing.view'],
+            'manufacturing.planning.run' => ['post', 'manufacturing.planning.run'],
+            'manufacturing.planning.firm' => ['post', 'manufacturing.planning.run'],
+            'manufacturing.planning.forecasts.update' => ['put', 'manufacturing.planning.run'],
+            'manufacturing.planning.items.update' => ['put', 'manufacturing.planning.run'],
         ];
     }
 
@@ -170,6 +191,18 @@ class RoutePermissionMatrixTest extends TestCase
      */
     private const array EXTRA_KEYS = [
         'inventory.opening-balances.post' => ['inventory.documents.create'],
+        'accounting.journals.export-csv' => ['inventory.costs.view'],
+        'accounting.journals.batches.download' => ['inventory.costs.view'],
+    ];
+
+    /**
+     * Routes that also let in users holding one of these keys instead of the matrix key; the 403 check removes
+     * them too. Covered on their own in JournalEntriesTest.
+     *
+     * @var array<string, list<string>>
+     */
+    private const array ALTERNATIVE_KEYS = [
+        'accounting.journals.index' => ['accounting.journals.post'],
     ];
 
     /** Routes any signed-in user may open; they do their own routing by permission. */
@@ -216,7 +249,7 @@ class RoutePermissionMatrixTest extends TestCase
     public function test_a_user_without_the_key_gets_403(string $method, string $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
-        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key]))->id]);
+        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key, ...(self::ALTERNATIVE_KEYS[$name] ?? [])]))->id]);
 
         $this->actingAs($everythingElse);
         $this->send($method, $this->url($name, $everythingElse), $this->payload($name))->assertForbidden();
@@ -233,7 +266,7 @@ class RoutePermissionMatrixTest extends TestCase
 
         $response = $this->send($method, $this->url($name, $user), $this->payload($name));
 
-        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || $this->isPhaseTwo($name) || str_starts_with($name, 'manufacturing.')) {
+        if (str_starts_with($name, 'inventory.items.') || str_starts_with($name, 'inventory.documents.') || str_starts_with($name, 'inventory.families.') || $this->isPhaseTwo($name) || str_starts_with($name, 'manufacturing.') || str_starts_with($name, 'accounting.')) {
             // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
             $this->assertNotSame(403, $response->getStatusCode());
             $method === 'get' && $response->assertOk();
@@ -281,6 +314,10 @@ class RoutePermissionMatrixTest extends TestCase
 
     private function url(string $name, ?User $actor = null): string
     {
+        if (str_starts_with($name, 'inventory.families.')) {
+            return $this->familyUrl($name);
+        }
+
         if (str_starts_with($name, 'inventory.items.') && in_array($name, ['inventory.items.show', 'inventory.items.update', 'inventory.items.archive'], true)) {
             return route($name, $this->inventoryFixtures()['item']);
         }
@@ -317,6 +354,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.categories.update' => route($name, ItemCategory::factory()->create()),
             'inventory.reason-codes.update' => route($name, ReasonCode::query()->where('code', 'EXP')->firstOrFail()),
             'inventory.opening-balances.show', 'inventory.opening-balances.errors', 'inventory.opening-balances.post' => route($name, $this->cleanImport()),
+            'accounting.journals.batches.download' => route($name, $this->exportBatch()),
             default => null,
         };
 
@@ -352,6 +390,11 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
             'inventory.documents.update' => $this->documentPayload(),
             'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
+            'inventory.families.store' => ['code' => 'MTX-NEW', 'name' => 'Matrix family', 'item_class' => 'finished_good', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'removal_strategy' => 'fifo'],
+            'inventory.families.update' => ['code' => 'MTX-FAM', 'name' => 'Renamed family', 'item_class' => 'finished_good', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'removal_strategy' => 'fifo', 'status' => 'active'],
+            'inventory.families.attributes.store' => ['name' => 'Colour'],
+            'inventory.families.attributes.values.store' => ['value' => 'Large'],
+            'inventory.families.variants.store' => ['combinations' => [[$this->familyFixture()->itemAttributes()->firstOrFail()->values()->firstOrFail()->id]]],
             'inventory.counts.store' => ['name' => 'Matrix count', 'count_type' => 'cycle', 'warehouse_id' => $this->inventoryFixtures()['location']->warehouse_id],
             'inventory.counts.save', 'inventory.counts.submit' => ['lines' => []],
             'inventory.counts.approve' => ['idempotency_key' => 'matrix-count-key'],
@@ -387,6 +430,10 @@ class RoutePermissionMatrixTest extends TestCase
             'manufacturing.orders.hours' => ['operations' => [['id' => 0, 'actual_hours' => '0']]],
             'manufacturing.work-centers.store' => ['code' => 'WC-NEW', 'name' => 'New', 'cost_per_hour' => '1', 'overhead_per_hour' => '1', 'capacity_hours_per_day' => '8', 'efficiency_pct' => '100'],
             'manufacturing.work-centers.update' => ['code' => 'WC-M', 'name' => 'Renamed', 'capacity_hours_per_day' => '8', 'efficiency_pct' => '100'],
+            'manufacturing.planning.run' => ['horizon_weeks' => 4, 'demand_source' => 'forecast_and_orders', 'warehouse_id' => $this->inventoryFixtures()['location']->warehouse_id],
+            'manufacturing.planning.firm' => ['type' => 'make', 'ids' => [0]],
+            'manufacturing.planning.forecasts.update' => ['item_id' => $this->manufacturingFixtures()['product']->id, 'weeks' => [['week_start' => now()->startOfWeek()->toDateString(), 'qty' => '5']]],
+            'manufacturing.planning.items.update' => ['lead_time_days' => 7, 'safety_stock' => '0', 'lot_sizing' => 'lot_for_lot'],
             'inventory.settings.update' => [
                 'business_profile' => 'manufacturing',
                 'features' => ['lots'],
@@ -437,6 +484,36 @@ class RoutePermissionMatrixTest extends TestCase
         ];
     }
 
+    private ?ItemFamily $family = null;
+
+    private function familyFixture(): ItemFamily
+    {
+        if ($this->family === null) {
+            $this->inventoryFixtures();
+            $settings = InventorySetting::current();
+            $settings->features = [...$settings->featureMap(), Feature::Variants->value => true];
+            $settings->save();
+            $this->family = ItemFamily::factory()->create(['code' => 'MTX-FAM', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id]);
+            $user = User::factory()->create();
+            $service = app(ItemFamilyService::class);
+            $size = $service->addAttribute($user, $this->family, 'Size');
+            $service->addValue($user, $this->family, $size, 'Small');
+        }
+
+        return $this->family;
+    }
+
+    private function familyUrl(string $name): string
+    {
+        $family = $this->familyFixture();
+
+        return match ($name) {
+            'inventory.families.index', 'inventory.families.store' => route($name),
+            'inventory.families.attributes.values.store' => route($name, [$family, $family->itemAttributes()->firstOrFail()]),
+            default => route($name, $family),
+        };
+    }
+
     private function isPhaseTwo(string $name): bool
     {
         foreach (['inventory.counts.', 'inventory.approvals.', 'inventory.lots.', 'inventory.qc.', 'inventory.replenishment.', 'inventory.reports.'] as $prefix) {
@@ -480,6 +557,17 @@ class RoutePermissionMatrixTest extends TestCase
             'item_id' => $item->id,
             'uom_id' => Uom::query()->where('symbol', 'kg')->value('id'),
             'factor_to_base' => '12',
+        ]);
+    }
+
+    private function exportBatch(): JournalExportBatch
+    {
+        return JournalExportBatch::query()->create([
+            'company_id' => Company::current()->id,
+            'number' => 'JX-MATRIX-0001',
+            'entry_count' => 0,
+            'total' => '0',
+            'exported_at' => now(),
         ]);
     }
 
@@ -543,6 +631,7 @@ class RoutePermissionMatrixTest extends TestCase
             in_array($name, ['manufacturing.boms.show', 'manufacturing.boms.update', 'manufacturing.boms.new-version', 'manufacturing.boms.activate'], true) => route($name, $fixtures['draft']),
             str_starts_with($name, 'manufacturing.orders.') && ! in_array($name, ['manufacturing.orders.index', 'manufacturing.orders.create', 'manufacturing.orders.store'], true) => route($name, $fixtures['order']),
             $name === 'manufacturing.work-centers.update' => route($name, $fixtures['center']),
+            $name === 'manufacturing.planning.items.update' => route($name, $fixtures['product']),
             default => route($name),
         };
     }

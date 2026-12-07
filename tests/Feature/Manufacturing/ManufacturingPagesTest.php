@@ -43,12 +43,12 @@ class ManufacturingPagesTest extends TestCase
                 continue;
             }
 
-            $parameters = array_intersect_key(['bom' => $bom, 'order' => $order, 'workCenter' => $center], array_flip($route->parameterNames()));
+            $parameters = array_intersect_key(['bom' => $bom, 'order' => $order, 'workCenter' => $center, 'item' => $fg], array_flip($route->parameterNames()));
             $this->actingAs($admin)->call($route->methods()[0], route($name, $parameters))->assertNotFound();
             $checked++;
         }
 
-        $this->assertSame(21, $checked);
+        $this->assertSame(26, $checked);
     }
 
     public function test_the_sidebar_hides_manufacturing_entries_behind_the_feature(): void
@@ -56,8 +56,8 @@ class ManufacturingPagesTest extends TestCase
         $source = (string) file_get_contents(base_path('resources/js/lib/navigation.ts'));
         preg_match_all("/group: 'Manufacturing',[^}]*?permission: '([^']+)',\s*feature: '([^']+)'/s", $source, $matches);
 
-        $this->assertCount(3, $matches[0]);
-        $this->assertSame(['manufacturing', 'manufacturing', 'manufacturing'], $matches[2]);
+        $this->assertCount(4, $matches[0]);
+        $this->assertSame(['manufacturing', 'manufacturing', 'manufacturing', 'manufacturing'], $matches[2]);
     }
 
     public function test_bom_pages_render(): void

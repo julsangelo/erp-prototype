@@ -14,6 +14,7 @@ use App\Inventory\Enums\RemovalStrategy;
 use App\Inventory\Enums\Tracking;
 use App\Inventory\Format;
 use App\Inventory\StockFigures;
+use App\Inventory\Valuation\StandardCostService;
 use App\Manufacturing\BomService;
 use App\Models\Company;
 use App\Models\InventorySetting;
@@ -42,7 +43,10 @@ class ItemController extends Controller
         'sku', 'name', 'type', 'item_class', 'category_id', 'base_uom_id', 'tracking', 'costing_method', 'standard_cost', 'status',
     ];
 
-    public function __construct(private readonly StockFigures $figures) {}
+    public function __construct(
+        private readonly StockFigures $figures,
+        private readonly StandardCostService $standardCosts,
+    ) {}
 
     public function index(Request $request): Response|RedirectResponse
     {
@@ -52,6 +56,7 @@ class ItemController extends Controller
         $search = $this->searchScope($filters['search']);
         $items = Item::query()
             ->with(['category:id,name', 'baseUom:id,symbol,rounding_precision'])
+            ->when($this->variantsOn(), fn (Builder $query) => $query->with(['family:id,code,name', 'attributeValues.itemAttribute']))
             ->tap($search)
             ->when($filters['class'] !== '', fn (Builder $query) => $query->where('item_class', $filters['class']))
             ->orderBy('sku')
@@ -85,6 +90,7 @@ class ItemController extends Controller
             'reorderRule' => null,
             'stockCard' => null,
             'bom' => null,
+            'family' => null,
         ]);
     }
 
@@ -148,7 +154,30 @@ class ItemController extends Controller
             ],
             'stockCard' => $this->stockCard($item, $totals['on_hand'], $precision, $costs),
             'bom' => $this->bomSummary($item),
+            'family' => $this->familySummary($item),
         ]);
+    }
+
+    private function variantsOn(): bool
+    {
+        return InventorySetting::current()->enabled(Feature::Variants);
+    }
+
+    /** @return array{id: int, code: string, name: string, variant_label: string|null}|null */
+    private function familySummary(Item $item): ?array
+    {
+        if ($item->family_id === null || ! $this->variantsOn()) {
+            return null;
+        }
+
+        $item->load(['family:id,code,name', 'attributeValues.itemAttribute']);
+
+        return $item->family === null ? null : [
+            'id' => $item->family->id,
+            'code' => $item->family->code,
+            'name' => $item->family->name,
+            'variant_label' => $item->variantLabel(),
+        ];
     }
 
     /**
@@ -178,9 +207,18 @@ class ItemController extends Controller
         DB::transaction(function () use ($request, $item): void {
             $item = Item::query()->whereKey($item->id)->lockForUpdate()->firstOrFail();
             $before = $this->auditSnapshot($item);
+            $oldStandard = $item->standard_cost;
             $item->fill($this->writableData($request));
             $item->updated_by = $this->actorId($request);
             $item->save();
+
+            // Phase 4A: a new standard cost revalues the stock of a standard cost item (journal vs 5189).
+            $actor = $request->user();
+
+            if ($item->wasChanged('standard_cost') && $actor instanceof User) {
+                $this->standardCosts->revalue($item, $oldStandard, $actor);
+            }
+
             $after = $this->auditSnapshot($item);
 
             if ($before !== $after) {
@@ -261,7 +299,7 @@ class ItemController extends Controller
 
     /**
      * @param  array{on_hand: BigDecimal, reserved: BigDecimal, available: BigDecimal, value: BigDecimal}  $figures
-     * @return array<string, int|string|null>
+     * @return array<string, mixed>
      */
     private function listRow(Item $item, array $figures): array
     {
@@ -279,6 +317,8 @@ class ItemController extends Controller
             'on_hand' => Format::qty($figures['on_hand'], $precision),
             'available' => Format::qty($figures['available'], $precision),
             'status' => $item->status->value,
+            'family' => $this->variantsOn() && $item->family !== null ? ['id' => $item->family->id, 'name' => $item->family->name] : null,
+            'variant_label' => $this->variantsOn() ? $item->variantLabel() : null,
         ];
     }
 
@@ -332,7 +372,7 @@ class ItemController extends Controller
             'itemClasses' => $enum(ItemClass::cases()),
             'trackings' => $enum(Tracking::cases()),
             'costingMethods' => array_map(fn (CostingMethod $method): array => [
-                'value' => $method->value, 'label' => $method->label(), 'available' => $method->isAvailable(),
+                'value' => $method->value, 'label' => $method->label(), 'available' => $method->isSelectableForItems(),
             ], CostingMethod::cases()),
             'removalStrategies' => $enum(RemovalStrategy::cases()),
         ];

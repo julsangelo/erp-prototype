@@ -8,6 +8,7 @@ use App\Inventory\Enums\ItemType;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Enums\RemovalStrategy;
 use App\Inventory\Enums\Tracking;
+use App\Inventory\Planning\LotSizing;
 use Carbon\CarbonInterface;
 use Database\Factories\ItemFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -15,12 +16,14 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
  * @property int $company_id
+ * @property int|null $family_id
  * @property string $sku
  * @property string $name
  * @property string|null $description
@@ -46,6 +49,13 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property RecordStatus $status
  * @property CarbonInterface|null $costing_locked_at
  * @property CarbonInterface|null $base_uom_locked_at
+ * @property int $low_level_code
+ * @property int $lead_time_days
+ * @property string $safety_stock
+ * @property LotSizing $lot_sizing
+ * @property string|null $lot_size
+ * @property string|null $moq
+ * @property string|null $order_multiple
  * @property int|null $created_by
  * @property int|null $updated_by
  * @property CarbonInterface|null $created_at
@@ -58,9 +68,11 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property-read Collection<int, ReorderRule> $reorderRules
  * @property-read Collection<int, StockBalance> $balances
  * @property-read ItemValuation|null $valuation
+ * @property-read ItemFamily|null $family
+ * @property-read Collection<int, ItemAttributeValue> $attributeValues
  */
 #[Fillable([
-    'company_id', 'sku', 'name', 'description', 'type', 'item_class', 'category_id', 'base_uom_id', 'purchase_uom_id',
+    'company_id', 'family_id', 'sku', 'name', 'description', 'type', 'item_class', 'category_id', 'base_uom_id', 'purchase_uom_id',
     'sales_uom_id', 'tracking', 'has_expiry', 'shelf_life_days', 'expiry_alert_days', 'removal_strategy',
     'costing_method', 'standard_cost', 'is_purchasable', 'is_sellable', 'is_manufactured', 'qc_required', 'barcode',
     'status',
@@ -77,6 +89,10 @@ class Item extends Model
         'costing_method' => 'moving_average',
         'average_cost' => '0',
         'status' => 'active',
+        'low_level_code' => 0,
+        'lead_time_days' => 0,
+        'safety_stock' => '0',
+        'lot_sizing' => 'lot_for_lot',
     ];
 
     public function isLotTracked(): bool
@@ -92,6 +108,34 @@ class Item extends Model
     public function label(): string
     {
         return "{$this->sku} · {$this->name}";
+    }
+
+    /** @return BelongsTo<ItemFamily, $this> */
+    public function family(): BelongsTo
+    {
+        return $this->belongsTo(ItemFamily::class, 'family_id');
+    }
+
+    /** @return BelongsToMany<ItemAttributeValue, $this> */
+    public function attributeValues(): BelongsToMany
+    {
+        return $this->belongsToMany(ItemAttributeValue::class, 'item_variant_values', 'item_id', 'attribute_value_id');
+    }
+
+    /**
+     * Values in attribute order, e.g. "320 g / Bottle"; null for items outside a family.
+     * Needs attributeValues.itemAttribute loaded to avoid per-row queries.
+     */
+    public function variantLabel(): ?string
+    {
+        if ($this->family_id === null) {
+            return null;
+        }
+
+        return $this->attributeValues
+            ->sortBy(fn (ItemAttributeValue $value): array => [$value->itemAttribute->position, $value->itemAttribute->id])
+            ->map(fn (ItemAttributeValue $value): string => $value->value)
+            ->implode(' / ') ?: null;
     }
 
     /** @return BelongsTo<ItemCategory, $this> */
@@ -149,6 +193,7 @@ class Item extends Model
             'company_id' => 'integer',
             'type' => ItemType::class,
             'item_class' => ItemClass::class,
+            'family_id' => 'integer',
             'category_id' => 'integer',
             'base_uom_id' => 'integer',
             'purchase_uom_id' => 'integer',
@@ -168,6 +213,13 @@ class Item extends Model
             'status' => RecordStatus::class,
             'costing_locked_at' => 'datetime',
             'base_uom_locked_at' => 'datetime',
+            'low_level_code' => 'integer',
+            'lead_time_days' => 'integer',
+            'safety_stock' => 'decimal:4',
+            'lot_sizing' => LotSizing::class,
+            'lot_size' => 'decimal:4',
+            'moq' => 'decimal:4',
+            'order_multiple' => 'decimal:4',
             'created_by' => 'integer',
             'updated_by' => 'integer',
         ];

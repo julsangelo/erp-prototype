@@ -16,6 +16,7 @@ use App\Manufacturing\Enums\Consumption;
 use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Manufacturing\Enums\ReservationStatus;
 use App\Manufacturing\Enums\ScrapKind;
+use App\Manufacturing\Enums\VarianceCause;
 use App\Models\Company;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
@@ -25,6 +26,7 @@ use App\Models\Lot;
 use App\Models\ProductionOrder;
 use App\Models\ProductionOrderMaterial;
 use App\Models\ProductionOrderOperation;
+use App\Models\ProductionOrderVariance;
 use App\Models\ProductionOutput;
 use App\Models\Reservation;
 use App\Models\StockBalance;
@@ -60,6 +62,7 @@ class ProductionOrderService
         private readonly ReservationService $reservations,
         private readonly AccountResolver $accounts,
         private readonly LotTraceService $trace,
+        private readonly ProductionVarianceCalculator $variances,
     ) {}
 
     /**
@@ -278,7 +281,10 @@ class ProductionOrderService
 
             $item = Item::query()->with('baseUom')->findOrFail($order->item_id);
             $snapshot = $order->bom_snapshot ?? [];
-            $unitCost = BigDecimal::of((string) ($snapshot['planned_unit_cost'] ?? '0'))->toScale(6, RoundingMode::HalfUp);
+            // Phase 4A: standard cost items post output (and abnormal scrap) at standard; others at the planned cost.
+            $unitCost = $this->variances->isStandard($item)
+                ? BigDecimal::of((string) $item->standard_cost)->toScale(6, RoundingMode::HalfUp)
+                : BigDecimal::of((string) ($snapshot['planned_unit_cost'] ?? '0'))->toScale(6, RoundingMode::HalfUp);
             $outputBase = BigDecimal::of((string) ($snapshot['output_base'] ?? '0'));
             $outputLocation = isset($data['output_location_id']) ? $this->internal((int) $data['output_location_id'], 'output_location_id') : Location::query()->findOrFail($order->output_location_id);
             $sequence = $order->outputs()->count() + 1;
@@ -546,14 +552,7 @@ class ProductionOrderService
             $actual = BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost);
             $variance = $actual->minus($order->output_value)->minus($order->abnormal_scrap_value)->toScale(4, RoundingMode::HalfUp);
             $item = Item::query()->findOrFail($order->item_id);
-            $wip = $this->accounts->code($item, AccountRole::Wip);
-            $varianceAccount = $this->account('production_variance');
-
-            if ($variance->isPositive()) {
-                $this->journal($order, $varianceAccount, $wip, $variance, "{$order->number} production variance");
-            } elseif ($variance->isNegative()) {
-                $this->journal($order, $wip, $varianceAccount, $variance->abs(), "{$order->number} production variance");
-            }
+            $this->postVariances($order, $item, $variance);
 
             $this->reservations->releaseAll($order);
             $this->syncReserved($order);
@@ -877,6 +876,32 @@ class ProductionOrderService
         foreach ($order->materials()->get() as $material) {
             $material->reserved_qty = (string) ($open[$material->item_id] ?? BigDecimal::zero())->toScale(4);
             $material->save();
+        }
+    }
+
+    /**
+     * Phase 4A: one journal per variance cause against WIP (standard cost output: 5181–5184; other output: one
+     * production variance), stored as production_order_variances rows.
+     */
+    private function postVariances(ProductionOrder $order, Item $item, BigDecimal $variance): void
+    {
+        $wip = $this->accounts->code($item, AccountRole::Wip);
+
+        foreach ($this->variances->split($order, $item, $variance) as $row) {
+            $account = $row['cause'] === VarianceCause::Production ? $this->account('production_variance') : $row['account'];
+            $memo = "{$order->number} {$row['cause']->label()} variance";
+            $row['amount']->isPositive()
+                ? $this->journal($order, $account, $wip, $row['amount'], $memo)
+                : $this->journal($order, $wip, $account, $row['amount']->abs(), $memo);
+
+            ProductionOrderVariance::query()->create([
+                'company_id' => $order->company_id,
+                'production_order_id' => $order->id,
+                'cause' => $row['cause'],
+                'account' => $account,
+                'amount' => (string) $row['amount'],
+                'detail' => $row['detail'] === null ? null : mb_substr($row['detail'], 0, 250),
+            ]);
         }
     }
 

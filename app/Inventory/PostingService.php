@@ -3,6 +3,7 @@
 namespace App\Inventory;
 
 use App\Inventory\Enums\AccountRole;
+use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\Feature;
@@ -20,6 +21,7 @@ use App\Inventory\Exceptions\PostingDateException;
 use App\Inventory\Exceptions\StockRuleException;
 use App\Inventory\Posting\Leg;
 use App\Inventory\Posting\LineRules;
+use App\Inventory\Valuation\VarianceAccounts;
 use App\Manufacturing\Enums\ReservationStatus;
 use App\Models\CostLayer;
 use App\Models\InventoryJournalEntry;
@@ -119,6 +121,7 @@ class PostingService
                 PostingAction::Approve => $this->postDocument($locked, $user, $settings, true),
                 PostingAction::Receive => $this->receiveDocument($locked, $user, $settings),
                 PostingAction::Reverse => $this->reverseDocument($locked, $user, $settings),
+                PostingAction::Revalue => throw new DocumentStateException('Revaluations are posted by ReceiptRevaluationService.'),
             };
 
             PostingRequest::query()->create([
@@ -422,6 +425,7 @@ class PostingService
 
             $this->costLayers($document, $leg, $move, $unitCost);
             $this->journal($document, $leg, $move, $totalCost, $reasonAccount, $originalJournals, $postedAt);
+            $this->purchasePriceVariance($document, $leg, $move, $totalCost, $postedAt);
             $this->residualJournal($document, $leg, $move, $residual, $postedAt);
         }
 
@@ -683,6 +687,10 @@ class PostingService
     {
         if ($leg->costFrom !== null) {
             return [BigDecimal::of($leg->costFrom->unit_cost), BigDecimal::of($leg->costFrom->total_cost)];
+        }
+
+        if ($leg->isInbound() && $leg->item->costing_method === CostingMethod::Standard) {
+            return $this->standardCostOf($leg);
         }
 
         if ($leg->isInbound() && $document->doc_type->unitCostIsOptional() && $leg->line->unit_cost === null) {
@@ -994,7 +1002,7 @@ class PostingService
 
         $inventory = $this->accounts->code($item, AccountRole::Inventory);
         $grni = $this->accounts->code($item, AccountRole::Grni);
-        $ppv = $this->accounts->code($item, AccountRole::Ppv);
+        $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
         $matched = $returnCost->isLessThan($value) ? $returnCost : $value;
         $variance = $returnCost->minus($value);
 
@@ -1095,6 +1103,52 @@ class PostingService
     private function lineIndex(StockDocumentLine $line): int
     {
         return max(0, $line->line_no - 1);
+    }
+
+    // ------------------------------------------------------------------ Phase 4A – standard costing
+
+    /**
+     * Standard cost items: every inbound value move (receipt, adjustment gain, opening balance, production output)
+     * enters at the item's standard cost, so the average stays at standard and outbound moves leave at standard.
+     *
+     * @return array{0: BigDecimal, 1: BigDecimal} unit cost (6 dp) and total cost (4 dp)
+     */
+    private function standardCostOf(Leg $leg): array
+    {
+        $standard = BigDecimal::of($leg->item->standard_cost ?? '0')->toScale(6, RoundingMode::HalfUp);
+
+        if (! $standard->isPositive()) {
+            throw new StockRuleException("Set the standard cost of {$leg->item->sku} before posting it.", "lines.{$this->lineIndex($leg->line)}.item_id");
+        }
+
+        return [$standard, $leg->qty->multipliedBy($standard)->toScale(4, RoundingMode::HalfUp)];
+    }
+
+    /**
+     * Receipt of a standard cost item: inventory was debited at standard (Dr Inventory / Cr GRNI). The difference
+     * to the supplier price goes to purchase price variance: Dr PPV / Cr GRNI when the price is above standard,
+     * Dr GRNI / Cr PPV when below. Linked to the move, so a reversal mirrors it.
+     */
+    private function purchasePriceVariance(StockDocument $document, Leg $leg, StockMove $move, BigDecimal $standardTotal, CarbonInterface $postedAt): void
+    {
+        $item = $leg->item;
+
+        if ($leg->isReversal || $document->doc_type !== DocumentType::Receipt || ! $leg->isInbound()
+            || $item->costing_method !== CostingMethod::Standard || $leg->line->unit_cost === null) {
+            return;
+        }
+
+        $actual = BigDecimal::of($leg->line->qty)->multipliedBy($leg->line->unit_cost)->toScale(4, RoundingMode::HalfUp);
+        $variance = $actual->minus($standardTotal);
+
+        if ($variance->isZero()) {
+            return;
+        }
+
+        $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
+        $grni = $this->accounts->code($item, AccountRole::Grni);
+        [$debit, $credit] = $variance->isPositive() ? [$ppv, $grni] : [$grni, $ppv];
+        $this->writeJournal($document, $move, $debit, $credit, (string) $variance->abs()->toScale(4), $postedAt, "PPV {$document->number} {$item->sku}");
     }
 
     private function stateMessage(StockDocument $document, string $action): string

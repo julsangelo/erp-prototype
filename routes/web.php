@@ -4,9 +4,12 @@ use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordSetupController;
 use App\Http\Controllers\Inventory\ApprovalController;
+use App\Http\Controllers\Inventory\CostVarianceController;
 use App\Http\Controllers\Inventory\InventorySettingsController;
 use App\Http\Controllers\Inventory\ItemCategoryController;
 use App\Http\Controllers\Inventory\ItemController;
+use App\Http\Controllers\Inventory\ItemFamilyController;
+use App\Http\Controllers\Inventory\JournalEntryController;
 use App\Http\Controllers\Inventory\LocationController;
 use App\Http\Controllers\Inventory\LotController;
 use App\Http\Controllers\Inventory\MovementController;
@@ -22,6 +25,7 @@ use App\Http\Controllers\Inventory\StockDocumentController;
 use App\Http\Controllers\Inventory\UomController;
 use App\Http\Controllers\Inventory\WarehouseController;
 use App\Http\Controllers\Manufacturing\BomController;
+use App\Http\Controllers\Manufacturing\MaterialPlanningController;
 use App\Http\Controllers\Manufacturing\ProductionOrderController;
 use App\Http\Controllers\Manufacturing\WorkCenterController;
 use App\Http\Controllers\RoleController;
@@ -112,6 +116,26 @@ Route::middleware('auth')->group(function (): void {
     Route::get('reports/inventory-book', [ReportController::class, 'book'])->name('inventory.reports.book');
     Route::get('reports/inventory-book/export', [ReportController::class, 'bookExport'])->name('inventory.reports.book-export');
 
+    // Phase 4C - variant families. Every route answers 404 while the feature is off; controllers check the keys.
+    Route::middleware('feature:variants')->prefix('inventory/families')->name('inventory.families.')->group(function (): void {
+        Route::get('/', [ItemFamilyController::class, 'index'])->name('index');
+        Route::post('/', [ItemFamilyController::class, 'store'])->name('store');
+        Route::get('{family}', [ItemFamilyController::class, 'show'])->name('show');
+        Route::put('{family}', [ItemFamilyController::class, 'update'])->name('update');
+        Route::post('{family}/attributes', [ItemFamilyController::class, 'storeAttribute'])->name('attributes.store');
+        Route::post('{family}/attributes/{attribute}/values', [ItemFamilyController::class, 'storeValue'])->name('attributes.values.store');
+        Route::post('{family}/variants', [ItemFamilyController::class, 'storeVariants'])->name('variants.store');
+    });
+
+    Route::get('reports/cost-variance', [CostVarianceController::class, 'index'])->name('inventory.reports.cost-variance');
+    Route::get('reports/cost-variance/export', [CostVarianceController::class, 'export'])->name('inventory.reports.cost-variance-export');
+
+    // Phase 4A – journal entries hand-off to accounting (CSV export or GL posting).
+    Route::get('reports/journal-entries', [JournalEntryController::class, 'index'])->name('accounting.journals.index');
+    Route::post('reports/journal-entries/post-to-gl', [JournalEntryController::class, 'post'])->name('accounting.journals.post-to-gl');
+    Route::post('reports/journal-entries/export', [JournalEntryController::class, 'export'])->name('accounting.journals.export-csv');
+    Route::get('reports/journal-entries/batches/{batch}', [JournalEntryController::class, 'download'])->name('accounting.journals.batches.download');
+
     // Phase 3 – manufacturing. Every route answers 404 while the feature is off; controllers check the keys.
     Route::middleware('feature:manufacturing')->prefix('manufacturing')->name('manufacturing.')->group(function (): void {
         Route::get('boms', [BomController::class, 'index'])->name('boms.index');
@@ -134,6 +158,13 @@ Route::middleware('auth')->group(function (): void {
         Route::get('work-centers', [WorkCenterController::class, 'index'])->name('work-centers.index');
         Route::post('work-centers', [WorkCenterController::class, 'store'])->name('work-centers.store');
         Route::put('work-centers/{workCenter}', [WorkCenterController::class, 'update'])->name('work-centers.update');
+
+        // Phase 4B – material planning (MRP-lite).
+        Route::get('planning', [MaterialPlanningController::class, 'index'])->name('planning.index');
+        Route::post('planning/run', [MaterialPlanningController::class, 'run'])->name('planning.run');
+        Route::post('planning/firm', [MaterialPlanningController::class, 'firm'])->name('planning.firm');
+        Route::put('planning/forecasts', [MaterialPlanningController::class, 'updateForecast'])->name('planning.forecasts.update');
+        Route::put('planning/items/{item}', [MaterialPlanningController::class, 'updateItem'])->name('planning.items.update');
     });
 
     Route::middleware('can:inventory.settings.manage')->group(function (): void {

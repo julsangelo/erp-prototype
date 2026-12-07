@@ -96,6 +96,8 @@ export type ItemRow = {
     on_hand: string;
     available: string;
     status: string;
+    family: { id: number; name: string } | null;
+    variant_label: string | null;
 };
 
 export type ItemEditable = {
@@ -175,6 +177,12 @@ export type ItemShow = {
         version: number;
         output_qty: string;
         uom: string;
+    } | null;
+    family: {
+        id: number;
+        code: string;
+        name: string;
+        variant_label: string | null;
     } | null;
 };
 
@@ -344,4 +352,69 @@ export type MovementRow = {
     total_cost: Display;
     by: string;
     is_reversal: boolean;
+};
+
+// ---------------------------------------------------------------- variants
+
+export type FamilyRow = {
+    id: number;
+    code: string;
+    name: string;
+    category: string | null;
+    variants_count: number;
+    attributes: string[];
+    status: string;
+};
+
+export type FamilyOptions = {
+    categories: { id: number; name: string }[];
+    uoms: { id: number; symbol: string; name: string }[];
+    itemClasses: Option[];
+    trackings: Option[];
+    removalStrategies: Option[];
+};
+
+export type FamilyDetail = {
+    id: number;
+    code: string;
+    name: string;
+    item_class: string;
+    item_class_label: string;
+    category_id: number | null;
+    category: string | null;
+    base_uom_id: number;
+    base_uom: string;
+    tracking: string;
+    tracking_label: string;
+    removal_strategy: string;
+    removal_label: string;
+    status: string;
+};
+
+export type FamilyAttribute = {
+    id: number;
+    name: string;
+    values: { id: number; value: string; code: string }[];
+};
+
+export type FamilyMatrix = {
+    attributes: FamilyAttribute[];
+    rows: { id: number; label: string }[];
+    columns: { label: string }[];
+    cells: { ids: number[]; exists: boolean }[][];
+};
+
+export type FamilyVariant = {
+    id: number;
+    sku: string;
+    name: string;
+    label: string;
+    /** Value text keyed by `a<attribute id>`. */
+    values: Record<string, string>;
+    barcode: string | null;
+    bom: { id: number; code: string; version: number } | null;
+    standard_cost: string | null;
+    on_hand: string;
+    base_uom: string;
+    status: string;
 };
