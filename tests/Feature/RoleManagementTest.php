@@ -31,7 +31,7 @@ class RoleManagementTest extends TestCase
                 'description' => 'Receives, issues and moves stock.',
                 'is_system' => true,
                 'users_count' => 2,
-                'permissions' => ['inventory.items.view', 'inventory.documents.create', 'inventory.documents.post', 'purchasing.requests.manage', 'purchasing.requests.create'],
+                'permissions' => ['inventory.items.view', 'inventory.documents.create', 'inventory.documents.post', 'purchasing.requests.manage', 'purchasing.requests.create', 'purchasing.requests.view'],
             ])
             ->where('roles.0.users_count', 1)
             ->has('permissionGroups', 5)
@@ -56,7 +56,7 @@ class RoleManagementTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('roles/edit')
                 ->where('role.key', 'viewer')
-                ->where('role.permissions', ['inventory.items.view', 'inventory.reports.view', 'manufacturing.view', 'purchasing.orders.view'])
+                ->where('role.permissions', ['inventory.items.view', 'inventory.reports.view', 'manufacturing.view', 'purchasing.orders.view', 'purchasing.requests.view'])
                 ->has('permissionGroups', 5));
     }
 
@@ -88,7 +88,7 @@ class RoleManagementTest extends TestCase
             'before' => [
                 'name' => 'Warehouse Clerk',
                 'description' => 'Receives, issues and moves stock.',
-                'permissions' => ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.create', 'purchasing.requests.manage'],
+                'permissions' => ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.create', 'purchasing.requests.manage', 'purchasing.requests.view'],
             ],
             'after' => [
                 'name' => 'Stock Clerk',

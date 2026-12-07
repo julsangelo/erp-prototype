@@ -3,6 +3,7 @@
 namespace App\Approvals;
 
 use App\Models\ApprovalStep;
+use App\Models\PurchaseRequest;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use Illuminate\Container\Attributes\Singleton;
 use Illuminate\Database\Eloquent\Model;
@@ -21,7 +22,9 @@ class ApprovalRegistry
      *
      * @var array<string, class-string<Model&Approvable>>
      */
-    private const array DEFAULTS = [];
+    private const array DEFAULTS = [
+        'purchase_request' => PurchaseRequest::class,
+    ];
 
     /** @var array<string, class-string<Model&Approvable>> */
     private array $models = self::DEFAULTS;

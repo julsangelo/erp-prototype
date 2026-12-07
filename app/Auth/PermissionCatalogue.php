@@ -56,6 +56,7 @@ class PermissionCatalogue
         'purchasing.match.override' => ['Override matching', 'purchasing', 'Accept invoice differences over tolerance', true, ['admin', 'finance']],
         'purchasing.returns.manage' => ['Manage returns to vendor', 'purchasing', 'Create and approve returns to vendor', true, ['admin', 'buyer', 'inventory_manager']],
         'purchasing.settings.manage' => ['Manage purchasing settings', 'purchasing', 'Change purchasing features, approvals and departments', true, ['admin']],
+        'purchasing.requests.view' => ['View purchase requests', 'purchasing', 'See purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant', 'viewer']],
     ];
 
     /**

@@ -6,10 +6,14 @@ use App\Approvals\ApprovalRegistry;
 use App\Approvals\ApprovalService;
 use App\Models\ApprovalStep;
 use App\Models\Department;
+use App\Models\Item;
+use App\Models\PurchaseRequest;
 use App\Models\Role;
 use App\Models\Supplier;
+use App\Models\SupplierPrice;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
+use App\Purchasing\PurchaseRequestService;
 
 /**
  * Purchasing rows, URLs and valid payloads for RoutePermissionMatrixTest.
@@ -32,6 +36,16 @@ final class PurchasingRouteFixtures
             'purchasing.suppliers.edit' => ['get', 'purchasing.suppliers.manage'],
             'purchasing.suppliers.update' => ['put', 'purchasing.suppliers.manage'],
             'purchasing.suppliers.archive' => ['post', 'purchasing.suppliers.manage'],
+            'purchasing.suppliers.prices.store' => ['post', 'purchasing.suppliers.manage'],
+            'purchasing.supplier-prices.update' => ['put', 'purchasing.suppliers.manage'],
+            'purchasing.supplier-prices.archive' => ['post', 'purchasing.suppliers.manage'],
+            'purchasing.requests.index' => ['get', 'purchasing.requests.view'],
+            'purchasing.requests.show' => ['get', 'purchasing.requests.view'],
+            'purchasing.requests.create' => ['get', 'purchasing.requests.create'],
+            'purchasing.requests.store' => ['post', 'purchasing.requests.create'],
+            'purchasing.requests.update' => ['put', 'purchasing.requests.create'],
+            'purchasing.requests.submit' => ['post', 'purchasing.requests.create'],
+            'purchasing.requests.cancel' => ['post', 'purchasing.requests.create'],
             'purchasing.approvals.index' => ['get', 'purchasing.orders.approve'],
             'purchasing.approvals.approve' => ['post', 'purchasing.orders.approve'],
             'purchasing.approvals.reject' => ['post', 'purchasing.orders.approve'],
@@ -43,6 +57,9 @@ final class PurchasingRouteFixtures
         return match ($name) {
             'purchasing.departments.update' => route($name, Department::factory()->create()),
             'purchasing.suppliers.show', 'purchasing.suppliers.edit', 'purchasing.suppliers.update', 'purchasing.suppliers.archive' => route($name, Supplier::factory()->create()),
+            'purchasing.suppliers.prices.store' => route($name, Supplier::factory()->create()),
+            'purchasing.supplier-prices.update', 'purchasing.supplier-prices.archive' => route($name, self::price()),
+            'purchasing.requests.show', 'purchasing.requests.update', 'purchasing.requests.submit', 'purchasing.requests.cancel' => route($name, self::draftRequest()),
             'purchasing.approvals.approve', 'purchasing.approvals.reject' => route($name, self::waitingOrderStep()),
             default => route($name),
         };
@@ -80,6 +97,17 @@ final class PurchasingRouteFixtures
             'purchasing.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'purchasing.suppliers.store', 'purchasing.suppliers.update' => $supplier,
             'purchasing.approvals.reject' => ['comment' => 'Not in the budget.'],
+            'purchasing.suppliers.prices.store', 'purchasing.supplier-prices.update' => [
+                'item_id' => self::item()->id,
+                'uom_id' => self::item()->base_uom_id,
+                'min_qty' => '10',
+                'unit_price' => '12.5',
+                'valid_from' => '2026-01-01',
+            ],
+            'purchasing.requests.store', 'purchasing.requests.update' => [
+                'needed_by' => '2026-12-31',
+                'lines' => [['item_id' => self::item()->id, 'qty' => '5', 'uom_id' => self::item()->base_uom_id, 'est_unit_cost' => '10']],
+            ],
             default => [],
         };
     }
@@ -101,5 +129,40 @@ final class PurchasingRouteFixtures
         $step->save();
 
         return $step;
+    }
+
+    /** The first purchasable item, created when there is none. */
+    private static function item(): Item
+    {
+        return Item::query()->where('is_purchasable', true)->first()
+            ?? Item::factory()->create(['is_purchasable' => true]);
+    }
+
+    private static function price(): SupplierPrice
+    {
+        $supplier = Supplier::factory()->create();
+        $item = self::item();
+        $price = new SupplierPrice([
+            'item_id' => $item->id,
+            'uom_id' => $item->base_uom_id,
+            'unit_price' => '10',
+            'valid_from' => '2026-01-01',
+        ]);
+        $price->company_id = $supplier->company_id;
+        $price->supplier_id = $supplier->id;
+        $price->save();
+
+        return $price;
+    }
+
+    private static function draftRequest(): PurchaseRequest
+    {
+        $item = self::item();
+
+        return app(PurchaseRequestService::class)->createDraft(
+            [],
+            [['item_id' => $item->id, 'qty' => '5', 'uom_id' => $item->base_uom_id, 'est_unit_cost' => '10']],
+            User::factory()->withRole('buyer')->create(),
+        );
     }
 }

@@ -1,12 +1,21 @@
 import type { NavItem } from '@/lib/navigation';
 import { index as approvals } from '@/routes/purchasing/approvals';
+import { index as requests } from '@/routes/purchasing/requests';
 import { edit as purchasingSettings } from '@/routes/purchasing/settings';
 import { index as suppliers } from '@/routes/purchasing/suppliers';
 
-export type PurchasingNavIcon = 'suppliers' | 'approvals';
+export type PurchasingNavIcon = 'requests' | 'suppliers' | 'approvals';
 
-// Purchase requests and purchase orders join this list when their routes exist (P1b).
+// Purchase orders join this list when their routes exist (P1b).
 export const purchasingNavItems: NavItem[] = [
+    {
+        key: 'purchasing-requests',
+        label: 'Purchase requests',
+        group: 'Purchasing',
+        href: () => requests().url,
+        icon: 'requests',
+        permission: 'purchasing.requests.create',
+    },
     {
         key: 'purchasing-suppliers',
         label: 'Suppliers',
@@ -34,6 +43,7 @@ export const purchasingNavItems: NavItem[] = [
 ];
 
 export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
+    requests: ['M7 3h8l4 4v14H7Z', 'M15 3v4h4', 'M10 12h6M10 16h6'],
     suppliers: [
         'M3 21V8l6-4 6 4v13',
         'M15 21V11h6v10',
