@@ -84,7 +84,8 @@ class RoleManagementTest extends TestCase
         $entry = ActivityLog::query()->where('event', 'role.updated')->sole();
         $this->assertSame($admin->id, $entry->user_id);
         $this->assertSame($role->id, $entry->subject_id);
-        $this->assertSame([
+        // assertEquals: MySQL's json type re-orders object keys (list order is kept), so only the content is compared.
+        $this->assertEquals([
             'before' => [
                 'name' => 'Warehouse Clerk',
                 'description' => 'Receives, issues and moves stock.',

@@ -95,24 +95,26 @@ export default function OpeningBalances({
                 }
                 description={
                     <>
-                        CSV with the columns{' '}
+                        CSV or Excel .xlsx (first sheet only) with the header
+                        row{' '}
                         <span className="font-mono text-xs">
                             {columns.join(', ')}
                         </span>
                         . Location codes are full paths (VAL/RM/A-01); a blank
                         unit means the item&apos;s base unit; unit cost is per
-                        unit of the row.
+                        unit of the row. Formulas are read as the values Excel
+                        saved.
                     </>
                 }
             >
                 <form onSubmit={submit} noValidate className="grid gap-4">
                     <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
                         <div className="grid content-start gap-1.5">
-                            <Label htmlFor="ob-upload">CSV file</Label>
+                            <Label htmlFor="ob-upload">CSV or .xlsx file</Label>
                             <Input
                                 id="ob-upload"
                                 type="file"
-                                accept=".csv,text/csv"
+                                accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                                 aria-invalid={Boolean(form.errors.file)}
                                 aria-describedby={
                                     form.errors.file

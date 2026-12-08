@@ -72,7 +72,7 @@ class WarehouseController extends Controller
         $data = $request->validate([
             'code' => ['required', 'string', 'max:10', 'regex:'.self::CODE_PATTERN, Rule::notIn(['V', 'v'])],
             'name' => ['required', 'string', 'max:255'],
-            'address' => ['nullable', 'string', 'max:500'],
+            'address' => ['nullable', 'string', 'max:255'],
         ], ['code.not_in' => 'V is reserved for the system locations.']);
         $companyId = Company::current()->id;
         $code = $this->code($data['code']);
@@ -106,7 +106,7 @@ class WarehouseController extends Controller
         $data = $request->validate([
             'code' => ['required', 'string', 'max:10', 'regex:'.self::CODE_PATTERN, Rule::notIn(['V', 'v'])],
             'name' => ['required', 'string', 'max:255'],
-            'address' => ['nullable', 'string', 'max:500'],
+            'address' => ['nullable', 'string', 'max:255'],
             'status' => ['required', Rule::enum(RecordStatus::class)],
         ], ['code.not_in' => 'V is reserved for the system locations.']);
         $code = $this->code($data['code']);

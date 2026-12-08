@@ -28,7 +28,13 @@ import AppLayout from '@/layouts/app-layout';
 import { money, qty } from '@/lib/inventory-format';
 import { useCan, useFeature } from '@/lib/permissions';
 import { show as showDocument } from '@/routes/inventory/documents';
+import { show as showFamily } from '@/routes/inventory/families';
 import { archive, index, store, update } from '@/routes/inventory/items';
+import {
+    create as createBom,
+    show as showBom,
+} from '@/routes/manufacturing/boms';
+import { create as createOrder } from '@/routes/manufacturing/orders';
 import type { ItemShow } from '@/types/inventory';
 
 type TabKey =
@@ -127,6 +133,8 @@ export default function ItemShowPage({
     valuation,
     reorderRule,
     stockCard,
+    bom,
+    family,
 }: ItemShow) {
     const can = useCan();
     const hasFeature = useFeature();
@@ -257,6 +265,19 @@ export default function ItemShowPage({
                         item ? (
                             <>
                                 <span className="font-mono">{item.sku}</span>
+                                {family && (
+                                    <span className="ml-2">
+                                        Variant of{' '}
+                                        <Link
+                                            href={showFamily(family.id).url}
+                                            className="underline"
+                                        >
+                                            {family.name}
+                                        </Link>
+                                        {family.variant_label &&
+                                            ' · ' + family.variant_label}
+                                    </span>
+                                )}
                                 {item.status !== 'active' && (
                                     <StatusBadge tone="muted" className="ml-2">
                                         Archived
@@ -519,6 +540,11 @@ export default function ItemShowPage({
                                     id="standard_cost"
                                     label="Standard cost"
                                     error={errors.standard_cost}
+                                    note={
+                                        data.costing_method === 'standard'
+                                            ? 'Receipts and output post at this cost. Changing it revalues the stock on hand (journal against 5189).'
+                                            : undefined
+                                    }
                                 >
                                     <Input
                                         {...text('standard_cost')}
@@ -777,9 +803,53 @@ export default function ItemShowPage({
                             checked={data.is_manufactured}
                             onChange={(value) => set('is_manufactured', value)}
                         />
-                        <p className="text-sm text-muted-foreground">
-                            Bills of materials arrive with production.
-                        </p>
+                        {bom ? (
+                            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                                <p>
+                                    Default BOM{' '}
+                                    <Link
+                                        href={showBom(bom.id).url}
+                                        className="font-medium underline-offset-2 hover:underline"
+                                    >
+                                        {bom.code} v{bom.version}
+                                    </Link>{' '}
+                                    · output {bom.output_qty} {bom.uom} per
+                                    batch
+                                </p>
+                                {item && can('manufacturing.orders.manage') && (
+                                    <Button asChild size="sm" variant="outline">
+                                        <Link
+                                            href={
+                                                createOrder({
+                                                    query: { item: item.id },
+                                                }).url
+                                            }
+                                        >
+                                            New production order
+                                        </Link>
+                                    </Button>
+                                )}
+                            </div>
+                        ) : (
+                            <p className="text-sm text-muted-foreground">
+                                No active bill of materials.
+                                {item && can('manufacturing.bom.manage') && (
+                                    <>
+                                        {' '}
+                                        <Link
+                                            href={
+                                                createBom({
+                                                    query: { item: item.id },
+                                                }).url
+                                            }
+                                            className="underline-offset-2 hover:underline"
+                                        >
+                                            Create a BOM
+                                        </Link>
+                                    </>
+                                )}
+                            </p>
+                        )}
                     </section>
                 )}
             </form>

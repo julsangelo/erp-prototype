@@ -17,6 +17,11 @@ enum DocumentType: string
     case ProductionOutput = 'production_output';
     case CountAdjustment = 'count_adjustment';
     case VendorReturn = 'vendor_return';
+    /**
+     * Supplier delivers straight to our customer (or the customer returns to the supplier): one move per line
+     * between the Supplier and Customer virtual locations, no stock or valuation change. Created by Purchasing.
+     */
+    case Dropship = 'dropship';
 
     public function label(): string
     {
@@ -32,6 +37,7 @@ enum DocumentType: string
             self::ProductionOutput => 'Production output',
             self::CountAdjustment => 'Count adjustment',
             self::VendorReturn => 'Return to vendor',
+            self::Dropship => 'Drop-ship',
         };
     }
 
@@ -49,6 +55,7 @@ enum DocumentType: string
             self::ProductionOutput => 'PO',
             self::CountAdjustment => 'CA',
             self::VendorReturn => 'RV',
+            self::Dropship => 'DS',
         };
     }
 
@@ -64,13 +71,13 @@ enum DocumentType: string
 
     /**
      * Types shown in list filters (documents, movements): the manual types plus those other flows create.
-     * Vendor returns are created by Purchasing only, never on the Inventory create screen.
+     * Vendor returns and drop-ship documents are created by Purchasing only, never on the Inventory create screen.
      *
      * @return list<self>
      */
     public static function listed(): array
     {
-        return [...self::manual(), self::OpeningBalance, self::VendorReturn];
+        return [...self::manual(), self::OpeningBalance, self::VendorReturn, self::Dropship];
     }
 
     public function needsApproval(InventorySetting $settings): bool
@@ -147,9 +154,10 @@ enum DocumentType: string
     /**
      * Lines of these types keep the unit cost entered on them: inbound cost (takesUnitCost) or, for a vendor
      * return, the original receipt cost the supplier credits (GRNI side; the stock itself leaves at average).
+     * Drop-ship lines carry the PO price (required): it is the only value of the move.
      */
     public function recordsLineCost(): bool
     {
-        return $this->takesUnitCost() || $this === self::VendorReturn;
+        return $this->takesUnitCost() || $this === self::VendorReturn || $this === self::Dropship;
     }
 }

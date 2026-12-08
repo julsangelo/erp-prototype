@@ -11,13 +11,16 @@ use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\Exceptions\StockRuleException;
 use App\Inventory\Exceptions\UomConversionException;
 use App\Inventory\Posting\LineRules;
+use App\Manufacturing\Enums\ProductionOrderType;
 use App\Models\Company;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
+use App\Models\ProductionOrder;
 use App\Models\ReasonCode;
+use App\Models\StockCount;
 use App\Models\StockDocument;
 use App\Models\StockDocumentLine;
 use App\Models\Uom;
@@ -35,8 +38,15 @@ use Illuminate\Support\Facades\DB;
  * Purchasing PO line (see PurchaseOrderLink). Callers inside the application (Purchasing) may pass the link; the
  * HTTP request never does, so an Inventory-UI edit carries the link over from the line with the same id.
  *
+ * Drop-ship documents (Purchasing only): header `direction` 'delivery' (default: Supplier → Customer) or 'return'
+ * (Customer → Supplier); every line moves between those two virtual locations and needs a unit cost.
+ *
+ * Subcontractor locations are refused on every document except those the subcontract flows create (source = a
+ * subcontract production order, its consume location only: transfer, scrap, production issue) and count adjustments
+ * of a stock count. Clerks therefore can never pick them.
+ *
  * @phpstan-type LineInput array{id?: int|null, item_id: int, qty: string, uom_id: int, direction?: string|null, from_location_id?: int|null, to_location_id?: int|null, lot_id?: int|null, lot_no?: string|null, expiry_date?: string|null, serial_no?: string|null, unit_cost?: string|null, notes?: string|null, purchase_order_line_id?: int|null}
- * @phpstan-type DocumentInput array{doc_type?: string, posting_date: string, reference?: string|null, partner_name?: string|null, reason_code_id?: int|null, from_location_id?: int|null, to_location_id?: int|null, notes?: string|null, lines: list<LineInput>}
+ * @phpstan-type DocumentInput array{doc_type?: string, direction?: string|null, posting_date: string, reference?: string|null, partner_name?: string|null, reason_code_id?: int|null, from_location_id?: int|null, to_location_id?: int|null, notes?: string|null, lines: list<LineInput>}
  */
 class DocumentService
 {
@@ -62,13 +72,13 @@ class DocumentService
             $document->company_id = $company->id;
             $document->status = DocumentStatus::Draft;
             $document->created_by = $user->id;
-            $this->fillHeader($document, $data);
-            $document->number = $this->numberer->next($type, $company->id, $document->posting_date->year);
 
             if ($source !== null) {
                 $document->source()->associate($source);
             }
 
+            $this->fillHeader($document, $data);
+            $document->number = $this->numberer->next($type, $company->id, $document->posting_date->year);
             $document->save();
             $this->replaceLines($document, $data['lines']);
 
@@ -155,6 +165,37 @@ class DocumentService
         if ($document->wasPreparedBy($user)) {
             throw new AuthorizationException('You edited or submitted this document, so someone else must approve it.');
         }
+    }
+
+    /**
+     * Send a document waiting for approval back to draft. The comment is required and logged.
+     *
+     * @throws AuthorizationException
+     */
+    public function reject(StockDocument $document, User $user, string $comment): StockDocument
+    {
+        $this->assertCanApprove($document, $user);
+
+        if (trim($comment) === '') {
+            throw new DocumentStateException('Write a comment to reject the document.', 'comment');
+        }
+
+        return DB::transaction(function () use ($document, $comment): StockDocument {
+            $document = StockDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+
+            if ($document->status !== DocumentStatus::ForApproval) {
+                throw new DocumentStateException("{$document->number} is {$document->status->label()} and cannot be rejected.");
+            }
+
+            $document->status = DocumentStatus::Draft;
+            $document->submitted_by = null;
+            $document->submitted_at = null;
+            $document->save();
+
+            ActivityLogger::record('stock_document.rejected', $document, "Rejected {$document->number}: {$comment}", ['comment' => trim($comment)]);
+
+            return $document;
+        }, attempts: 3);
     }
 
     public function cancel(StockDocument $document, User $user): StockDocument
@@ -253,6 +294,15 @@ class DocumentService
         $document->partner_name = $this->text($data['partner_name'] ?? null);
         $document->reason_code_id = $data['reason_code_id'] ?? null;
         $document->notes = $this->text($data['notes'] ?? null);
+
+        if ($type === DocumentType::Dropship) {
+            [$fromType, $toType] = $this->dropshipEnds($data['direction'] ?? null);
+            $document->from_location_id = Location::system($fromType)->id;
+            $document->to_location_id = Location::system($toType)->id;
+
+            return;
+        }
+
         $document->from_location_id = $type->sourceType() !== null
             ? Location::system($type->sourceType())->id
             : ($data['from_location_id'] ?? null);
@@ -264,9 +314,25 @@ class DocumentService
             $id = $document->getAttribute($field);
 
             if (is_int($id) && ! $this->isSystemLocation($id)) {
-                $this->internalLocation($id, $field);
+                $this->internalLocation($id, $field, $document);
             }
         }
+    }
+
+    /**
+     * Drop-ship direction: delivery = Supplier → Customer (default), return = Customer → Supplier.
+     *
+     * @return array{0: LocationType, 1: LocationType}
+     */
+    private function dropshipEnds(mixed $direction): array
+    {
+        $direction = $direction === null || $direction === '' ? 'delivery' : $direction;
+
+        return match ($direction) {
+            'delivery' => [LocationType::Supplier, LocationType::Customer],
+            'return' => [LocationType::Customer, LocationType::Supplier],
+            default => throw new StockRuleException('Choose whether the drop-ship document is a delivery or a return.', 'direction'),
+        };
     }
 
     /**
@@ -346,6 +412,11 @@ class DocumentService
         $from = $input['from_location_id'] ?? null;
         $to = $input['to_location_id'] ?? null;
 
+        if ($type === DocumentType::Dropship) {
+            // Both ends come from the header direction (virtual Supplier / Customer locations).
+            return [(int) $document->from_location_id, (int) $document->to_location_id];
+        }
+
         if ($type->isAdjustment()) {
             $direction = $input['direction'] ?? null;
 
@@ -357,17 +428,17 @@ class DocumentService
             $location = $direction === 'gain'
                 ? ($to ?? $from ?? $document->to_location_id ?? $document->from_location_id)
                 : ($from ?? $to ?? $document->from_location_id ?? $document->to_location_id);
-            $location = $this->internalLocation($location, "{$field}.".($direction === 'gain' ? 'to_location_id' : 'from_location_id'));
+            $location = $this->internalLocation($location, "{$field}.".($direction === 'gain' ? 'to_location_id' : 'from_location_id'), $document);
 
             return $direction === 'gain' ? [$adjustment, $location] : [$location, $adjustment];
         }
 
         $from = $type->sourceType() !== null
             ? Location::system($type->sourceType())->id
-            : $this->internalLocation($from ?? $document->from_location_id, "{$field}.from_location_id");
+            : $this->internalLocation($from ?? $document->from_location_id, "{$field}.from_location_id", $document);
         $to = $type->destinationType() !== null
             ? Location::system($type->destinationType())->id
-            : $this->internalLocation($to ?? $document->to_location_id, "{$field}.to_location_id");
+            : $this->internalLocation($to ?? $document->to_location_id, "{$field}.to_location_id", $document);
 
         if ($from === $to) {
             throw new StockRuleException('Choose a different destination than the source location.', "{$field}.to_location_id");
@@ -376,19 +447,45 @@ class DocumentService
         return [$from, $to];
     }
 
-    private function internalLocation(?int $id, string $field): int
+    private function internalLocation(?int $id, string $field, ?StockDocument $document = null): int
     {
         $location = $id === null ? null : Location::query()
             ->where('company_id', Company::current()->id)
-            ->where('type', LocationType::Internal)
+            ->whereIn('type', [LocationType::Internal, LocationType::Subcontractor])
             ->where('status', RecordStatus::Active)
             ->find($id);
 
-        if ($location === null) {
+        if ($location === null || ($location->isSubcontractor() && ! $this->allowsSubcontractor($document, $location))) {
             throw new StockRuleException('Choose an active warehouse location.', $field);
         }
 
         return $location->id;
+    }
+
+    /**
+     * Subcontractor locations only on documents of the subcontract flows (source = a subcontract production order,
+     * that order's consume location, transfer / scrap / production issue) and on count adjustments of a stock count.
+     */
+    private function allowsSubcontractor(?StockDocument $document, Location $location): bool
+    {
+        if ($document === null || $document->source_type === null || $document->source_id === null) {
+            return false;
+        }
+
+        if ($document->source_type === (new StockCount)->getMorphClass()) {
+            return $document->doc_type === DocumentType::CountAdjustment;
+        }
+
+        if ($document->source_type !== (new ProductionOrder)->getMorphClass()
+            || ! in_array($document->doc_type, [DocumentType::Transfer, DocumentType::Scrap, DocumentType::ProductionIssue], true)) {
+            return false;
+        }
+
+        $order = ProductionOrder::query()->find($document->source_id);
+
+        return $order !== null
+            && $order->order_type === ProductionOrderType::Subcontract
+            && $order->consume_location_id === $location->id;
     }
 
     private function isSystemLocation(int $id): bool

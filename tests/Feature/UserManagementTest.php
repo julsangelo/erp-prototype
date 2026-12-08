@@ -158,7 +158,8 @@ class UserManagementTest extends TestCase
         $this->assertSame($admin->id, $entry->user_id);
         $this->assertSame($user->getMorphClass(), $entry->subject_type);
         $this->assertSame($user->id, $entry->subject_id);
-        $this->assertSame([
+        // assertEquals: MySQL's json type re-orders object keys, so only the content is compared.
+        $this->assertEquals([
             'before' => ['name' => 'Old Name', 'email' => $user->email, 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'after' => ['name' => 'New Name', 'email' => 'maya.chen@example.com', 'role_id' => $clerkRoleId, 'status' => 'active'],
         ], $entry->properties);

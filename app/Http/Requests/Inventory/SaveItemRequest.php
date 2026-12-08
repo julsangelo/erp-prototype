@@ -48,7 +48,7 @@ class SaveItemRequest extends FormRequest
             'shelf_life_days' => ['nullable', 'integer', 'min:0', 'max:36500'],
             'expiry_alert_days' => ['nullable', 'integer', 'min:0', 'max:36500'],
             'removal_strategy' => ['required', Rule::enum(RemovalStrategy::class)],
-            'costing_method' => ['required', Rule::enum(CostingMethod::class)->only(CostingMethod::available())],
+            'costing_method' => ['required', Rule::enum(CostingMethod::class)->only(CostingMethod::forItems())],
             'standard_cost' => ['nullable', 'numeric', 'min:0', 'decimal:0,6'],
             'is_purchasable' => ['boolean'],
             'is_sellable' => ['boolean'],
@@ -81,6 +81,21 @@ class SaveItemRequest extends FormRequest
                     }
                 }
             },
+            function (Validator $validator): void {
+                // Standard cost items need a standard cost; users without inventory.costs.view keep the stored one.
+                if ($this->input('costing_method') !== CostingMethod::Standard->value || $validator->errors()->has('standard_cost')) {
+                    return;
+                }
+
+                $item = $this->route('item');
+                $cost = $this->user()?->can('inventory.costs.view')
+                    ? $this->input('standard_cost')
+                    : ($item instanceof Item ? $item->standard_cost : null);
+
+                if (! is_numeric($cost) || (float) $cost <= 0) {
+                    $validator->errors()->add('standard_cost', 'Enter a standard cost greater than zero for standard cost items.');
+                }
+            },
         ];
     }
 
@@ -89,7 +104,7 @@ class SaveItemRequest extends FormRequest
     {
         return [
             'sku.unique' => 'Another item already uses this SKU.',
-            'costing_method.enum' => 'Only moving average costing is available for now.',
+            'costing_method.enum' => 'Choose moving average or standard cost.',
         ];
     }
 
