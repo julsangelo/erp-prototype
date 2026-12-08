@@ -34,13 +34,12 @@ use App\Models\StockMove;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Database\Factories\ItemFactory;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\AssertionFailedError;
+use Tests\Concerns\PurchaseOrderLinkColumn;
 use Tests\Feature\Manufacturing\ManufacturingTestHelpers;
 use Tests\TestCase;
 
@@ -50,7 +49,7 @@ use Tests\TestCase;
  */
 class SubcontractDropshipQaTest extends TestCase
 {
-    use LazilyRefreshDatabase;
+    use LazilyRefreshDatabase, PurchaseOrderLinkColumn;
     use ManufacturingTestHelpers;
 
     private Location $sub;
@@ -65,12 +64,7 @@ class SubcontractDropshipQaTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite();
-
-        if (! Schema::hasColumn('stock_document_lines', 'purchase_order_line_id')) {
-            Schema::table('stock_document_lines', function (Blueprint $table): void {
-                $table->unsignedBigInteger('purchase_order_line_id')->nullable();
-            });
-        }
+        $this->ensurePurchaseOrderLinkColumn();
 
         $this->setUpManufacturing();
         $this->sub = app(SubcontractorLocations::class)->forSupplier(501, 'acme', 'Acme Sewing');
