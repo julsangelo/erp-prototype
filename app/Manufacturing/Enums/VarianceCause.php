@@ -12,6 +12,8 @@ enum VarianceCause: string
     case Overhead = 'overhead';
     /** Whole variance of an order whose output is not at standard cost. */
     case Production = 'production';
+    /** Subcontract fee charged vs the planned fee for the good output (standard cost output only). */
+    case SubcontractFee = 'subcontract_fee';
 
     public function label(): string
     {
@@ -21,6 +23,7 @@ enum VarianceCause: string
             self::LabourEfficiency => 'Labour efficiency',
             self::Overhead => 'Overhead',
             self::Production => 'Production variance',
+            self::SubcontractFee => 'Subcontract fee',
         };
     }
 
@@ -31,7 +34,7 @@ enum VarianceCause: string
             self::YieldScrap => VarianceAccounts::YIELD_SCRAP,
             self::LabourEfficiency => VarianceAccounts::LABOUR_EFFICIENCY,
             self::Overhead => VarianceAccounts::OVERHEAD,
-            self::Production => VarianceAccounts::PRODUCTION_VARIANCE,
+            self::Production, self::SubcontractFee => VarianceAccounts::PRODUCTION_VARIANCE,
         });
     }
 }

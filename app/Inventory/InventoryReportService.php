@@ -38,15 +38,17 @@ class InventoryReportService
     /** Inventory GL accounts reconciled on the valuation report. */
     public const array INVENTORY_ACCOUNTS = ['1140', '1150', '1160'];
 
-    /** @var list<string> */
-    private const array HOLDING = [LocationType::Internal->value, LocationType::Transit->value];
+    /** Stock-holding location types: internal, transit and subcontractor (owned stock held at a supplier). */
+    private const array HOLDING = [LocationType::Internal->value, LocationType::Transit->value, LocationType::Subcontractor->value];
 
     /**
      * Quantity and value per item as of the end of $asOf (moves posted up to and including that date).
+     * $types narrows the stock-holding location types (default: internal, transit and subcontractor).
      *
+     * @param  list<string>|null  $types
      * @return array<int, array{qty: BigDecimal, value: BigDecimal}>
      */
-    public function stockAsOf(string $asOf, ?int $warehouseId = null): array
+    public function stockAsOf(string $asOf, ?int $warehouseId = null, ?array $types = null): array
     {
         $result = [];
 
@@ -55,7 +57,7 @@ class InventoryReportService
                 ->join('locations', 'locations.id', '=', "stock_moves.{$column}")
                 ->where('stock_moves.company_id', Company::current()->id)
                 ->whereDate('stock_moves.posted_at', '<=', $asOf)
-                ->whereIn('locations.type', self::HOLDING)
+                ->whereIn('locations.type', $types ?? self::HOLDING)
                 ->when($warehouseId !== null, fn (QueryBuilder $query) => $query->where('locations.warehouse_id', $warehouseId))
                 ->groupBy('stock_moves.item_id')
                 ->selectRaw('stock_moves.item_id, SUM(stock_moves.qty_base) as qty, SUM(stock_moves.total_cost) as value')
@@ -292,7 +294,10 @@ class InventoryReportService
      * The WIP tab lists production orders in process at year end: in = planned, out = produced so far,
      * closing = still in process, total = the order's WIP value (GL 1160).
      *
-     * @return array<string, list<array{item: Item, reference?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>>
+     * Stock we own at subcontractors is part of the closing quantity; the row's note says how much of it is there
+     * ("incl. 5 at subcontractor"), shown after the description.
+     *
+     * @return array<string, list<array{item: Item, reference?: string, note?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>>
      */
     public function birList(int $year, ?int $warehouseId = null): array
     {
@@ -300,6 +305,7 @@ class InventoryReportService
         $end = sprintf('%04d-12-31', $year);
         $opening = $this->stockAsOf(sprintf('%04d-12-31', $year - 1), $warehouseId);
         $closing = $this->stockAsOf($end, $warehouseId);
+        $atSubcontractors = $this->stockAsOf($end, $warehouseId, [LocationType::Subcontractor->value]);
         $inbound = $this->boundaryTotals($start, $end, $warehouseId, true);
         $outbound = $this->boundaryTotals($start, $end, $warehouseId, false);
         $ids = array_unique([...array_keys($opening), ...array_keys($closing), ...array_keys($inbound), ...array_keys($outbound)]);
@@ -318,8 +324,10 @@ class InventoryReportService
             }
 
             $unit = $close->isPositive() ? $value->dividedBy($close, 4, RoundingMode::HalfUp) : BigDecimal::of($item->average_cost)->toScale(4, RoundingMode::HalfUp);
+            $atSubcontractor = $atSubcontractors[$item->id]['qty'] ?? BigDecimal::zero();
             $tabs[self::birClass($item->item_class)][] = [
                 'item' => $item,
+                ...($atSubcontractor->isZero() ? [] : ['note' => 'incl. '.Format::qty($atSubcontractor, $item->baseUom->rounding_precision ?? 4).' at subcontractor']),
                 'opening' => $open,
                 'in' => $in,
                 'out' => $out,
@@ -400,11 +408,13 @@ class InventoryReportService
         $precision = $move->item->baseUom->rounding_precision ?? 4;
         $document = $move->document;
         $qty = Format::qty($move->qty_base, $precision);
+        $atSubcontractor = $move->fromLocation?->isSubcontractor() === true || $move->toLocation?->isSubcontractor() === true;
         $description = $document === null ? '' : ($document->reversalOf !== null
             ? "Reversal of {$document->reversalOf->number}"
             : $document->doc_type->label()
                 .($document->partner_name !== null ? " · {$document->partner_name}" : '')
                 .($move->lot !== null ? " · lot {$move->lot->lot_no}" : ''));
+        $description .= $atSubcontractor ? ' · at subcontractor' : '';
 
         return [
             'date' => $move->posted_at->toDateString(),

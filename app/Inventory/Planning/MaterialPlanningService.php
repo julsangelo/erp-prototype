@@ -43,6 +43,11 @@ use Illuminate\Support\Facades\DB;
  * production orders (released: required − consumed − still reserved; draft: active BOM × open qty).
  * Supply: available on hand (internal, not quarantined, released lots, minus reservations), open production orders
  * (planned − produced), tagged SupplySource implementations; draft receipts count only while none is registered.
+ *
+ * Subcontract orders supply their finished item like in-house orders (planned − produced into the output location's
+ * warehouse). Their component demand counts at the source until sent (required − consumed by receipts − reserved −
+ * at the subcontractor); components already at the subcontractor are neither supply nor demand, and stock at
+ * subcontractor locations never counts as on hand (internal locations only).
  */
 class MaterialPlanningService
 {
@@ -430,13 +435,16 @@ class MaterialPlanningService
                 continue;
             }
 
+            $atSubcontractor = $order->isSubcontract() ? $this->orders->componentsAtSubcontractor($order) : [];
+
             /** @var ProductionOrderMaterial $material */
             foreach ($order->materials as $material) {
                 $remaining = BigDecimal::of($material->required_qty)
                     ->minus($material->issued_qty)
                     ->minus($material->backflushed_qty)
                     ->plus($material->returned_qty)
-                    ->minus($material->reserved_qty);
+                    ->minus($material->reserved_qty)
+                    ->minus($atSubcontractor[$material->item_id] ?? '0');
 
                 if ($remaining->isPositive()) {
                     $demand[$material->item_id][] = ['date' => $needed, 'qty' => (string) $remaining->toScale(4)];

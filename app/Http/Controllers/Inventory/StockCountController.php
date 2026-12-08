@@ -76,7 +76,8 @@ class StockCountController extends Controller
 
         return Inertia::render('inventory/counts/create', [
             'warehouses' => Warehouse::query()->where('company_id', $companyId)->where('status', RecordStatus::Active)->orderBy('code')->get(['id', 'code', 'name']),
-            'locations' => Location::query()->where('company_id', $companyId)->where('type', LocationType::Internal)->where('status', RecordStatus::Active)->orderBy('code')->get(['id', 'warehouse_id', 'code']),
+            'locations' => Location::query()->where('company_id', $companyId)->whereIn('type', [LocationType::Internal, LocationType::Subcontractor])->where('status', RecordStatus::Active)->orderBy('code')->get(['id', 'warehouse_id', 'code', 'type'])
+                ->map(fn (Location $location): array => ['id' => $location->id, 'warehouse_id' => $location->warehouse_id, 'code' => $location->isSubcontractor() ? "{$location->code} (at subcontractor)" : $location->code])->values()->all(),
             'countTypes' => array_map(fn (CountType $case): array => ['value' => $case->value, 'label' => $case->label()], CountType::cases()),
         ]);
     }
