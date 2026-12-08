@@ -43,6 +43,10 @@ class ReceivingPresenter
             return 'Stock lines are switched off in the purchasing settings.';
         }
 
+        if ($order->is_dropship) {
+            return "{$order->number} is a drop-ship order: the supplier delivers to the customer. Use Confirm delivery instead.";
+        }
+
         if (! $this->progress->isReceivable($order)) {
             return "A {$order->status->label()} purchase order cannot be received against.";
         }
@@ -161,8 +165,9 @@ class ReceivingPresenter
                 'label' => "{$line->line_no}. {$line->description}",
                 'accepted_pct' => Format::raw($acceptedPct[$line->id] ?? '0'),
             ], $openServices),
+            'dropship' => app(DropshipPresenter::class)->forOrder($order),
             'can' => [
-                'receive' => $create && $receivable && $settings->enabled(PurchasingFeature::StockLines) && $this->openLines($order, [LineType::Stock]) !== [],
+                'receive' => $create && $receivable && ! $order->is_dropship && $settings->enabled(PurchasingFeature::StockLines) && $this->openLines($order, [LineType::Stock]) !== [],
                 'confirm_delivery' => $create && $receivable && $openOther !== [],
                 'accept_service' => $create && $receivable && $openServices !== [],
                 'close' => Gate::allows('purchasing.orders.create') && in_array($order->status, ReceivingService::CLOSABLE, true) && $order->pending_revision === null,

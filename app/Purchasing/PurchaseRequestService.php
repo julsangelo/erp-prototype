@@ -141,7 +141,7 @@ class PurchaseRequestService
     /**
      * The API Inventory replenishment and material planning call: one draft request from suggested lines.
      *
-     * @param  list<array{item_id: int, qty: int|string, uom_id: int, needed_by?: string|null, est_unit_cost?: int|string|null, source_type?: string|null, source_id?: int|null}>  $lines
+     * @param  array<int, array{item_id: int, qty: int|string|null, uom_id: int|null, warehouse_id?: int|null, needed_by?: string|null, est_unit_cost?: int|string|null, source_type?: string|null, source_id?: int|null}>  $lines  validated like manual lines (a missing qty or unit is refused); warehouse_id is not stored on request lines
      * @param  string  $source  a PurchaseRequestSource value
      */
     public function createFromSuggestions(array $lines, string $source): PurchaseRequest
@@ -157,7 +157,7 @@ class PurchaseRequestService
 
         return DB::transaction(function () use ($lines, $sourceCase, $actor): PurchaseRequest {
             $request = $this->newDraft([], $sourceCase, is_int($actor) ? $actor : null);
-            $this->syncLines($request, $lines);
+            $this->syncLines($request, array_values($lines));
 
             ActivityLogger::record('purchase_request.created', $request, "Raised purchase request {$request->number} from {$sourceCase->label()}.", [
                 'after' => ['source' => $sourceCase->value, 'lines' => count($lines)],

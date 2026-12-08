@@ -29,7 +29,7 @@ use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Settings › Opening balances: Upload CSV → Validate → Review → Post. Posting creates ONE opening-balance
+ * Settings › Opening balances: Upload CSV/.xlsx → Validate → Review → Post. Posting creates ONE opening-balance
  * document that waits for approval (DocumentService::createOpeningBalance).
  */
 class OpeningBalanceController extends Controller
@@ -89,7 +89,7 @@ class OpeningBalanceController extends Controller
     {
         $companyId = Company::current()->id;
         $data = $request->validate([
-            'file' => ['required', 'file', 'extensions:csv,txt', 'mimes:csv,txt', 'max:5120'],
+            'file' => ['required', 'file', 'extensions:csv,txt,xlsx', 'mimes:csv,txt,xlsx', 'max:5120'],
             'balance_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('company_id', $companyId)->where('status', RecordStatus::Active->value)],
             'counter_account' => ['required', 'string', 'max:30'],
@@ -97,7 +97,7 @@ class OpeningBalanceController extends Controller
         $file = $request->file('file');
 
         if (! $file instanceof UploadedFile) {
-            $this->fail('file', 'Choose a CSV file.');
+            $this->fail('file', 'Choose a CSV or .xlsx file.');
         }
 
         $import = DB::transaction(function () use ($request, $data, $companyId, $file): OpeningBalanceImport {
@@ -112,7 +112,7 @@ class OpeningBalanceController extends Controller
             $import->created_by = $this->actorId($request);
             $import->save();
 
-            $this->importer->read($import, $file->getRealPath() ?: $file->getPathname());
+            $this->importer->read($import, $file->getRealPath() ?: $file->getPathname(), strtolower($file->getClientOriginalExtension()) === 'xlsx');
             $this->importer->validate($import);
 
             ActivityLogger::record('opening_balance.uploaded', $import, "Uploaded opening balance file {$import->file_name}.", [

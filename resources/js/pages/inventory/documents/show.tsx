@@ -90,6 +90,7 @@ const partyLabels: Record<string, string> = {
     receipt: 'Supplier',
     delivery: 'Customer',
     vendor_return: 'Supplier',
+    dropship: 'Customer',
 };
 
 // Receipt and opening-balance lines may leave the unit cost blank: posting then
@@ -114,6 +115,7 @@ function takesCost(type: string, line: LineForm) {
     return (
         optionalCostTypes.includes(type) ||
         type === 'vendor_return' ||
+        type === 'dropship' ||
         (type === 'adjustment' && line.direction === 'gain')
     );
 }
@@ -186,7 +188,8 @@ export default function DocumentShowPage({
         costsVisible &&
         (optionalCostTypes.includes(data.doc_type) ||
             data.doc_type === 'adjustment' ||
-            data.doc_type === 'vendor_return');
+            data.doc_type === 'vendor_return' ||
+            data.doc_type === 'dropship');
     const serialsOn = hasFeature('serials');
     const isAdjustment = data.doc_type === 'adjustment';
     const pageErrors = usePage().props.errors as Record<string, string>;

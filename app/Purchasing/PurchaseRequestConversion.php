@@ -80,10 +80,10 @@ class PurchaseRequestConversion
         $price = null;
 
         if ($supplier !== null && $line->item !== null && $line->uom !== null) {
-            $price = $this->prices->bestPrice($supplier, $line->item, $line->uom, $line->qty, Carbon::today());
+            $price = $this->prices->resolve($supplier, $line->item, $line->uom, $line->qty, Carbon::today());
         }
 
-        $unitPrice = $price !== null ? $price->unit_price : $line->est_unit_cost;
+        $unitPrice = $price !== null ? $price['unit_price'] : $line->est_unit_cost;
 
         return [
             'request_line_id' => $line->id,
@@ -93,7 +93,8 @@ class PurchaseRequestConversion
             'qty' => Decimal::trim($line->qty),
             'uom_id' => $line->uom_id,
             'unit_price' => Decimal::trim($unitPrice),
-            'price_source' => $price !== null ? 'price_list' : ($line->est_unit_cost !== null ? 'estimate' : null),
+            'price_source' => $price !== null ? $price['source'] : ($line->est_unit_cost !== null ? 'estimate' : null),
+            'agreement_line_id' => $price['agreement_line_id'] ?? null,
             'needed_by' => $line->needed_by?->toDateString(),
         ];
     }

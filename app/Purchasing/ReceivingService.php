@@ -53,6 +53,7 @@ class ReceivingService
         private readonly PurchaseOrderProgress $progress,
         private readonly PurchaseJournal $journal,
         private readonly ReceiptApprovalService $receiptApprovals,
+        private readonly AgreementCallOffs $callOffs,
     ) {}
 
     /**
@@ -77,6 +78,10 @@ class ReceivingService
                 }
 
                 $this->progress->assertReceivable($order);
+
+                if ($order->is_dropship) {
+                    throw new DocumentStateException("{$order->number} is a drop-ship order: the supplier delivers to the customer. Use Confirm delivery instead of receiving goods.");
+                }
 
                 if ($data['lines'] === []) {
                     throw new StockRuleException('Enter a received qty on at least one line.', 'lines');
@@ -284,6 +289,8 @@ class ReceivingService
             }
 
             $before = $order->status;
+            app(SubcontractService::class)->onClosed($order, $user);
+            $this->callOffs->onClosed($order);
             $order->status = PurchaseOrderStatus::Closed;
             $order->closed_at = now();
             $order->closed_by = $user->id;

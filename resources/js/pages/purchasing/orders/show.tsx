@@ -6,11 +6,13 @@ import {
     FieldError,
     numCell,
 } from '@/components/inventory/shared';
+import DropshipDeliveries from '@/components/purchasing/dropship-deliveries';
 import {
     AcceptServiceButton,
     CloseOrderButton,
     ConfirmDeliveryButton,
 } from '@/components/purchasing/receiving-dialogs';
+import SubcontractPanel from '@/components/purchasing/subcontract-panel';
 import StatusBadge, { type StatusTone } from '@/components/status-badge';
 import {
     AlertDialog,
@@ -35,24 +37,29 @@ import {
 import AppLayout from '@/layouts/app-layout';
 import { documentStatusTones } from '@/lib/inventory-format';
 import { useCan } from '@/lib/permissions';
+import { landedCostTones } from '@/lib/landed-costs';
 import { returnTones } from '@/lib/vendor-returns';
 import { cn } from '@/lib/utils';
 import { show as documentShow } from '@/routes/inventory/documents';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
 import { debitMemoTones, invoiceStatusTones } from '@/lib/supplier-invoices';
 import { show as debitMemoShow } from '@/routes/purchasing/debit-memos';
+import { show as landedCostShow } from '@/routes/purchasing/landed-costs';
 import {
     create as createInvoice,
     show as invoiceShow,
 } from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
 import { requestApproval as requestReceiptApproval } from '@/routes/purchasing/orders/receipts';
+import { create as dropshipCreate } from '@/routes/purchasing/orders/dropship';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import {
     create as returnCreate,
     show as returnShow,
 } from '@/routes/purchasing/returns';
+import { show as agreementShow } from '@/routes/purchasing/agreements';
 import { show as requestShow } from '@/routes/purchasing/requests';
+import { show as rfqShow } from '@/routes/purchasing/rfqs';
 import { show as supplierShow } from '@/routes/purchasing/suppliers';
 import type { PurchaseOrderShowProps } from '@/types/purchase-orders';
 import { formatDate } from '../format';
@@ -94,6 +101,7 @@ export default function PurchaseOrderShow({
     receiving,
     billing,
     returns,
+    landedCosts,
     can,
 }: PurchaseOrderShowProps) {
     const { purchasing } = usePage().props;
@@ -101,11 +109,13 @@ export default function PurchaseOrderShow({
     const [busy, setBusy] = useState(false);
     const allowed = useCan();
     const errors = usePage().props.errors as Record<string, string | undefined>;
+    const symbol = order.currency === 'PHP' ? '₱' : order.currency + ' ';
     const hasStock = order.lines.some((line) => line.line_type === 'stock');
     const receiveActions =
         receiving.can.receive ||
         receiving.can.confirm_delivery ||
-        receiving.can.accept_service;
+        receiving.can.accept_service ||
+        Boolean(receiving.dropship?.can_confirm);
     const nextRevision =
         Math.max(order.revision, ...revisions.map((row) => row.revision)) + 1;
 
@@ -303,9 +313,24 @@ export default function PurchaseOrderShow({
                                 </Link>
                             </Button>
                         )}
+                        {receiving.dropship?.can_confirm && (
+                            <Button asChild size="sm">
+                                <Link href={dropshipCreate(order.id).url}>
+                                    Confirm delivery
+                                </Link>
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>
+
+            {receiving.dropship &&
+                receiving.dropship.confirmations.length > 0 && (
+                    <DropshipDeliveries
+                        confirmations={receiving.dropship.confirmations}
+                        viewPrices={can.view_prices}
+                    />
+                )}
 
             {rejection && (
                 <Notice tone="danger" title="Returned to draft">
@@ -373,6 +398,37 @@ export default function PurchaseOrderShow({
                 aria-label="Document chain"
                 className="flex flex-wrap items-center gap-2 text-sm"
             >
+                {order.rfq && (
+                    <>
+                        <Link
+                            href={rfqShow(order.rfq.id).url}
+                            className="hover:underline"
+                        >
+                            <ChainItem
+                                label={order.rfq.number}
+                                value="Quotation request"
+                            />
+                        </Link>
+                        <span
+                            aria-hidden="true"
+                            className="text-muted-foreground"
+                        >
+                            →
+                        </span>
+                    </>
+                )}
+                {order.agreements.map((agreement) => (
+                    <Link
+                        key={agreement.id}
+                        href={agreementShow(agreement.id).url}
+                        className="hover:underline"
+                    >
+                        <ChainItem
+                            label={agreement.number}
+                            value="Blanket agreement"
+                        />
+                    </Link>
+                ))}
                 {order.requests.length === 0 ? (
                     <ChainItem label="Purchase request" value="—" />
                 ) : (
@@ -492,7 +548,9 @@ export default function PurchaseOrderShow({
                     </Row>
                 </InfoCard>
                 <InfoCard title="Delivery">
-                    <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    {!order.dropship && (
+                        <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    )}
                     <Row label="Expected">
                         {formatDate(order.expected_date)}
                     </Row>
@@ -512,22 +570,29 @@ export default function PurchaseOrderShow({
                         </p>
                     </InfoCard>
                 )}
-                {features?.dropship && (
-                    <PlaceholderCard
-                        title="Ship to customer"
-                        text="Supplier delivers straight to the sales order's address. Linking a sales order arrives with drop-ship."
-                    />
+                {features?.dropship && order.dropship && (
+                    <InfoCard title="Deliver to customer">
+                        <Row label="Customer">
+                            {order.dropship.customer_name ?? '—'}
+                        </Row>
+                        <Row label="Contact">
+                            {order.dropship.contact ?? '—'}
+                        </Row>
+                        <Row label="Phone">{order.dropship.phone ?? '—'}</Row>
+                        <Row label="Address">
+                            <span className="whitespace-pre-line">
+                                {order.dropship.address ?? '—'}
+                            </span>
+                        </Row>
+                        <Row label="Customer PO">
+                            {order.dropship.customer_ref ?? '—'}
+                        </Row>
+                    </InfoCard>
                 )}
                 {features?.blanket_agreements && (
                     <PlaceholderCard
                         title="Call-off"
                         text="Price and remaining qty come from the agreement. Blanket agreements arrive in a later phase."
-                    />
-                )}
-                {features?.subcontracting && (
-                    <PlaceholderCard
-                        title="Components to send"
-                        text="Transfer to the subcontractor's location before receipt. Subcontracting arrives in a later phase."
                     />
                 )}
             </div>
@@ -639,6 +704,45 @@ export default function PurchaseOrderShow({
                     </Table>
                 </div>
             </section>
+
+            <SubcontractPanel orderId={order.id} />
+
+            {landedCosts.items.length > 0 && (
+                <section
+                    aria-labelledby="po-landed-costs"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2
+                        id="po-landed-costs"
+                        className="text-[15px] font-semibold"
+                    >
+                        Import shipments and landed costs
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {landedCosts.items.map((item) => (
+                            <li
+                                key={item.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={landedCostShow(item.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {item.number}
+                                </Link>
+                                <StatusBadge
+                                    tone={landedCostTones[item.status]}
+                                >
+                                    {item.status_label}
+                                </StatusBadge>
+                                <span className="text-muted-foreground">
+                                    {item.kind_label}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             {returns.items.length > 0 && (
                 <section
@@ -906,14 +1010,16 @@ export default function PurchaseOrderShow({
                         Totals
                     </h2>
                     <dl className="grid gap-1.5 text-sm">
-                        <Total label="Vatable sales">
+                        <Total label="Vatable sales" symbol={symbol}>
                             {order.totals.vatable}
                         </Total>
-                        <Total label="Zero-rated / exempt">
+                        <Total label="Zero-rated / exempt" symbol={symbol}>
                             {order.totals.zero_rated_exempt}
                         </Total>
-                        <Total label="VAT 12%">{order.totals.vat}</Total>
-                        <Total label="Total" strong>
+                        <Total label="VAT 12%" symbol={symbol}>
+                            {order.totals.vat}
+                        </Total>
+                        <Total label="Total" symbol={symbol} strong>
                             {order.totals.total}
                         </Total>
                         {order.totals.ewt_enabled && (
@@ -925,13 +1031,19 @@ export default function PurchaseOrderShow({
                                         : '')
                                 }
                                 minus
+                                symbol={symbol}
                             >
                                 {order.totals.ewt}
                             </Total>
                         )}
-                        <Total label="Net payable" strong>
+                        <Total label="Net payable" symbol={symbol} strong>
                             {order.totals.net_payable}
                         </Total>
+                        {order.totals.total_php !== null && (
+                            <Total label={'Total in pesos @ ' + order.fx_rate}>
+                                {order.totals.total_php}
+                            </Total>
+                        )}
                     </dl>
                     <p className="text-xs text-muted-foreground">
                         {order.totals.prices_include_vat
@@ -1248,11 +1360,13 @@ function Total({
     label,
     strong,
     minus,
+    symbol = '₱',
     children,
 }: {
     label: string;
     strong?: boolean;
     minus?: boolean;
+    symbol?: string;
     /** Null when the user may not see prices: shown as a dash. */
     children: string | null;
 }) {
@@ -1265,7 +1379,9 @@ function Total({
         >
             <dt className={strong ? '' : 'text-muted-foreground'}>{label}</dt>
             <dd className="whitespace-nowrap tabular-nums">
-                {children === null ? '—' : (minus ? '−₱' : '₱') + children}
+                {children === null
+                    ? '—'
+                    : (minus ? '−' : '') + symbol + children}
             </dd>
         </div>
     );

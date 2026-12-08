@@ -203,7 +203,7 @@ class InventoryPagesTest extends TestCase
         $this->actingAs($this->manager)->get(route('inventory.documents.index'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->component('inventory/documents/index')
             ->where('statusCounts', ['all' => 2, 'draft' => 1, 'for_approval' => 0, 'posted' => 1, 'cancelled' => 0])
-            ->has('types', 7)
+            ->has('types', 8) // incl. Drop-ship (listed; created by Purchasing only)
             ->has('warehouses', 1)
             ->where('documents.total', 2)
             ->where('documents.data.1.number', $receipt->number)

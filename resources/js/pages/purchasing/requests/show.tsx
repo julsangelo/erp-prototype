@@ -35,6 +35,7 @@ import {
     create as createOrder,
     show as showOrder,
 } from '@/routes/purchasing/orders';
+import { create as createRfq } from '@/routes/purchasing/rfqs';
 import {
     cancel as cancelRequest,
     index,
@@ -107,6 +108,7 @@ type Can = {
     submit: boolean;
     cancel: boolean;
     create_po: boolean;
+    request_quotes: boolean;
 };
 
 type LineForm = {
@@ -376,6 +378,19 @@ export default function RequestShow({
                                 }
                             >
                                 Submit for approval
+                            </Button>
+                        )}
+                        {can.request_quotes && request && (
+                            <Button asChild size="sm" variant="outline">
+                                <Link
+                                    href={
+                                        createRfq({
+                                            query: { request: request.id },
+                                        }).url
+                                    }
+                                >
+                                    Request quotations
+                                </Link>
                             </Button>
                         )}
                         {can.create_po &&

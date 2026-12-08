@@ -2,13 +2,18 @@
 
 use App\Http\Controllers\Purchasing\ApprovalController;
 use App\Http\Controllers\Purchasing\ApprovalRuleController;
+use App\Http\Controllers\Purchasing\BlanketAgreementController;
 use App\Http\Controllers\Purchasing\DebitMemoController;
 use App\Http\Controllers\Purchasing\DepartmentController;
+use App\Http\Controllers\Purchasing\DropshipController;
+use App\Http\Controllers\Purchasing\LandedCostController;
 use App\Http\Controllers\Purchasing\MatchingExceptionController;
 use App\Http\Controllers\Purchasing\PurchaseOrderController;
 use App\Http\Controllers\Purchasing\PurchaseRequestController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
 use App\Http\Controllers\Purchasing\ReceivingController;
+use App\Http\Controllers\Purchasing\RfqController;
+use App\Http\Controllers\Purchasing\SubcontractController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierInvoiceController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
@@ -88,3 +93,42 @@ Route::post('purchasing/returns/{vendorReturn}/submit', [VendorReturnController:
 Route::post('purchasing/returns/{vendorReturn}/ship', [VendorReturnController::class, 'ship'])->name('purchasing.returns.ship');
 Route::post('purchasing/returns/{vendorReturn}/cancel', [VendorReturnController::class, 'cancel'])->name('purchasing.returns.cancel');
 Route::post('purchasing/returns/{vendorReturn}/refunded', [VendorReturnController::class, 'refunded'])->name('purchasing.returns.refunded');
+
+Route::get('purchasing/rfqs/{rfq}/compare', [RfqController::class, 'compare'])->name('purchasing.rfqs.compare');
+Route::get('purchasing/rfqs/{rfq}/export', [RfqController::class, 'export'])->name('purchasing.rfqs.export');
+Route::post('purchasing/rfqs/{rfq}/send', [RfqController::class, 'send'])->name('purchasing.rfqs.send');
+Route::post('purchasing/rfqs/{rfq}/quotes/{quote}/reply', [RfqController::class, 'reply'])->name('purchasing.rfqs.reply');
+Route::post('purchasing/rfqs/{rfq}/quotes/{quote}/decline', [RfqController::class, 'decline'])->name('purchasing.rfqs.decline');
+Route::post('purchasing/rfqs/{rfq}/close', [RfqController::class, 'close'])->name('purchasing.rfqs.close');
+Route::post('purchasing/rfqs/{rfq}/award', [RfqController::class, 'award'])->name('purchasing.rfqs.award');
+Route::post('purchasing/rfqs/{rfq}/cancel', [RfqController::class, 'cancel'])->name('purchasing.rfqs.cancel');
+Route::resource('purchasing/rfqs', RfqController::class)
+    ->except('destroy')
+    ->names('purchasing.rfqs')
+    ->parameters(['rfqs' => 'rfq']);
+
+Route::post('purchasing/agreements/{agreement}/activate', [BlanketAgreementController::class, 'activate'])->name('purchasing.agreements.activate');
+Route::post('purchasing/agreements/{agreement}/close', [BlanketAgreementController::class, 'close'])->name('purchasing.agreements.close');
+Route::resource('purchasing/agreements', BlanketAgreementController::class)
+    ->except('destroy')
+    ->names('purchasing.agreements')
+    ->parameters(['agreements' => 'agreement']);
+Route::post('purchasing/landed-costs/{landedCost}/post', [LandedCostController::class, 'post'])->name('purchasing.landed-costs.post');
+Route::post('purchasing/landed-costs/{landedCost}/cancel', [LandedCostController::class, 'cancel'])->name('purchasing.landed-costs.cancel');
+Route::resource('purchasing/landed-costs', LandedCostController::class)
+    ->except('destroy')
+    ->names('purchasing.landed-costs')
+    ->parameters(['landed-costs' => 'landedCost']);
+
+Route::get('purchasing/orders/{order}/dropship-deliveries/create', [DropshipController::class, 'create'])->name('purchasing.orders.dropship.create');
+Route::post('purchasing/orders/{order}/dropship-deliveries', [DropshipController::class, 'store'])->name('purchasing.orders.dropship.store');
+Route::get('purchasing/dropship-deliveries', [DropshipController::class, 'index'])->name('purchasing.dropship.index');
+Route::get('purchasing/dropship-deliveries/export', [DropshipController::class, 'export'])->name('purchasing.dropship.export');
+Route::get('purchasing/dropship-deliveries/{dropshipConfirmation}/photo', [DropshipController::class, 'photo'])->name('purchasing.dropship.photo');
+Route::post('purchasing/dropship-deliveries/{dropshipConfirmation}/billed', [DropshipController::class, 'markBilled'])->name('purchasing.dropship.billed');
+// Subcontracting (refused with the toggle off).
+Route::get('purchasing/subcontractors', [SubcontractController::class, 'index'])->name('purchasing.subcontractors.index');
+Route::post('purchasing/orders/{order}/subcontract/send', [SubcontractController::class, 'sendComponents'])->name('purchasing.orders.subcontract.send-components');
+Route::post('purchasing/orders/{order}/subcontract/return', [SubcontractController::class, 'returnComponents'])->name('purchasing.orders.subcontract.return-components');
+Route::post('purchasing/orders/{order}/subcontract/write-off', [SubcontractController::class, 'writeOff'])->name('purchasing.orders.subcontract.write-off');
+Route::post('purchasing/orders/{order}/subcontract/receive', [SubcontractController::class, 'receive'])->name('purchasing.orders.subcontract.receive');
