@@ -1,7 +1,7 @@
 <?php
 
+use App\Models\Role;
 use App\Models\User;
-use App\UserRole;
 use App\UserStatus;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -22,7 +22,7 @@ Artisan::command('users:grant-admin {email}', function (string $email): int {
         return 1;
     }
 
-    $user->update(['role' => UserRole::Admin]);
+    $user->update(['role_id' => Role::forKey('admin')->id]);
     $this->info('Administrator access granted.');
 
     return 0;

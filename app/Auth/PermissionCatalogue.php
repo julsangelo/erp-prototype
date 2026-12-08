@@ -1,0 +1,148 @@
+<?php
+
+namespace App\Auth;
+
+class PermissionCatalogue
+{
+    /**
+     * Permission group key => display label, in display order.
+     *
+     * @var array<string, string>
+     */
+    private const array GROUPS = [
+        'administration' => 'Administration',
+        'inventory' => 'Inventory',
+        'manufacturing' => 'Manufacturing',
+        'purchasing_accounting' => 'Purchasing and accounting',
+        'purchasing' => 'Purchasing',
+    ];
+
+    /**
+     * Permission key => [label, group, description, is new in the design, role keys granted by default].
+     *
+     * @var array<string, array{string, string, string, bool, list<string>}>
+     */
+    private const array PERMISSIONS = [
+        'users.manage' => ['Manage users and roles', 'administration', 'Invite users, assign roles and edit role permissions', false, ['admin']],
+        'inventory.items.view' => ['View items and stock', 'inventory', 'See items and stock', false, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'accountant', 'viewer', 'buyer', 'department_head', 'ops_head', 'finance']],
+        'inventory.items.manage' => ['Manage items', 'inventory', 'Create and edit items', false, ['admin', 'inventory_manager']],
+        'inventory.documents.create' => ['Create stock documents', 'inventory', 'Draft stock documents', false, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner']],
+        'inventory.documents.post' => ['Post stock documents', 'inventory', 'Post documents to the ledger', false, ['admin', 'inventory_manager', 'warehouse_clerk']],
+        'inventory.adjustments.approve' => ['Approve adjustments', 'inventory', 'Approve adjustments and scrap', false, ['admin', 'inventory_manager']],
+        'inventory.counts.approve' => ['Approve stock counts', 'inventory', 'Approve count variances', false, ['admin', 'inventory_manager']],
+        'inventory.costs.view' => ['View costs', 'inventory', 'See costs and values', false, ['admin', 'inventory_manager', 'production_planner', 'accountant']],
+        'inventory.backdate' => ['Back-date postings', 'inventory', 'Post before the frozen date', false, ['admin', 'accountant']],
+        'inventory.reports.view' => ['View inventory reports', 'inventory', 'Open inventory reports', false, ['admin', 'inventory_manager', 'production_planner', 'accountant', 'viewer']],
+        'inventory.settings.manage' => ['Manage inventory settings', 'inventory', 'Change features and setup', false, ['admin']],
+        'inventory.qc.release' => ['Release quality holds', 'inventory', 'Release or reject quality holds', true, ['admin', 'inventory_manager']],
+        'inventory.audit.view' => ['View the activity log', 'inventory', 'Read the activity log', true, ['admin', 'inventory_manager', 'accountant']],
+        'manufacturing.view' => ['View manufacturing', 'manufacturing', 'See bills of materials and production orders', false, ['admin', 'inventory_manager', 'production_planner', 'accountant', 'viewer']],
+        'manufacturing.bom.manage' => ['Manage BOMs', 'manufacturing', 'Create and activate BOMs', false, ['admin', 'production_planner']],
+        'manufacturing.orders.manage' => ['Manage production orders', 'manufacturing', 'Create and release orders', false, ['admin', 'production_planner']],
+        'manufacturing.orders.complete' => ['Complete production orders', 'manufacturing', 'Post output, close orders', false, ['admin', 'inventory_manager', 'production_planner']],
+        'manufacturing.planning.run' => ['Run material planning', 'manufacturing', 'Run material planning', true, ['admin', 'inventory_manager', 'production_planner']],
+        'purchasing.requests.manage' => ['Manage purchase requests', 'purchasing_accounting', 'Raise purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner']],
+        'accounting.journals.post' => ['Post journal entries', 'purchasing_accounting', 'Post journal entries to the GL', true, ['admin', 'accountant']],
+        'purchasing.requests.create' => ['Create purchase requests', 'purchasing', 'Draft and submit purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer']],
+        'purchasing.requests.approve' => ['Approve purchase requests', 'purchasing', 'Approve or reject purchase requests', true, ['admin', 'department_head', 'ops_head']],
+        'purchasing.orders.view' => ['View purchase orders', 'purchasing', 'See purchase orders, suppliers and approvals', true, ['admin', 'buyer', 'department_head', 'ops_head', 'finance', 'inventory_manager', 'accountant', 'viewer']],
+        'purchasing.orders.create' => ['Create purchase orders', 'purchasing', 'Draft, submit and amend purchase orders', true, ['admin', 'buyer']],
+        'purchasing.orders.approve' => ['Approve purchase orders', 'purchasing', 'Approve or reject purchase orders and amendments', true, ['admin', 'department_head', 'ops_head', 'finance']],
+        'purchasing.orders.send' => ['Send purchase orders', 'purchasing', 'Send approved purchase orders to suppliers', true, ['admin', 'buyer']],
+        'purchasing.rfq.manage' => ['Manage quotations', 'purchasing', 'Request and award quotations', true, ['admin', 'buyer']],
+        'purchasing.agreements.manage' => ['Manage blanket agreements', 'purchasing', 'Create agreements and call-offs', true, ['admin', 'buyer']],
+        'purchasing.suppliers.manage' => ['Manage suppliers', 'purchasing', 'Create, edit and archive suppliers', true, ['admin', 'buyer']],
+        'purchasing.prices.view' => ['View purchase prices', 'purchasing', 'See supplier prices and PO amounts', true, ['admin', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant']],
+        'purchasing.match.override' => ['Override matching', 'purchasing', 'Accept invoice differences over tolerance', true, ['admin', 'finance']],
+        'purchasing.returns.manage' => ['Manage returns to vendor', 'purchasing', 'Create and approve returns to vendor', true, ['admin', 'buyer', 'inventory_manager']],
+        'purchasing.settings.manage' => ['Manage purchasing settings', 'purchasing', 'Change purchasing features, approvals and departments', true, ['admin']],
+        'purchasing.requests.view' => ['View purchase requests', 'purchasing', 'See purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant', 'viewer']],
+    ];
+
+    /**
+     * Role key => [name, description].
+     *
+     * @var array<string, array{string, string}>
+     */
+    private const array ROLES = [
+        'admin' => ['Administrator', 'Full access, including users, roles and settings.'],
+        'inventory_manager' => ['Inventory Manager', 'Runs stock operations, approves adjustments and counts.'],
+        'warehouse_clerk' => ['Warehouse Clerk', 'Receives, issues and moves stock.'],
+        'production_planner' => ['Production Planner', 'Plans bills of materials and production orders.'],
+        'accountant' => ['Accountant', 'Reviews costs, valuation and the audit trail.'],
+        'viewer' => ['Viewer', 'Read-only access to stock and reports.'],
+        'buyer' => ['Buyer', 'Raises and sends POs, keeps suppliers and price lists.'],
+        'department_head' => ['Department head', 'Approves purchase requests and POs for a department.'],
+        'ops_head' => ['Operations head', 'Approves larger purchase requests and POs.'],
+        'finance' => ['Finance approver', 'Approves high-value POs and matching overrides.'],
+    ];
+
+    /** @return array<string, array{label: string, group: string}> */
+    public static function permissions(): array
+    {
+        $permissions = [];
+
+        foreach (self::PERMISSIONS as $key => [$label, $group]) {
+            $permissions[$key] = ['label' => $label, 'group' => $group];
+        }
+
+        return $permissions;
+    }
+
+    /**
+     * Display details for the Roles screen.
+     *
+     * @return array<string, array{description: string, is_new: bool}>
+     */
+    public static function details(): array
+    {
+        $details = [];
+
+        foreach (self::PERMISSIONS as $key => [, , $description, $isNew]) {
+            $details[$key] = ['description' => $description, 'is_new' => $isNew];
+        }
+
+        return $details;
+    }
+
+    /**
+     * Permission group key => label, in display order.
+     *
+     * @return array<string, string>
+     */
+    public static function groups(): array
+    {
+        return self::GROUPS;
+    }
+
+    /** @return array<string, array{name: string, description: string, permissions: list<string>}> */
+    public static function roles(): array
+    {
+        $roles = [];
+
+        foreach (self::ROLES as $roleKey => [$name, $description]) {
+            $permissions = [];
+
+            foreach (self::PERMISSIONS as $permissionKey => [, , , , $roleKeys]) {
+                if (in_array($roleKey, $roleKeys, true)) {
+                    $permissions[] = $permissionKey;
+                }
+            }
+
+            $roles[$roleKey] = ['name' => $name, 'description' => $description, 'permissions' => $permissions];
+        }
+
+        return $roles;
+    }
+
+    /**
+     * Map a value of the retired users.role column to a catalogue role key.
+     */
+    public static function roleKeyForLegacyRole(?string $legacyRole): string
+    {
+        return match ($legacyRole) {
+            'admin' => 'admin',
+            default => 'viewer',
+        };
+    }
+}

@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Role;
 use App\Models\User;
-use App\UserRole;
 use Database\Seeders\DemoUserSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Inertia\Testing\AssertableInertia;
@@ -33,21 +33,21 @@ class LoginTest extends TestCase
 
         $response->assertRedirectToRoute('home');
         $this->assertAuthenticatedAs(User::where('email', 'system.admin@example.com')->where('name', 'System Admin')->firstOrFail());
-        $this->get(route('home'))->assertRedirectToRoute('users.index');
+        $this->get(route('home'))->assertRedirectToRoute('inventory.overview');
     }
 
     public function test_reseeding_renames_the_existing_demo_user_and_preserves_the_password(): void
     {
         $user = User::factory()->create([
             'email' => 'john.doe@example.com',
-            'role' => UserRole::Member,
+            'role_id' => Role::forKey('viewer')->id,
         ]);
         $passwordHash = $user->password;
 
         $this->seed(DemoUserSeeder::class);
 
         $user->refresh();
-        $this->assertSame(UserRole::Admin, $user->role);
+        $this->assertSame(Role::forKey('admin')->id, $user->role_id);
         $this->assertSame('System Admin', $user->name);
         $this->assertSame('system.admin@example.com', $user->email);
         $this->assertSame($passwordHash, $user->password);

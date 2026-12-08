@@ -2,8 +2,8 @@
 
 namespace Database\Seeders;
 
+use App\Models\Role;
 use App\Models\User;
-use App\UserRole;
 use Illuminate\Database\Seeder;
 
 class DemoUserSeeder extends Seeder
@@ -18,7 +18,7 @@ class DemoUserSeeder extends Seeder
         }
 
         $email = 'system.admin@example.com';
-        $attributes = ['name' => 'System Admin', 'role' => UserRole::Admin];
+        $attributes = ['name' => 'System Admin', 'role_id' => Role::forKey('admin')->id];
 
         $user = User::where('email', $email)->first()
             ?? User::where('email', 'john.doe@example.com')->first()

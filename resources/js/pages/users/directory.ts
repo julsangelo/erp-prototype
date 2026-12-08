@@ -8,15 +8,15 @@ export type UserDetails = {
     id: number;
     name: string;
     email: string;
-    role: string;
+    role_id: number;
+    role_name: string;
     status: string;
     created_at: string | null;
 };
 
-export const roleLabels: Record<string, string> = {
-    admin: 'Admin',
-    member: 'Member',
-    viewer: 'Viewer',
+export type RoleOption = {
+    id: number;
+    name: string;
 };
 
 export const statusLabels: Record<string, string> = {

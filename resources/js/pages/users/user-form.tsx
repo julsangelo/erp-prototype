@@ -21,8 +21,8 @@ import {
 import { showUserActionToast } from '@/components/user-action-notice';
 import { userActionErrors } from '@/lib/user-action-errors';
 import { index, show, store, update } from '@/routes/users';
-import { roleLabels, statusLabels } from './directory';
-import type { DirectoryFilters, UserDetails } from './directory';
+import { statusLabels } from './directory';
+import type { DirectoryFilters, RoleOption, UserDetails } from './directory';
 
 const userSchema = z.object({
     name: z
@@ -36,9 +36,7 @@ const userSchema = z.object({
         .min(1, 'Enter the user’s email address.')
         .max(254, 'Use an email address with 254 characters or fewer.')
         .pipe(z.email('Enter a valid email address.')),
-    role: z
-        .string()
-        .refine((role) => Object.hasOwn(roleLabels, role), 'Select a role.'),
+    role_id: z.string().min(1, 'Select a role.'),
     status: z
         .string()
         .refine(
@@ -54,14 +52,19 @@ const fieldStyle =
 export default function UserForm({
     user,
     filters,
+    roles,
 }: {
     user?: UserDetails;
     filters: DirectoryFilters;
+    roles: RoleOption[];
 }) {
+    const roleOptions = Object.fromEntries(
+        roles.map((role) => [String(role.id), role.name]),
+    );
     const form = useForm<z.input<typeof userSchema> & { user?: string }>({
         name: user?.name ?? '',
         email: user?.email ?? '',
-        role: user?.role ?? '',
+        role_id: user ? String(user.role_id) : '',
         status: user?.status ?? 'active',
     });
     const query = { query: filters };
@@ -74,19 +77,22 @@ export default function UserForm({
         const result = userSchema.safeParse(form.data);
 
         if (!result.success) {
-            const { name, email, role, status } = z.flattenError(
+            const { name, email, role_id, status } = z.flattenError(
                 result.error,
             ).fieldErrors;
             form.setError({
                 ...(name && { name: name[0] }),
                 ...(email && { email: email[0] }),
-                ...(role && { role: role[0] }),
+                ...(role_id && { role_id: role_id[0] }),
                 ...(status && { status: status[0] }),
             });
             return;
         }
 
-        form.transform(() => result.data);
+        form.transform(() => ({
+            ...result.data,
+            role_id: Number(result.data.role_id),
+        }));
         form.submit(
             user ? update(user.id, query) : store(query),
             userActionErrors(action, (message) =>
@@ -173,14 +179,14 @@ export default function UserForm({
                         />
                     </div>
                     <AccountSelect
-                        field="role"
+                        field="role_id"
                         label="Role"
-                        options={roleLabels}
-                        value={form.data.role}
-                        error={form.errors.role}
+                        options={roleOptions}
+                        value={form.data.role_id}
+                        error={form.errors.role_id}
                         onChange={(value) => {
-                            form.setData('role', value);
-                            form.clearErrors('role');
+                            form.setData('role_id', value);
+                            form.clearErrors('role_id');
                         }}
                     />
                     <AccountSelect

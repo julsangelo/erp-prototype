@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\ActivityLog;
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\User;
 use App\Notifications\SetUpAccount;
-use App\UserRole;
 use App\UserStatus;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Notification;
@@ -19,7 +21,7 @@ class UserManagementTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_guests_and_members_cannot_access_user_management(): void
+    public function test_guests_and_viewers_cannot_access_user_management(): void
     {
         $member = User::factory()->create();
         $target = User::factory()->create();
@@ -38,7 +40,7 @@ class UserManagementTest extends TestCase
     public function test_the_backend_returns_only_the_requested_page(?string $size, int $expected): void
     {
         $this->withoutVite();
-        $admin = User::factory()->create(['role' => UserRole::Admin, 'created_at' => now()->subDay()]);
+        $admin = User::factory()->admin()->create(['created_at' => now()->subDay()]);
         $users = User::factory()->count(51)->create(['created_at' => now()]);
         $parameters = $size === null ? [] : ['per_page' => $size];
 
@@ -72,7 +74,7 @@ class UserManagementTest extends TestCase
     public function test_search_is_applied_before_pagination_and_out_of_range_pages_redirect(): void
     {
         $this->withoutVite();
-        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $admin = User::factory()->admin()->create();
         User::factory()->count(20)->create(['name' => 'Directory Match']);
         $emailMatch = User::factory()->create(['email' => 'directory-match@example.com']);
 
@@ -98,7 +100,7 @@ class UserManagementTest extends TestCase
     {
         Notification::fake();
         $this->withoutVite();
-        $this->actingAs(User::factory()->create(['role' => UserRole::Admin]));
+        $this->actingAs(User::factory()->admin()->create());
 
         $this->get(route('users.create'))->assertInertia(
             fn (AssertableInertia $page) => $page->component('users/create'),
@@ -114,31 +116,63 @@ class UserManagementTest extends TestCase
         $this->get(route('users.show', $user))->assertInertia(fn (AssertableInertia $page) => $page
             ->component('users/show')
             ->where('user.name', $input['name'])
+            ->where('user.role_id', Role::forKey('viewer')->id)
+            ->where('user.role_name', 'Viewer')
+            ->missing('user.role')
             ->where('setupPending', true)
+            ->has('roles', 10)
+            ->where('roles.0', ['id' => Role::forKey('admin')->id, 'name' => 'Administrator'])
             ->missing('user.password'));
 
         $this->get(route('users.edit', $user))->assertInertia(
-            fn (AssertableInertia $page) => $page->component('users/edit')->where('user.email', $input['email']),
+            fn (AssertableInertia $page) => $page->component('users/edit')->where('user.email', $input['email'])->has('roles', 10),
         );
-        $this->put(route('users.update', $user), [...$input, 'name' => 'Updated Name', 'role' => 'viewer'])
+        $clerkRoleId = Role::forKey('warehouse_clerk')->id;
+        $this->put(route('users.update', $user), [...$input, 'name' => 'Updated Name', 'role_id' => $clerkRoleId])
             ->assertSessionHasNoErrors()
             ->assertInertiaFlash('userAction.message', 'User updated.');
-        $this->assertDatabaseHas('users', ['id' => $user->id, 'name' => 'Updated Name', 'role' => 'viewer']);
+        $this->assertDatabaseHas('users', ['id' => $user->id, 'name' => 'Updated Name', 'role_id' => $clerkRoleId]);
 
         $this->delete(route('users.destroy', ['user' => $user, 'search' => 'Name', 'per_page' => 20, 'page' => 2]))
             ->assertRedirectToRoute('users.index', ['search' => 'Name', 'per_page' => 20, 'page' => 2])
             ->assertInertiaFlash('userAction.message', 'User deleted.');
         $this->assertModelMissing($user);
+
+        $this->assertSame(
+            ['user.created', 'user.updated', 'user.deleted'],
+            ActivityLog::query()->where('subject_id', $user->id)->orderBy('id')->pluck('event')->all(),
+        );
+    }
+
+    public function test_updating_a_user_writes_an_activity_log_entry_with_before_and_after(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $user = User::factory()->create(['name' => 'Old Name']);
+        $clerkRoleId = Role::forKey('warehouse_clerk')->id;
+
+        $this->actingAs($admin)->put(route('users.update', $user), [
+            ...$this->accountInput(), 'name' => 'New Name', 'role_id' => $clerkRoleId,
+        ])->assertSessionHasNoErrors();
+
+        $entry = ActivityLog::query()->where('event', 'user.updated')->sole();
+        $this->assertSame($admin->id, $entry->user_id);
+        $this->assertSame($user->getMorphClass(), $entry->subject_type);
+        $this->assertSame($user->id, $entry->subject_id);
+        // assertEquals: MySQL's json type re-orders object keys, so only the content is compared.
+        $this->assertEquals([
+            'before' => ['name' => 'Old Name', 'email' => $user->email, 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
+            'after' => ['name' => 'New Name', 'email' => 'maya.chen@example.com', 'role_id' => $clerkRoleId, 'status' => 'active'],
+        ], $entry->properties);
     }
 
     public function test_writes_validate_email_role_and_status(): void
     {
-        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $admin = User::factory()->admin()->create();
         $this->actingAs($admin)->post(route('users.store'), [
-            ...$this->accountInput(), 'email' => $admin->email, 'role' => 'owner', 'status' => 'unknown',
+            ...$this->accountInput(), 'email' => $admin->email, 'role_id' => 999999, 'status' => 'unknown',
         ])->assertSessionHasErrors([
             'email' => 'A user with this email address already exists.',
-            'role' => 'Select a valid role.',
+            'role_id' => 'Select a valid role.',
             'status' => 'Select a valid status.',
         ]);
         $this->assertDatabaseCount('users', 1);
@@ -146,7 +180,7 @@ class UserManagementTest extends TestCase
 
     public function test_updating_to_an_existing_email_returns_the_email_error(): void
     {
-        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $admin = User::factory()->admin()->create();
         $user = User::factory()->create();
 
         $this->actingAs($admin)->put(route('users.update', $user), [
@@ -158,7 +192,7 @@ class UserManagementTest extends TestCase
 
     public function test_user_creation_reports_a_warning_if_email_delivery_fails(): void
     {
-        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $admin = User::factory()->admin()->create();
         Password::shouldReceive('sendResetLink')->once()->andThrow(new TransportException('Transport unavailable'));
 
         $this->actingAs($admin)->post(route('users.store'), $this->accountInput())
@@ -171,7 +205,7 @@ class UserManagementTest extends TestCase
 
     public function test_user_write_exceptions_return_a_safe_message_to_inertia(): void
     {
-        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $admin = User::factory()->admin()->create();
         User::creating(fn () => throw new RuntimeException('Internal database details'));
 
         $this->actingAs($admin)->withHeader('X-Inertia', 'true')
@@ -186,7 +220,7 @@ class UserManagementTest extends TestCase
 
     public function test_an_inertia_delete_request_reports_a_missing_user(): void
     {
-        $admin = User::factory()->create(['role' => UserRole::Admin]);
+        $admin = User::factory()->admin()->create();
 
         $this->actingAs($admin)->withHeader('X-Inertia', 'true')
             ->delete(route('users.destroy', 999))
@@ -204,19 +238,33 @@ class UserManagementTest extends TestCase
 
     public function test_the_last_active_administrator_with_a_password_is_protected(): void
     {
-        $admin = User::factory()->create(['role' => UserRole::Admin]);
-        User::factory()->create(['role' => UserRole::Admin, 'setup_pending' => true]);
+        $admin = User::factory()->admin()->create();
+        User::factory()->admin()->create(['setup_pending' => true]);
 
         $this->actingAs($admin)->delete(route('users.destroy', $admin))
             ->assertSessionHasErrors(['user' => 'Keep at least one active administrator with a password.']);
         $this->put(route('users.update', $admin), [
-            ...$this->accountInput(), 'email' => $admin->email, 'status' => 'inactive',
+            ...$this->accountInput(), 'email' => $admin->email, 'role_id' => Role::forKey('admin')->id, 'status' => 'inactive',
         ])->assertSessionHasErrors('user');
         $this->put(route('users.update', $admin), [
-            ...$this->accountInput(), 'email' => $admin->email, 'role' => 'viewer',
+            ...$this->accountInput(), 'email' => $admin->email, 'role_id' => Role::forKey('viewer')->id,
         ])->assertSessionHasErrors('user');
 
-        $this->assertDatabaseHas('users', ['id' => $admin->id, 'role' => 'admin', 'status' => 'active']);
+        $this->assertDatabaseHas('users', ['id' => $admin->id, 'role_id' => Role::forKey('admin')->id, 'status' => 'active']);
+    }
+
+    public function test_any_role_with_users_manage_counts_as_an_administrator(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $custom = Role::create(['key' => 'people_ops', 'name' => 'People Ops', 'is_system' => false]);
+        $custom->permissions()->attach(Permission::query()->where('key', 'users.manage')->value('id'));
+        User::factory()->create(['role_id' => $custom->id]);
+
+        $this->actingAs($admin)->put(route('users.update', $admin), [
+            ...$this->accountInput(), 'email' => $admin->email, 'role_id' => Role::forKey('viewer')->id,
+        ])->assertSessionHasNoErrors()->assertRedirectToRoute('home');
+
+        $this->assertSame(Role::forKey('viewer')->id, $admin->fresh()?->role_id);
     }
 
     public function test_inactive_accounts_cannot_sign_in_or_keep_using_existing_sessions(): void
@@ -264,13 +312,13 @@ class UserManagementTest extends TestCase
         $this->assertAuthenticatedAs($user);
     }
 
-    /** @return array{name: string, email: string, role: string, status: string} */
+    /** @return array{name: string, email: string, role_id: int, status: string} */
     private function accountInput(): array
     {
         return [
             'name' => 'Maya Chen',
             'email' => 'maya.chen@example.com',
-            'role' => 'member',
+            'role_id' => Role::forKey('viewer')->id,
             'status' => 'active',
         ];
     }

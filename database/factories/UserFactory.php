@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Support\Facades\Hash;
@@ -29,6 +30,7 @@ class UserFactory extends Factory
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
+            'role_id' => fn (): int => Role::forKey('viewer')->id,
             'remember_token' => Str::random(10),
         ];
     }
@@ -40,6 +42,24 @@ class UserFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'email_verified_at' => null,
+        ]);
+    }
+
+    /**
+     * Give the user the built-in Administrator role.
+     */
+    public function admin(): static
+    {
+        return $this->withRole('admin');
+    }
+
+    /**
+     * Give the user the role with the given key (e.g. "warehouse_clerk").
+     */
+    public function withRole(string $key): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'role_id' => Role::forKey($key)->id,
         ]);
     }
 }
