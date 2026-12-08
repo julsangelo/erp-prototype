@@ -354,7 +354,7 @@ class StockDocumentController extends Controller
 
         return [
             'types' => $this->typeOptions($types),
-            'options' => $this->options(),
+            'options' => $this->options($document),
             'journalPreview' => $document !== null && $this->canSeeCosts() ? $this->journalPreview($document) : null,
             'checks' => $document !== null && $user !== null ? $this->checks($document, $user, $settings) : [],
             'activity' => $document === null ? [] : $this->activity($document),
@@ -456,8 +456,15 @@ class StockDocumentController extends Controller
     }
 
     /** @return array<string, array<int, array<string, mixed>>> */
-    private function options(): array
+    private function options(?StockDocument $document = null): array
     {
+        // Subcontractor locations are never offered for picking (only the subcontract flows move stock there); a
+        // document that already uses one still gets its label.
+        $shown = $document === null ? [] : $document->lines()->get(['from_location_id', 'to_location_id'])
+            ->flatMap(fn (StockDocumentLine $line): array => [$line->from_location_id, $line->to_location_id])
+            ->push($document->from_location_id, $document->to_location_id)
+            ->filter()->unique()->values()->all();
+
         $companyId = Company::current()->id;
         $items = Item::query()
             ->with(['baseUom', 'conversions.uom'])
@@ -480,12 +487,13 @@ class StockDocumentController extends Controller
             'locations' => Location::query()
                 ->where('company_id', $companyId)
                 ->where('status', RecordStatus::Active)
+                ->where(fn (Builder $query) => $query->where('type', '!=', LocationType::Subcontractor)->orWhereIn('id', $shown))
                 ->orderBy('is_system')
                 ->orderBy('code')
                 ->get()
                 ->map(fn (Location $location): array => [
                     'id' => $location->id,
-                    'label' => $location->label(),
+                    'label' => $location->isSubcontractor() ? "{$location->code} (at subcontractor)" : $location->label(),
                     'type' => $location->type->value,
                 ])->values()->all(),
             'reasonCodes' => ReasonCode::query()
@@ -502,7 +510,9 @@ class StockDocumentController extends Controller
             'lots' => Lot::query()
                 ->where('company_id', $companyId)
                 ->whereHas('item', fn (Builder $query) => $query->where('status', RecordStatus::Active))
-                ->whereIn('id', StockBalance::query()->where('qty_on_hand', '>', 0)->whereNotNull('lot_id')->select('lot_id'))
+                ->whereIn('id', StockBalance::query()->where('qty_on_hand', '>', 0)->whereNotNull('lot_id')
+                    ->whereHas('location', fn (Builder $location) => $location->where('type', '!=', LocationType::Subcontractor))
+                    ->select('lot_id'))
                 ->orderBy('expiry_date')
                 ->orderBy('lot_no')
                 ->get()

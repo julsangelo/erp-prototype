@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Inventory\Enums\DocumentType;
+use App\Models\ProductionOrder;
 use App\Models\StockDocument;
 use App\Models\User;
 use Illuminate\Auth\Access\Response;
@@ -52,6 +53,13 @@ class StockDocumentPolicy
     public function reverse(User $actor, StockDocument $document): bool
     {
         if (in_array($document->doc_type, [DocumentType::ProductionIssue, DocumentType::ProductionReturn, DocumentType::ProductionOutput], true)) {
+            return false;
+        }
+
+        // Subcontract send / return / write-off documents belong to their order (reservations and the components at
+        // the subcontractor follow them): corrected there with a return or a write-off, never reversed on their own.
+        if (in_array($document->doc_type, [DocumentType::Transfer, DocumentType::Scrap], true)
+            && $document->source_type === (new ProductionOrder)->getMorphClass()) {
             return false;
         }
 

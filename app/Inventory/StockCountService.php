@@ -53,7 +53,7 @@ class StockCountService
             if ($locationId !== null) {
                 $location = Location::query()
                     ->where('warehouse_id', $warehouse->id)
-                    ->where('type', LocationType::Internal)
+                    ->whereIn('type', [LocationType::Internal, LocationType::Subcontractor])
                     ->find($locationId);
 
                 if ($location === null) {
@@ -396,12 +396,17 @@ class StockCountService
         return $result;
     }
 
-    /** @return list<int> internal locations in the count's scope (the chosen location and its children) */
+    /**
+     * Internal and subcontractor locations in the count's scope (the chosen location and its children). A count of
+     * the whole warehouse includes the subcontractor locations placed under it; a count can also scope one of them.
+     *
+     * @return list<int>
+     */
     public function scopeLocationIds(StockCount $count): array
     {
         $locations = Location::query()
             ->where('warehouse_id', $count->warehouse_id)
-            ->where('type', LocationType::Internal)
+            ->whereIn('type', [LocationType::Internal, LocationType::Subcontractor])
             ->get(['id', 'parent_id']);
 
         if ($count->location_id === null) {

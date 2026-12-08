@@ -65,6 +65,10 @@ trait InventoryPages
             return '—';
         }
 
+        if ($location->isSubcontractor()) {
+            return "{$location->code} (at subcontractor)";
+        }
+
         return $location->is_system ? $location->name : $location->code;
     }
 

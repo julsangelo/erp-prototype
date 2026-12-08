@@ -203,8 +203,14 @@ export default function ProductionOrdersIndex({
                                             className="grid gap-1 rounded-md border border-border bg-background p-3 text-sm hover:border-foreground/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                                         >
                                             <span className="flex justify-between gap-2">
-                                                <span className="font-mono text-xs font-medium">
+                                                <span className="flex items-center gap-1 font-mono text-xs font-medium">
                                                     {order.number}
+                                                    {order.order_type ===
+                                                        'subcontract' && (
+                                                        <StatusBadge tone="info">
+                                                            Subcontract
+                                                        </StatusBadge>
+                                                    )}
                                                 </span>
                                                 <span className="text-xs text-muted-foreground">
                                                     due {order.due}
@@ -265,6 +271,15 @@ export default function ProductionOrdersIndex({
                                             >
                                                 {order.number}
                                             </Link>
+                                            {order.order_type ===
+                                                'subcontract' && (
+                                                <>
+                                                    {' '}
+                                                    <StatusBadge tone="info">
+                                                        Subcontract
+                                                    </StatusBadge>
+                                                </>
+                                            )}
                                         </TableCell>
                                         <TableCell>{order.item}</TableCell>
                                         <TableCell className="tabular-nums">

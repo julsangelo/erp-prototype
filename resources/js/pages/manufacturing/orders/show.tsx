@@ -319,7 +319,11 @@ function OrderDetailView({
             material.consumption === 'manual' &&
             material.open_to_return !== null,
     );
-    const canClose = order.status === 'completed' && openMaterial.length === 0;
+    const atSubcontractor = order.subcontract?.at_subcontractor ?? [];
+    const canClose =
+        order.status === 'completed' &&
+        openMaterial.length === 0 &&
+        atSubcontractor.length === 0;
     const stepIndex = steps.findIndex((step) => step.key === order.status);
 
     return (
@@ -359,6 +363,9 @@ function OrderDetailView({
                 }
                 actions={
                     <>
+                        {order.order_type === 'subcontract' && (
+                            <StatusBadge tone="info">Subcontract</StatusBadge>
+                        )}
                         <StatusBadge
                             tone={orderStatusTones[order.status] ?? 'muted'}
                         >
@@ -396,20 +403,38 @@ function OrderDetailView({
                     </>
                 }
             />
+            {order.subcontract && (
+                <p className="text-sm text-muted-foreground">
+                    Subcontract order at {order.subcontract.consume_location}:
+                    components are sent and finished goods received from its
+                    purchase order.
+                    {atSubcontractor.length > 0 &&
+                        ' At the subcontractor: ' +
+                            atSubcontractor
+                                .map(
+                                    (row) =>
+                                        row.sku + ' ' + row.qty + ' ' + row.uom,
+                                )
+                                .join(', ') +
+                            '.'}
+                </p>
+            )}
             {can.complete && running && !canClose && (
                 <p className="text-sm text-muted-foreground">
                     {order.status !== 'completed'
                         ? 'Close is available after output is posted and unused material is returned.'
-                        : 'Return unused material before closing: ' +
-                          openMaterial
-                              .map(
-                                  (material) =>
-                                      material.sku +
-                                      ' ' +
-                                      material.open_to_return,
-                              )
-                              .join(', ') +
-                          '.'}
+                        : atSubcontractor.length > 0
+                          ? 'Return or write off components still at the subcontractor before closing.'
+                          : 'Return unused material before closing: ' +
+                            openMaterial
+                                .map(
+                                    (material) =>
+                                        material.sku +
+                                        ' ' +
+                                        material.open_to_return,
+                                )
+                                .join(', ') +
+                            '.'}
                 </p>
             )}
             <GeneralErrors />
@@ -529,13 +554,18 @@ function OrderDetailView({
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {(
-                                    [
-                                        'materials',
-                                        'labour',
-                                        'overhead',
-                                        'total',
-                                    ] as const
+                                {(order.order_type === 'subcontract'
+                                    ? ([
+                                          'materials',
+                                          'external',
+                                          'total',
+                                      ] as const)
+                                    : ([
+                                          'materials',
+                                          'labour',
+                                          'overhead',
+                                          'total',
+                                      ] as const)
                                 ).map((key) => (
                                     <TableRow key={key}>
                                         <TableCell
@@ -549,8 +579,10 @@ function OrderDetailView({
                                                 ? 'Total'
                                                 : key === 'labour'
                                                   ? 'Direct labour'
-                                                  : key[0].toUpperCase() +
-                                                    key.slice(1)}
+                                                  : key === 'external'
+                                                    ? 'Subcontract fee'
+                                                    : key[0].toUpperCase() +
+                                                      key.slice(1)}
                                         </TableCell>
                                         <TableCell className={numCell}>
                                             ₱{money(cost.planned[key])}

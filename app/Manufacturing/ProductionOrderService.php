@@ -12,6 +12,9 @@ use App\Inventory\Enums\LotStatus;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\LotTraceService;
 use App\Inventory\PostingService;
+use App\Inventory\UomConverter;
+use App\Inventory\Valuation\VarianceAccounts;
+use App\Manufacturing\Concerns\SubcontractOrders;
 use App\Manufacturing\Enums\Consumption;
 use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Manufacturing\Enums\ReservationStatus;
@@ -45,9 +48,14 @@ use Illuminate\Support\Str;
  * Production order lifecycle: draft → released (BOM snapshot, materials, reservations, child orders)
  * → in progress (first issue) → completed (output ≥ planned) → closed (labour/overhead applied, variance posted).
  * Every stock change goes through PostingService documents whose source is the order.
+ *
+ * Subcontract orders (order_type subcontract, Purchasing drives them) use the methods of SubcontractOrders instead
+ * of release / issue / output / return / hours; cancel and close are shared.
  */
 class ProductionOrderService
 {
+    use SubcontractOrders;
+
     /** Default accounts for journals that have no stock move (company settings may override by key). */
     public const array ACCOUNTS = [
         'applied_labour' => '5300',
@@ -63,6 +71,7 @@ class ProductionOrderService
         private readonly AccountResolver $accounts,
         private readonly LotTraceService $trace,
         private readonly ProductionVarianceCalculator $variances,
+        private readonly UomConverter $converter,
     ) {}
 
     /**
@@ -117,6 +126,7 @@ class ProductionOrderService
     {
         return DB::transaction(function () use ($order, $user): ProductionOrder {
             $order = $this->lock($order);
+            $this->assertInHouse($order);
 
             if ($order->status !== ProductionOrderStatus::Draft) {
                 throw new ManufacturingException("{$order->number} is {$order->status->label()}; only a draft can be released.", 'order');
@@ -519,7 +529,12 @@ class ProductionOrderService
             $units = BigDecimal::of($order->produced_qty)->plus($order->scrapped_qty);
             $open = [];
 
-            foreach ($order->materials()->with('item.baseUom')->get() as $material) {
+            if ($order->isSubcontract() && ($left = $this->componentsAtSubcontractorText($order)) !== '') {
+                throw new ManufacturingException("Return or write off components still at the subcontractor before closing ({$left}).", 'order');
+            }
+
+            // Subcontract receipts consume exactly what the subcontractor used: nothing is left to return to stock.
+            foreach ($order->isSubcontract() ? [] : $order->materials()->with('item.baseUom')->get() as $material) {
                 if ($material->consumption !== Consumption::Manual || $material->item === null) {
                     continue;
                 }
@@ -549,7 +564,8 @@ class ProductionOrderService
 
             $this->totalApplied($order);
             $this->refreshMaterialCost($order);
-            $actual = BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost);
+            // Subcontract fees actually charged (receipts + price differences while open) are part of the actual cost.
+            $actual = BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost)->plus($order->external_cost);
             $variance = $actual->minus($order->output_value)->minus($order->abnormal_scrap_value)->toScale(4, RoundingMode::HalfUp);
             $item = Item::query()->findOrFail($order->item_id);
             $this->postVariances($order, $item, $variance);
@@ -569,14 +585,55 @@ class ProductionOrderService
         }, attempts: 3);
     }
 
-    /** Cancel a draft or released order that has no stock moves yet; reservations and child orders are released. */
+    /**
+     * Cancel a draft or released order that has no stock moves yet; reservations and child orders are released.
+     *
+     * A subcontract order that was started (components sent) can also be cancelled when nothing was received
+     * (produced and scrapped are 0) and nothing is left at the subcontractor (all returned or written off). Fees
+     * added while it was open sit in WIP; they move to production variance (Dr 5185 / Cr WIP, reversed when negative)
+     * with a SubcontractFee variance row.
+     */
     public function cancel(ProductionOrder $order, User $user): ProductionOrder
     {
         return DB::transaction(function () use ($order, $user): ProductionOrder {
             $order = $this->lock($order);
+            $subcontract = $order->isSubcontract();
+            $started = $subcontract && $order->status === ProductionOrderStatus::InProgress;
 
-            if (! in_array($order->status, [ProductionOrderStatus::Draft, ProductionOrderStatus::Released], true)) {
+            if (! $started && ! in_array($order->status, [ProductionOrderStatus::Draft, ProductionOrderStatus::Released], true)) {
                 throw new ManufacturingException("{$order->number} is {$order->status->label()} and cannot be cancelled.", 'order');
+            }
+
+            if ($subcontract && ($started || $this->hasSubcontractDocuments($order))) {
+                if (BigDecimal::of($order->produced_qty)->isPositive() || BigDecimal::of($order->scrapped_qty)->isPositive()) {
+                    throw new ManufacturingException("{$order->number} already received output; close it instead.", 'order');
+                }
+
+                if (($left = $this->componentsAtSubcontractorText($order)) !== '') {
+                    throw new ManufacturingException("Return or write off components still at the subcontractor before cancelling {$order->number} ({$left}).", 'order');
+                }
+            }
+
+            if ($subcontract && ! BigDecimal::of($order->external_cost)->isZero()) {
+                $this->posting->assertPostingDate(CarbonImmutable::today(), $user, InventorySetting::current());
+                $item = Item::query()->findOrFail($order->item_id);
+                $wip = $this->accounts->code($item, AccountRole::Wip);
+                $variance = VarianceAccounts::code(VarianceAccounts::PRODUCTION_VARIANCE);
+                $amount = BigDecimal::of($order->external_cost);
+                $memo = "{$order->number} cancelled with no output";
+                $amount->isPositive()
+                    ? $this->journal($order, $variance, $wip, $amount, $memo)
+                    : $this->journal($order, $wip, $variance, $amount->abs(), $memo);
+
+                ProductionOrderVariance::query()->create([
+                    'company_id' => $order->company_id,
+                    'production_order_id' => $order->id,
+                    'cause' => VarianceCause::SubcontractFee,
+                    'account' => $variance,
+                    'amount' => (string) $amount->toScale(4),
+                    'detail' => 'Cancelled with no output',
+                ]);
+                $order->variance = (string) $amount->toScale(4);
             }
 
             $this->reservations->releaseAll($order);
@@ -605,8 +662,18 @@ class ProductionOrderService
 
     private function assertRunning(ProductionOrder $order, string $action): void
     {
+        $this->assertInHouse($order);
+
         if (! $order->status->isRunning()) {
             throw new ManufacturingException("{$order->number} is {$order->status->label()}; you cannot {$action} it.", 'order');
+        }
+    }
+
+    /** Subcontract orders move material only through the subcontract methods (Purchasing drives them). */
+    private function assertInHouse(ProductionOrder $order): void
+    {
+        if ($order->isSubcontract()) {
+            throw new ManufacturingException("{$order->number} is a subcontract order; it is managed from its purchase order.", 'order');
         }
     }
 
@@ -905,17 +972,28 @@ class ProductionOrderService
         }
     }
 
-    private function journal(ProductionOrder $order, string $debit, string $credit, BigDecimal $amount, string $memo, ?int $documentId = null): void
-    {
+    private function journal(
+        ProductionOrder $order,
+        string $debit,
+        string $credit,
+        BigDecimal $amount,
+        string $memo,
+        ?int $documentId = null,
+        ?CarbonImmutable $date = null,
+        ?string $sourceType = null,
+        ?int $sourceId = null,
+    ): ?InventoryJournalEntry {
         if ($amount->isZero()) {
-            return;
+            return null;
         }
 
-        InventoryJournalEntry::query()->create([
+        return InventoryJournalEntry::query()->create([
             'company_id' => $order->company_id,
             'stock_document_id' => $documentId,
             'production_order_id' => $order->id,
-            'entry_date' => CarbonImmutable::today()->toDateString(),
+            'source_type' => $sourceType,
+            'source_id' => $sourceId,
+            'entry_date' => ($date ?? CarbonImmutable::today())->toDateString(),
             'debit_account' => $debit,
             'credit_account' => $credit,
             'amount' => (string) $amount->toScale(4, RoundingMode::HalfUp),
