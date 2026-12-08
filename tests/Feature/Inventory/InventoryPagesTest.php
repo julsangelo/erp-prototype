@@ -7,6 +7,7 @@ use App\Models\ReorderRule;
 use App\Models\User;
 use Database\Factories\ItemFactory;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -223,6 +224,13 @@ class InventoryPagesTest extends TestCase
         $item = Item::factory()->create();
         $this->receive($item, '10', '3');
         $delivery = $this->deliveryDraft($item, '12');
+        DB::table('activity_log')->insert([
+            'company_id' => $delivery->company_id,
+            'event' => 'payroll.document.reviewed',
+            'subject_type' => $delivery->getMorphClass(),
+            'subject_id' => $delivery->id,
+            'description' => 'Confidential review',
+        ]);
 
         $this->actingAs($this->clerk)->get(route('inventory.documents.show', $delivery))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->component('inventory/documents/show')
