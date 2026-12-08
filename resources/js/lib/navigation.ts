@@ -5,6 +5,7 @@ import {
 import type { PurchasingNavIcon } from '@/lib/purchasing-navigation';
 import { index as activity } from '@/routes/activity';
 import { setup as hrSetup } from '@/routes/hr';
+import { index as hrWorksites } from '@/routes/hr/worksites';
 import { overview } from '@/routes/inventory';
 import { index as approvals } from '@/routes/inventory/approvals';
 import { index as counts } from '@/routes/inventory/counts';
@@ -96,6 +97,14 @@ export const navItems: NavItem[] = [
         href: () => hrSetup().url,
         icon: 'users',
         permission: 'hr.overview.view',
+    },
+    {
+        key: 'hr-organization',
+        label: 'Organization',
+        group: 'Human Resources',
+        href: () => hrWorksites().url,
+        icon: 'users',
+        permission: 'hr.organization.view',
     },
     {
         key: 'inventory-overview',

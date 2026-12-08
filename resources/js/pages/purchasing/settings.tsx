@@ -829,8 +829,15 @@ function ApprovalMatrixSection({
                                                     value={String(
                                                         department.id,
                                                     )}
+                                                    disabled={
+                                                        department.status !==
+                                                        'active'
+                                                    }
                                                 >
                                                     {department.name}
+                                                    {department.status !==
+                                                        'active' &&
+                                                        ' (inactive)'}
                                                 </SelectItem>
                                             ))}
                                         </SelectContent>

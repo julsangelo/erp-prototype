@@ -11,24 +11,29 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
-import { edit as purchasingSettings } from '@/routes/purchasing/settings';
+import { index as departments } from '@/routes/hr/departments';
+import { index as worksites } from '@/routes/hr/worksites';
 
 type Props = {
     companyName: string;
     defaults: { country: string; currency: string; timezone: string };
     activeDepartments: number;
+    activeWorksites: number;
 };
 
 export default function Setup({
     companyName,
     defaults,
     activeDepartments,
+    activeWorksites,
 }: Props) {
     const can = useCan();
     const steps = [
         [
             'Company and worksites',
-            'Company registered · Worksite setup pending',
+            activeWorksites === 0
+                ? 'No active worksites'
+                : `${activeWorksites} active`,
         ],
         [
             'Departments',
@@ -80,12 +85,17 @@ export default function Setup({
                                 ))}
                             </TableBody>
                         </Table>
-                        {can('purchasing.settings.manage') && (
-                            <Button asChild variant="outline" className="mt-4">
-                                <Link href={purchasingSettings()}>
-                                    Manage departments
-                                </Link>
-                            </Button>
+                        {can('hr.organization.view') && (
+                            <div className="mt-4 flex flex-wrap gap-2">
+                                <Button asChild variant="outline">
+                                    <Link href={worksites()}>Worksites</Link>
+                                </Button>
+                                <Button asChild variant="outline">
+                                    <Link href={departments()}>
+                                        Departments
+                                    </Link>
+                                </Button>
+                            </div>
                         )}
                     </CardContent>
                 </Card>
