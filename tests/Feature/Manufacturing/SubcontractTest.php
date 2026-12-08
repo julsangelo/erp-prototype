@@ -268,10 +268,89 @@ class SubcontractTest extends TestCase
 
         $sent = $this->subcontract('10');
         $this->send($sent, [[$this->rm1, '2']]);
-        $this->send($sent, [[$this->rm1, '2']], 'return');
+        $this->send($sent, [[$this->rm1, '1']], 'return');
 
         $this->expectException(ManufacturingException::class);
         $this->orders()->cancel($sent->refresh(), $this->planner);
+    }
+
+    public function test_cancel_works_after_everything_sent_was_returned(): void
+    {
+        $order = $this->subcontract('10');
+        $this->send($order, [[$this->rm1, '20'], [$this->rm2, '11']]);
+        $this->send($order, [[$this->rm1, '20'], [$this->rm2, '11']], 'return');
+        $journals = InventoryJournalEntry::query()->count();
+
+        $cancelled = $this->orders()->cancel($order->refresh(), $this->planner);
+
+        $this->assertSame(ProductionOrderStatus::Cancelled, $cancelled->status);
+        $this->assertSame(0, Reservation::query()->where('source_id', $order->id)->where('status', 'open')->count());
+        $this->assertSame($journals, InventoryJournalEntry::query()->count());
+        $this->assertSame(0, InventoryJournalEntry::query()->where('production_order_id', $order->id)->count());
+    }
+
+    public function test_cancel_moves_external_cost_out_of_wip_to_production_variance(): void
+    {
+        $order = $this->subcontract('10');
+        $this->send($order, [[$this->rm1, '20']]);
+        $this->orders()->addExternalCost($order, '50', '2110', 'supplier_invoice', 1, CarbonImmutable::today(), $this->planner, 'ext-c');
+        $this->send($order, [[$this->rm1, '20']], 'return');
+
+        $cancelled = $this->orders()->cancel($order->refresh(), $this->planner);
+
+        $this->assertSame(ProductionOrderStatus::Cancelled, $cancelled->status);
+        $this->assertSame('50.0000', $cancelled->variance);
+        $entry = InventoryJournalEntry::query()->where('production_order_id', $order->id)->where('debit_account', '5185')->sole();
+        $this->assertSame(['5185', '1160', '50.0000'], [$entry->debit_account, $entry->credit_account, $entry->amount]);
+        $entries = InventoryJournalEntry::query()->where('production_order_id', $order->id)->get();
+        $wip = $entries->where('debit_account', '1160')->sum(fn ($e) => (float) $e->amount) - $entries->where('credit_account', '1160')->sum(fn ($e) => (float) $e->amount);
+        $this->assertEquals(0, $wip);
+        $row = ProductionOrderVariance::query()->where('production_order_id', $order->id)->sole();
+        $this->assertSame([VarianceCause::SubcontractFee, '5185', '50.0000', 'Cancelled with no output'], [$row->cause, $row->account, $row->amount, $row->detail]);
+    }
+
+    public function test_cancel_is_refused_while_components_remain_at_the_subcontractor(): void
+    {
+        $order = $this->subcontract('10');
+        $this->send($order, [[$this->rm1, '20']]);
+        $this->send($order, [[$this->rm1, '5']], 'return');
+
+        try {
+            $this->orders()->cancel($order->refresh(), $this->planner);
+            $this->fail('Cancelled with components at the subcontractor.');
+        } catch (ManufacturingException $exception) {
+            $this->assertStringContainsString('RM-1', $exception->getMessage());
+            $this->assertStringContainsString('15', $exception->getMessage());
+        }
+
+        $this->assertSame(ProductionOrderStatus::InProgress, $order->refresh()->status);
+    }
+
+    public function test_cancel_is_refused_after_a_good_or_scrap_receipt(): void
+    {
+        foreach ([['5', '0'], ['0', '2']] as [$good, $scrap]) {
+            $order = $this->subcontract('10');
+            $this->send($order, [[$this->rm1, '20'], [$this->rm2, '11']]);
+            $this->receiveFg($order, $good, $scrap);
+            $this->send($order, [[$this->rm1, '10']], 'return');
+
+            try {
+                $this->orders()->cancel($order->refresh(), $this->planner);
+                $this->fail('Cancelled after a receipt.');
+            } catch (ManufacturingException $exception) {
+                $this->assertStringContainsString('already received output; close it instead', $exception->getMessage());
+            }
+        }
+    }
+
+    public function test_an_in_progress_in_house_order_still_cannot_be_cancelled(): void
+    {
+        $order = $this->order($this->fg, '1');
+        $order->status = ProductionOrderStatus::InProgress;
+        $order->save();
+
+        $this->expectException(ManufacturingException::class);
+        $this->orders()->cancel($order, $this->planner);
     }
 
     // ------------------------------------------------------------------ send / return / write off
