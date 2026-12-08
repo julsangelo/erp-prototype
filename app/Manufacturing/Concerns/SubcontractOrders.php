@@ -139,7 +139,7 @@ trait SubcontractOrders
         }, attempts: 3);
     }
 
-    /** PO amendment: new quantity (not below produced + scrapped) and fee per unit; requirements, reservations and planned cost follow. */
+    /** PO amendment: new quantity (not below the good quantity received) and fee per unit; requirements, reservations and planned cost follow. */
     public function updateSubcontractQty(ProductionOrder $order, User $user, string $plannedQty, string $externalUnitCost): ProductionOrder
     {
         return DB::transaction(function () use ($order, $user, $plannedQty, $externalUnitCost): ProductionOrder {
@@ -148,14 +148,16 @@ trait SubcontractOrders
             $this->assertSubcontractOpen($order, 'change');
             $qty = BigDecimal::of($this->decimal($plannedQty))->toScale(4, RoundingMode::HalfUp);
             $fee = BigDecimal::of($this->decimal($externalUnitCost));
-            $received = BigDecimal::of($order->produced_qty)->plus($order->scrapped_qty);
+            // The floor is the good quantity received: scrap the subcontractor lost is not owed again, and an order can only
+            // be completed (and closed) once produced ≥ planned, so a PO short-closed after scrap must be able to drop to it.
+            $received = BigDecimal::of($order->produced_qty);
 
             if ($qty->isNegativeOrZero()) {
                 throw new ManufacturingException('Enter a quantity greater than zero.', 'planned_qty');
             }
 
             if ($qty->isLessThan($received)) {
-                throw new ManufacturingException("{$order->number} already received {$this->plain($received)} (good and scrap); the quantity cannot go below that.", 'planned_qty');
+                throw new ManufacturingException("{$order->number} already received {$this->plain($received)} good; the quantity cannot go below that.", 'planned_qty');
             }
 
             if ($fee->isNegative()) {
