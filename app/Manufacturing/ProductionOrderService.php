@@ -13,6 +13,7 @@ use App\Inventory\Enums\RecordStatus;
 use App\Inventory\LotTraceService;
 use App\Inventory\PostingService;
 use App\Inventory\UomConverter;
+use App\Inventory\Valuation\VarianceAccounts;
 use App\Manufacturing\Concerns\SubcontractOrders;
 use App\Manufacturing\Enums\Consumption;
 use App\Manufacturing\Enums\ProductionOrderStatus;
@@ -584,18 +585,55 @@ class ProductionOrderService
         }, attempts: 3);
     }
 
-    /** Cancel a draft or released order that has no stock moves yet; reservations and child orders are released. */
+    /**
+     * Cancel a draft or released order that has no stock moves yet; reservations and child orders are released.
+     *
+     * A subcontract order that was started (components sent) can also be cancelled when nothing was received
+     * (produced and scrapped are 0) and nothing is left at the subcontractor (all returned or written off). Fees
+     * added while it was open sit in WIP; they move to production variance (Dr 5185 / Cr WIP, reversed when negative)
+     * with a SubcontractFee variance row.
+     */
     public function cancel(ProductionOrder $order, User $user): ProductionOrder
     {
         return DB::transaction(function () use ($order, $user): ProductionOrder {
             $order = $this->lock($order);
+            $subcontract = $order->isSubcontract();
+            $started = $subcontract && $order->status === ProductionOrderStatus::InProgress;
 
-            if (! in_array($order->status, [ProductionOrderStatus::Draft, ProductionOrderStatus::Released], true)) {
+            if (! $started && ! in_array($order->status, [ProductionOrderStatus::Draft, ProductionOrderStatus::Released], true)) {
                 throw new ManufacturingException("{$order->number} is {$order->status->label()} and cannot be cancelled.", 'order');
             }
 
-            if ($order->isSubcontract() && $this->hasSubcontractDocuments($order)) {
-                throw new ManufacturingException("Components of {$order->number} were already sent or received; it cannot be cancelled.", 'order');
+            if ($subcontract && ($started || $this->hasSubcontractDocuments($order))) {
+                if (BigDecimal::of($order->produced_qty)->isPositive() || BigDecimal::of($order->scrapped_qty)->isPositive()) {
+                    throw new ManufacturingException("{$order->number} already received output; close it instead.", 'order');
+                }
+
+                if (($left = $this->componentsAtSubcontractorText($order)) !== '') {
+                    throw new ManufacturingException("Return or write off components still at the subcontractor before cancelling {$order->number} ({$left}).", 'order');
+                }
+            }
+
+            if ($subcontract && ! BigDecimal::of($order->external_cost)->isZero()) {
+                $this->posting->assertPostingDate(CarbonImmutable::today(), $user, InventorySetting::current());
+                $item = Item::query()->findOrFail($order->item_id);
+                $wip = $this->accounts->code($item, AccountRole::Wip);
+                $variance = VarianceAccounts::code(VarianceAccounts::PRODUCTION_VARIANCE);
+                $amount = BigDecimal::of($order->external_cost);
+                $memo = "{$order->number} cancelled with no output";
+                $amount->isPositive()
+                    ? $this->journal($order, $variance, $wip, $amount, $memo)
+                    : $this->journal($order, $wip, $variance, $amount->abs(), $memo);
+
+                ProductionOrderVariance::query()->create([
+                    'company_id' => $order->company_id,
+                    'production_order_id' => $order->id,
+                    'cause' => VarianceCause::SubcontractFee,
+                    'account' => $variance,
+                    'amount' => (string) $amount->toScale(4),
+                    'detail' => 'Cancelled with no output',
+                ]);
+                $order->variance = (string) $amount->toScale(4);
             }
 
             $this->reservations->releaseAll($order);
