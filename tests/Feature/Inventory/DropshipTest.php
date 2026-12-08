@@ -24,27 +24,20 @@ use App\Models\PostingRequest;
 use App\Models\StockBalance;
 use App\Models\StockDocument;
 use App\Models\StockMove;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\Concerns\PurchaseOrderLinkColumn;
 use Tests\TestCase;
 
 class DropshipTest extends TestCase
 {
-    use InventoryTestHelpers, LazilyRefreshDatabase;
+    use InventoryTestHelpers, LazilyRefreshDatabase, PurchaseOrderLinkColumn;
 
     protected function setUp(): void
     {
         parent::setUp();
-
-        // stock_document_lines.purchase_order_line_id belongs to Purchasing; added the way its migration does.
-        if (! Schema::hasColumn('stock_document_lines', 'purchase_order_line_id')) {
-            Schema::table('stock_document_lines', function (Blueprint $table): void {
-                $table->unsignedBigInteger('purchase_order_line_id')->nullable();
-            });
-        }
+        $this->ensurePurchaseOrderLinkColumn();
 
         $this->setUpInventory();
         $this->withoutVite();
