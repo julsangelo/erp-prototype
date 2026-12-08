@@ -52,6 +52,7 @@ class SavePurchaseOrderRequest extends FormRequest
             'lines.*.description' => ['nullable', 'string', 'max:255'],
             'lines.*.expense_account' => ['nullable', 'string', 'max:100'],
             'lines.*.asset_class' => ['nullable', 'string', 'max:100'],
+            'lines.*.bom_id' => ['nullable', 'integer'],
             'lines.*.deliver_to_location_id' => ['nullable', 'integer'],
             'lines.*.qty' => ['required', 'numeric', 'gt:0', 'max:99999999999999', 'decimal:0,4'],
             'lines.*.uom_id' => ['nullable', 'integer'],

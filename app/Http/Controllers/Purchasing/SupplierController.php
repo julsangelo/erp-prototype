@@ -40,7 +40,7 @@ class SupplierController extends Controller
         'code', 'name', 'trade_name', 'tin', 'vat_status', 'address', 'city', 'contact_person', 'email', 'phone',
         'default_ewt_atc', 'default_ewt_rate', 'service_ewt_atc', 'service_ewt_rate', 'payment_terms_days',
         'currency', 'match_mode', 'qty_tolerance_pct', 'price_tolerance_pct', 'price_tolerance_amount',
-        'default_line_type', 'is_preferred', 'notes', 'status',
+        'default_line_type', 'is_preferred', 'is_subcontractor', 'notes', 'status',
     ];
 
     public function index(Request $request): Response|RedirectResponse
@@ -293,6 +293,7 @@ class SupplierController extends Controller
             'match_mode_label' => $supplier->match_mode->shortLabel(),
             'default_line_type_label' => $supplier->default_line_type->label(),
             'is_preferred' => $supplier->is_preferred,
+            'is_subcontractor' => $supplier->is_subcontractor,
             'status' => $supplier->status->value,
             'status_label' => $supplier->status->label(),
         ];
@@ -324,6 +325,7 @@ class SupplierController extends Controller
             'price_tolerance_amount' => Decimal::trim($supplier->price_tolerance_amount),
             'default_line_type' => $supplier->default_line_type->value,
             'is_preferred' => $supplier->is_preferred,
+            'is_subcontractor' => $supplier->is_subcontractor,
             'notes' => $supplier->notes,
         ];
     }
@@ -344,7 +346,7 @@ class SupplierController extends Controller
         return [
             'vatStatuses' => array_map(fn (VatStatus $status): array => ['value' => $status->value, 'label' => $status->label()], VatStatus::cases()),
             'matchModes' => array_map(fn (MatchMode $mode): array => ['value' => $mode->value, 'label' => $mode->label()], MatchMode::cases()),
-            'lineTypes' => array_map(fn (LineType $type): array => ['value' => $type->value, 'label' => $type->label()], LineType::cases()),
+            'lineTypes' => array_map(fn (LineType $type): array => ['value' => $type->value, 'label' => $type->label()], array_filter(LineType::cases(), fn (LineType $type): bool => $type !== LineType::Subcontract)),
             'ewtCodes' => array_map(fn (array $code): array => [...$code, 'rate' => (string) Decimal::trim($code['rate'])], EwtCode::all()),
         ];
     }

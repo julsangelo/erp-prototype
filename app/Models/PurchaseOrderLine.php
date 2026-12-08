@@ -22,6 +22,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $description
  * @property string|null $expense_account
  * @property string|null $asset_class
+ * @property int|null $bom_id
+ * @property int|null $production_order_id
+ * @property string $scrap_qty
  * @property int|null $deliver_to_location_id
  * @property string $qty_ordered
  * @property string $qty_received
@@ -45,9 +48,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Uom|null $uom
  * @property-read Location|null $deliverTo
  * @property-read PurchaseRequestLine|null $requestLine
+ * @property-read Bom|null $bom
  */
 #[Fillable([
-    'line_no', 'line_type', 'item_id', 'description', 'expense_account', 'asset_class', 'deliver_to_location_id',
+    'line_no', 'line_type', 'item_id', 'description', 'expense_account', 'asset_class', 'bom_id', 'deliver_to_location_id',
     'qty_ordered', 'uom_id', 'uom_label', 'unit_price', 'amount', 'vat_type', 'vat_amount', 'ewt_atc',
     'ewt_rate', 'ewt_amount', 'expected_date',
 ])]
@@ -58,6 +62,7 @@ class PurchaseOrderLine extends Model
         'qty_invoiced' => '0',
         'qty_returned' => '0',
         'qty_returned_credit' => '0',
+        'scrap_qty' => '0',
     ];
 
     /**
@@ -93,6 +98,12 @@ class PurchaseOrderLine extends Model
     public function deliverTo(): BelongsTo
     {
         return $this->belongsTo(Location::class, 'deliver_to_location_id');
+    }
+
+    /** @return BelongsTo<Bom, $this> */
+    public function bom(): BelongsTo
+    {
+        return $this->belongsTo(Bom::class);
     }
 
     /** @return BelongsTo<PurchaseRequestLine, $this> */
@@ -141,6 +152,9 @@ class PurchaseOrderLine extends Model
             'line_no' => 'integer',
             'line_type' => LineType::class,
             'item_id' => 'integer',
+            'bom_id' => 'integer',
+            'production_order_id' => 'integer',
+            'scrap_qty' => 'decimal:4',
             'deliver_to_location_id' => 'integer',
             'qty_ordered' => 'decimal:4',
             'qty_received' => 'decimal:4',

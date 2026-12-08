@@ -8,7 +8,10 @@ use App\Inventory\Enums\LocationType;
 use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\Exceptions\UomConversionException;
 use App\Inventory\UomConverter;
+use App\Manufacturing\BomService;
+use App\Manufacturing\Enums\BomStatus;
 use App\Models\ApprovalStep;
+use App\Models\Bom;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\Item;
@@ -48,10 +51,10 @@ use Illuminate\Validation\ValidationException;
  *
  * Payload (create, update, amend):
  * {supplier_id, order_date, expected_date?, department_id?, ship_to_location_id?, currency?, fx_rate?,
- *  payment_terms_days?, notes?, lines: [{id?, request_line_id?, line_type, item_id?, description?, expense_account?, asset_class?,
+ *  payment_terms_days?, notes?, lines: [{id?, request_line_id?, line_type, item_id?, description?, expense_account?, asset_class?, bom_id?,
  *  deliver_to_location_id?, qty, uom_id?, uom_label?, unit_price, vat_type?, ewt_atc?, expected_date?}]}
  *
- * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, agreement_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
+ * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, agreement_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, bom_id: int|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
  * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null, is_dropship?: bool, dropship_customer_name?: string|null, dropship_contact?: string|null, dropship_phone?: string|null, dropship_address?: string|null, dropship_customer_ref?: string|null}
  * @phpstan-type Totals array{subtotal: string, vatable_amount: string, zero_rated_amount: string, exempt_amount: string, vat_amount: string, total: string, ewt_amount: string, net_payable: string}
  * @phpstan-type Snapshot array{header: Header, lines: list<LineSnapshot>, totals: Totals}
@@ -405,6 +408,7 @@ class PurchaseOrderService
                 'description' => $line->description,
                 'expense_account' => $line->expense_account,
                 'asset_class' => $line->asset_class,
+                'bom_id' => $line->bom_id,
                 'deliver_to_location_id' => $line->deliver_to_location_id,
                 'qty_ordered' => $line->qty_ordered,
                 'uom_id' => $line->uom_id,
@@ -587,6 +591,7 @@ class PurchaseOrderService
                 'description' => $values['description'],
                 'expense_account' => $values['expense_account'],
                 'asset_class' => $values['asset_class'],
+                'bom_id' => $values['bom_id'] ?? null,
                 'deliver_to_location_id' => $values['deliver_to_location_id'],
                 'qty_ordered' => $values['qty_ordered'],
                 'uom_id' => $values['uom_id'],
@@ -863,6 +868,18 @@ class PurchaseOrderService
             }
         }
 
+        if (! $settings->enabled(PurchasingFeature::Subcontracting)) {
+            $live = $order->lines()->get()->keyBy('id');
+
+            foreach ($snapshot['lines'] as $position => $line) {
+                $existing = $line['id'] === null ? null : $live->get($line['id']);
+
+                if ($line['line_type'] === LineType::Subcontract->value && $existing?->line_type !== LineType::Subcontract) {
+                    throw new DocumentStateException('Line '.($position + 1).' adds a subcontract line, but subcontracting is switched off in Purchasing settings. Reject this amendment and raise a new one.');
+                }
+            }
+        }
+
         if (! $settings->enabled(PurchasingFeature::MultiCurrency)) {
             $snapshot['header']['currency'] = 'PHP';
             $snapshot['header']['fx_rate'] = '1';
@@ -934,6 +951,12 @@ class PurchaseOrderService
         } elseif ($type === LineType::Stock && ! $settings->enabled(PurchasingFeature::StockLines) && $live?->line_type !== LineType::Stock) {
             // Switching stock lines off stops new stock lines; lines that already are stock keep their type.
             $errors["{$key}.line_type"] = 'Stock lines are switched off in Purchasing settings. Use non-stock, service or asset.';
+        } elseif ($type === LineType::Subcontract && $live?->line_type !== LineType::Subcontract) {
+            if (! $settings->enabled(PurchasingFeature::Subcontracting)) {
+                $errors["{$key}.line_type"] = 'Subcontracting is switched off in Purchasing settings.';
+            } elseif (! $supplier->is_subcontractor) {
+                $errors["{$key}.line_type"] = 'Subcontract lines need a supplier flagged as a subcontractor.';
+            }
         }
 
         $requestLineId = $live !== null ? $live->request_line_id : $this->intOrNull($raw['request_line_id'] ?? null);
@@ -981,7 +1004,11 @@ class PurchaseOrderService
             $errors["{$key}.item_id"] = 'Stock lines need an item.';
         } elseif ($type === LineType::Stock && $item->type !== ItemType::Stockable) {
             $errors["{$key}.item_id"] = 'Only stockable items can be bought on a stock line. Use a non-stock line.';
+        } elseif ($type === LineType::Subcontract && ($item === null || $item->type !== ItemType::Stockable)) {
+            $errors["{$key}.item_id"] = 'Subcontract lines need the finished item, which must be stockable.';
         }
+
+        $bomId = $type === LineType::Subcontract ? $this->subcontractBom($raw, $item, $live, $key, $errors) : null;
 
         if ($item !== null) {
             $uomId ??= $item->base_uom_id;
@@ -1034,7 +1061,7 @@ class PurchaseOrderService
         if (array_key_exists('ewt_atc', $raw)) {
             $atc = $this->stringOrNull($raw['ewt_atc'], 10);
         } else {
-            $atc = $type === LineType::Service ? $supplier->service_ewt_atc : $supplier->default_ewt_atc;
+            $atc = $type === LineType::Service || $type === LineType::Subcontract ? $supplier->service_ewt_atc : $supplier->default_ewt_atc;
         }
 
         if ($atc !== null && ! EwtCode::exists($atc)) {
@@ -1066,6 +1093,7 @@ class PurchaseOrderService
             'description' => (string) $description,
             'expense_account' => $type === LineType::Stock ? null : $expenseAccount,
             'asset_class' => $type === LineType::Asset ? $assetClass : null,
+            'bom_id' => $bomId,
             'deliver_to_location_id' => $deliverTo,
             'qty_ordered' => $qty === null ? '0' : (string) $qty->toScale(4, RoundingMode::HalfUp),
             'uom_id' => $uomId,
@@ -1079,6 +1107,42 @@ class PurchaseOrderService
             'ewt_amount' => '0',
             'expected_date' => $this->dateOrNull($raw['expected_date'] ?? null),
         ];
+    }
+
+    /**
+     * The BOM of a subcontract line: the one chosen, else the item's active BOM. It must be the item's and
+     * active (a line that already uses an archived version keeps it).
+     *
+     * @param  array<string, mixed>  $raw
+     * @param  array<string, string>  $errors
+     */
+    private function subcontractBom(array $raw, ?Item $item, ?PurchaseOrderLine $live, string $key, array &$errors): ?int
+    {
+        if ($item === null) {
+            return null;
+        }
+
+        $bomId = $this->intOrNull($raw['bom_id'] ?? null);
+
+        if ($bomId === null) {
+            $bomId = BomService::activeFor($item->id)?->id;
+
+            if ($bomId === null) {
+                $errors["{$key}.bom_id"] = 'This item has no active BOM. Activate one in Manufacturing first.';
+            }
+
+            return $bomId;
+        }
+
+        $bom = Bom::query()->where('company_id', Company::current()->id)->find($bomId);
+
+        if ($bom === null || $bom->item_id !== $item->id) {
+            $errors["{$key}.bom_id"] = 'Choose a BOM of the finished item.';
+        } elseif ($bom->status !== BomStatus::Active && $live?->bom_id !== $bom->id) {
+            $errors["{$key}.bom_id"] = 'Choose an active BOM.';
+        }
+
+        return $bomId;
     }
 
     private function isInternalLocation(int $id): bool

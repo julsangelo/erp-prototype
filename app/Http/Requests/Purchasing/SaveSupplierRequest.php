@@ -79,7 +79,8 @@ class SaveSupplierRequest extends FormRequest
             'qty_tolerance_pct' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:100'],
             'price_tolerance_pct' => ['nullable', 'numeric', 'decimal:0,4', 'min:0', 'max:100'],
             'price_tolerance_amount' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:999999999'],
-            'default_line_type' => ['required', Rule::enum(LineType::class)],
+            'default_line_type' => ['required', Rule::enum(LineType::class)->except(LineType::Subcontract)],
+            'is_subcontractor' => ['nullable', 'boolean'],
             'is_preferred' => ['required', 'boolean'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ];
@@ -90,6 +91,11 @@ class SaveSupplierRequest extends FormRequest
     {
         return [
             function (Validator $validator): void {
+                if ($this->boolean('is_subcontractor') && ! PurchasingSetting::current()->enabled(PurchasingFeature::Subcontracting)
+                    && ! ($this->route('supplier') instanceof Supplier && $this->route('supplier')->is_subcontractor)) {
+                    $validator->errors()->add('is_subcontractor', 'Subcontracting is switched off in Purchasing settings.');
+                }
+
                 if ($validator->errors()->has('default_line_type')) {
                     return;
                 }
@@ -126,6 +132,7 @@ class SaveSupplierRequest extends FormRequest
             'price_tolerance_pct.*' => 'Enter a tolerance between 0 and 100%, or leave it empty to use the company default.',
             'price_tolerance_amount.*' => 'Enter an amount of 0 or more, or leave it empty to use the company default.',
             'default_line_type.*' => 'Select a default line type.',
+            'is_subcontractor.*' => 'Choose whether this supplier is a subcontractor.',
             'is_preferred.*' => 'Choose whether this is a preferred supplier.',
         ];
     }
@@ -154,6 +161,12 @@ class SaveSupplierRequest extends FormRequest
             ? $currency
             : 'PHP';
         $data['is_preferred'] = $this->boolean('is_preferred');
+        // With subcontracting switched off the flag is hidden: leave whatever is stored untouched.
+        if (PurchasingSetting::current()->enabled(PurchasingFeature::Subcontracting)) {
+            $data['is_subcontractor'] = $this->boolean('is_subcontractor');
+        } else {
+            unset($data['is_subcontractor']);
+        }
 
         return $data;
     }

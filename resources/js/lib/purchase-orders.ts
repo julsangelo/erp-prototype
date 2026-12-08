@@ -30,6 +30,8 @@ export const lineTypeTones: Record<LineTypeKey, string> = {
     service:
         'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300',
     asset: 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300',
+    subcontract:
+        'border-teal-200 bg-teal-50 text-teal-700 dark:border-teal-500/30 dark:bg-teal-500/10 dark:text-teal-300',
 };
 
 const shortDate = new Intl.DateTimeFormat('en-PH', {
