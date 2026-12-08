@@ -41,6 +41,7 @@ type LineForm = {
     description: string;
     expense_account: string;
     asset_class: string;
+    bom_id: string;
     deliver_to_location_id: string;
     qty: string;
     uom_id: string;
@@ -101,7 +102,7 @@ export default function PurchaseOrderFormPage({
         const supplier = supplierById.get(supplierId);
 
         return (
-            (type === 'service'
+            (type === 'service' || type === 'subcontract'
                 ? supplier?.service_ewt_atc
                 : supplier?.default_ewt_atc) ?? ''
         );
@@ -122,6 +123,7 @@ export default function PurchaseOrderFormPage({
             description: '',
             expense_account: '',
             asset_class: '',
+            bom_id: '',
             deliver_to_location_id: '',
             qty: '',
             uom_id: '',
@@ -163,6 +165,7 @@ export default function PurchaseOrderFormPage({
                   description: line.description ?? '',
                   expense_account: line.expense_account ?? '',
                   asset_class: line.asset_class ?? '',
+                  bom_id: toId(line.bom_id ?? null),
                   deliver_to_location_id: toId(line.deliver_to_location_id),
                   qty: line.qty ?? '',
                   uom_id: toId(line.uom_id),
@@ -192,6 +195,19 @@ export default function PurchaseOrderFormPage({
     const errors = form.errors as Record<string, string | undefined>;
     const pageErrors = usePage().props.errors as Record<string, string>;
     const lineTypeOptions = options.lineTypes;
+
+    /** Subcontract is offered only for a subcontractor supplier (or a line that already is one). */
+    function lineTypeChoices(line: LineForm) {
+        const subcontractor =
+            supplierById.get(data.supplier_id)?.is_subcontractor === true;
+
+        return lineTypeOptions.filter(
+            (option) =>
+                option.value !== 'subcontract' ||
+                subcontractor ||
+                line.line_type === 'subcontract',
+        );
+    }
     const locationOptions = [
         { value: NONE, label: '—' },
         ...options.locations.map((location) => ({
@@ -306,10 +322,15 @@ export default function PurchaseOrderFormPage({
         setLine(position, {
             line_type: type,
             item_id:
-                type === 'stock' && item && !item.stockable ? '' : line.item_id,
+                (type === 'stock' || type === 'subcontract') &&
+                item &&
+                !item.stockable
+                    ? ''
+                    : line.item_id,
+            bom_id: type === 'subcontract' ? line.bom_id : '',
             ewt_atc:
                 line.id === null
-                    ? ((type === 'service'
+                    ? ((type === 'service' || type === 'subcontract'
                           ? supplier?.service_ewt_atc
                           : supplier?.default_ewt_atc) ?? '')
                     : line.ewt_atc,
@@ -352,6 +373,7 @@ export default function PurchaseOrderFormPage({
         setLine(position, {
             item_id: value === NONE ? '' : value,
             uom_id: item ? String(item.default_uom_id) : '',
+            bom_id: '',
             description:
                 item && data.lines[position].description === ''
                     ? item.name
@@ -414,6 +436,10 @@ export default function PurchaseOrderFormPage({
                 asset_class:
                     line.line_type === 'asset'
                         ? line.asset_class || null
+                        : null,
+                bom_id:
+                    line.line_type === 'subcontract' && line.bom_id
+                        ? Number(line.bom_id)
                         : null,
                 deliver_to_location_id: line.deliver_to_location_id
                     ? Number(line.deliver_to_location_id)
@@ -726,7 +752,8 @@ export default function PurchaseOrderFormPage({
                         const itemOptions = options.items
                             .filter(
                                 (option) =>
-                                    line.line_type !== 'stock' ||
+                                    (line.line_type !== 'stock' &&
+                                        line.line_type !== 'subcontract') ||
                                     option.stockable,
                             )
                             .map((option) => ({
@@ -735,6 +762,7 @@ export default function PurchaseOrderFormPage({
                             }));
                         const showItem =
                             line.line_type === 'stock' ||
+                            line.line_type === 'subcontract' ||
                             (stockLines && options.items.length > 0) ||
                             line.item_id !== '';
 
@@ -795,18 +823,24 @@ export default function PurchaseOrderFormPage({
                                             disabled={received}
                                             invalid={Boolean(err('line_type'))}
                                             options={
-                                                lineTypeOptions.some(
+                                                lineTypeChoices(line).some(
                                                     (option) =>
                                                         option.value ===
                                                         line.line_type,
                                                 )
-                                                    ? lineTypeOptions
+                                                    ? lineTypeChoices(line)
                                                     : [
                                                           {
                                                               value: line.line_type,
-                                                              label: 'Stock (switched off)',
+                                                              label:
+                                                                  line.line_type ===
+                                                                  'subcontract'
+                                                                      ? 'Subcontract (switched off)'
+                                                                      : 'Stock (switched off)',
                                                           },
-                                                          ...lineTypeOptions,
+                                                          ...lineTypeChoices(
+                                                              line,
+                                                          ),
                                                       ]
                                             }
                                             onChange={(value) =>
@@ -821,7 +855,8 @@ export default function PurchaseOrderFormPage({
                                         <Field
                                             id={id('item_id')}
                                             label={
-                                                line.line_type === 'stock'
+                                                line.line_type === 'stock' ||
+                                                line.line_type === 'subcontract'
                                                     ? 'Item'
                                                     : 'Item (optional)'
                                             }
@@ -841,7 +876,9 @@ export default function PurchaseOrderFormPage({
                                                         value: NONE,
                                                         label:
                                                             line.line_type ===
-                                                            'stock'
+                                                                'stock' ||
+                                                            line.line_type ===
+                                                                'subcontract'
                                                                 ? 'Choose an item'
                                                                 : 'No item',
                                                     },
@@ -902,6 +939,53 @@ export default function PurchaseOrderFormPage({
                                                     err('expense_account'),
                                                 )}
                                                 className={fieldStyle}
+                                            />
+                                        </Field>
+                                    )}
+                                    {line.line_type === 'subcontract' && (
+                                        <Field
+                                            id={id('bom_id')}
+                                            label="BOM"
+                                            error={err('bom_id')}
+                                            className="lg:col-span-2"
+                                        >
+                                            <SelectBox
+                                                id={id('bom_id')}
+                                                className="h-10"
+                                                value={line.bom_id || NONE}
+                                                disabled={received}
+                                                invalid={Boolean(err('bom_id'))}
+                                                options={[
+                                                    {
+                                                        value: NONE,
+                                                        label: 'Active BOM of the item',
+                                                    },
+                                                    ...(options.boms ?? [])
+                                                        .filter(
+                                                            (bom) =>
+                                                                String(
+                                                                    bom.item_id,
+                                                                ) ===
+                                                                line.item_id,
+                                                        )
+                                                        .map((bom) => ({
+                                                            value: String(
+                                                                bom.id,
+                                                            ),
+                                                            label: bom.active
+                                                                ? bom.label
+                                                                : bom.label +
+                                                                  ' (not active)',
+                                                        })),
+                                                ]}
+                                                onChange={(value) =>
+                                                    setLine(position, {
+                                                        bom_id:
+                                                            value === NONE
+                                                                ? ''
+                                                                : value,
+                                                    })
+                                                }
                                             />
                                         </Field>
                                     )}
@@ -1016,7 +1100,11 @@ export default function PurchaseOrderFormPage({
                                     </Field>
                                     <Field
                                         id={id('unit_price')}
-                                        label="Unit price"
+                                        label={
+                                            line.line_type === 'subcontract'
+                                                ? 'Fee per unit'
+                                                : 'Unit price'
+                                        }
                                         error={err('unit_price')}
                                     >
                                         <Input

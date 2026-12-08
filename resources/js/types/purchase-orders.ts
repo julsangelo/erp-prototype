@@ -17,7 +17,12 @@ export type PurchaseOrderStatus =
     | 'closed'
     | 'cancelled';
 
-export type LineTypeKey = 'stock' | 'non_stock' | 'service' | 'asset';
+export type LineTypeKey =
+    | 'stock'
+    | 'non_stock'
+    | 'service'
+    | 'asset'
+    | 'subcontract';
 
 export type Option = { value: string; label: string };
 
@@ -223,6 +228,7 @@ export type PurchaseOrderFormLine = {
     description: string | null;
     expense_account: string | null;
     asset_class: string | null;
+    bom_id?: number | null;
     deliver_to_location_id: number | null;
     qty: string | null;
     uom_id: number | null;
@@ -266,6 +272,7 @@ export type PurchaseOrderFormProps = {
             default_ewt_atc: string | null;
             service_ewt_atc: string | null;
             default_line_type: LineTypeKey;
+            is_subcontractor?: boolean;
         }[];
         items: {
             id: number;
@@ -274,6 +281,12 @@ export type PurchaseOrderFormProps = {
             stockable: boolean;
             default_uom_id: number;
             uoms: { id: number; symbol: string }[];
+        }[];
+        boms?: {
+            id: number;
+            item_id: number;
+            label: string;
+            active: boolean;
         }[];
         locations: { id: number; label: string }[];
         departments: { id: number; code: string; name: string }[];

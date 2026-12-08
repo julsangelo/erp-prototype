@@ -44,6 +44,7 @@ type SupplierValues = {
     price_tolerance_amount: string | null;
     default_line_type: string;
     is_preferred: boolean;
+    is_subcontractor?: boolean;
     notes: string | null;
 };
 
@@ -84,6 +85,7 @@ type FormData = {
     price_tolerance_amount: string;
     default_line_type: string;
     is_preferred: boolean;
+    is_subcontractor: boolean;
     notes: string;
 };
 
@@ -101,6 +103,7 @@ export default function SupplierForm({
     const { purchasing } = usePage().props;
     const multiCurrency = Boolean(purchasing?.features.multi_currency);
     const stockLines = Boolean(purchasing?.features.stock_lines);
+    const subcontracting = Boolean(purchasing?.features.subcontracting);
     const form = useForm<FormData>({
         code: supplier?.code ?? '',
         name: supplier?.name ?? '',
@@ -125,6 +128,7 @@ export default function SupplierForm({
         default_line_type:
             supplier?.default_line_type ?? (stockLines ? 'stock' : 'non_stock'),
         is_preferred: supplier?.is_preferred ?? false,
+        is_subcontractor: supplier?.is_subcontractor ?? false,
         notes: supplier?.notes ?? '',
     });
     const errors = form.errors as Record<string, string | undefined>;
@@ -319,6 +323,29 @@ export default function SupplierForm({
                             }
                         />
                     </div>
+                    {subcontracting && (
+                        <div className="grid gap-1">
+                            <div className="flex items-center justify-between gap-4 rounded-md border border-border/70 px-3 py-2.5">
+                                <Label
+                                    htmlFor="is_subcontractor"
+                                    className="font-medium"
+                                >
+                                    Subcontractor
+                                </Label>
+                                <Switch
+                                    id="is_subcontractor"
+                                    checked={form.data.is_subcontractor}
+                                    onCheckedChange={(checked) =>
+                                        set('is_subcontractor', checked)
+                                    }
+                                />
+                            </div>
+                            <FieldError
+                                id="is_subcontractor-error"
+                                message={errors.is_subcontractor}
+                            />
+                        </div>
+                    )}
                 </Section>
 
                 <Section title="Contact">

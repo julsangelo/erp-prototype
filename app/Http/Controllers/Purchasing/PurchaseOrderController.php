@@ -14,7 +14,6 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
-use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\PurchaseOrderPresenter;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseRequestConversion;
@@ -67,7 +66,6 @@ class PurchaseOrderController extends Controller
             $tabs[] = ['value' => $status->value, 'label' => $status->label(), 'count' => (int) ($counts[$status->value] ?? 0)];
         }
 
-        $stockLines = PurchasingSetting::current()->enabled(PurchasingFeature::StockLines);
         $showPrices = $this->showPrices();
 
         return Inertia::render('purchasing/orders/index', [
@@ -85,7 +83,7 @@ class PurchaseOrderController extends Controller
                 ->values()->all(),
             'lineTypes' => array_values(array_map(
                 fn (LineType $type): array => ['value' => $type->value, 'label' => $type->label()],
-                array_filter(LineType::cases(), fn (LineType $type): bool => $stockLines || $type !== LineType::Stock),
+                array_filter(LineType::cases(), fn (LineType $type): bool => in_array($type, LineType::enabledUnder(PurchasingSetting::current()), true)),
             )),
             'orders' => $orders->through(fn (PurchaseOrder $order): array => $this->listRow($order, $showPrices)),
         ]);
