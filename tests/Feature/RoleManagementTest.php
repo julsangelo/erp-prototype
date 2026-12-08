@@ -23,7 +23,7 @@ class RoleManagementTest extends TestCase
 
         $this->actingAs($admin)->get(route('roles.index'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
             ->component('roles/index')
-            ->has('roles', 6)
+            ->has('roles', 10)
             ->where('roles.2', [
                 'id' => Role::forKey('warehouse_clerk')->id,
                 'key' => 'warehouse_clerk',
@@ -31,10 +31,10 @@ class RoleManagementTest extends TestCase
                 'description' => 'Receives, issues and moves stock.',
                 'is_system' => true,
                 'users_count' => 2,
-                'permissions' => ['inventory.items.view', 'inventory.documents.create', 'inventory.documents.post', 'purchasing.requests.manage'],
+                'permissions' => ['inventory.items.view', 'inventory.documents.create', 'inventory.documents.post', 'purchasing.requests.manage', 'purchasing.requests.create', 'purchasing.requests.view'],
             ])
             ->where('roles.0.users_count', 1)
-            ->has('permissionGroups', 4)
+            ->has('permissionGroups', 5)
             ->where('permissionGroups.0.group', 'administration')
             ->where('permissionGroups.0.label', 'Administration')
             ->where('permissionGroups.3.label', 'Purchasing and accounting')
@@ -56,8 +56,8 @@ class RoleManagementTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('roles/edit')
                 ->where('role.key', 'viewer')
-                ->where('role.permissions', ['inventory.items.view', 'inventory.reports.view', 'manufacturing.view'])
-                ->has('permissionGroups', 4));
+                ->where('role.permissions', ['inventory.items.view', 'inventory.reports.view', 'manufacturing.view', 'purchasing.orders.view', 'purchasing.requests.view'])
+                ->has('permissionGroups', 5));
     }
 
     public function test_an_admin_can_update_a_role_and_the_change_is_logged(): void
@@ -89,7 +89,7 @@ class RoleManagementTest extends TestCase
             'before' => [
                 'name' => 'Warehouse Clerk',
                 'description' => 'Receives, issues and moves stock.',
-                'permissions' => ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.manage'],
+                'permissions' => ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.create', 'purchasing.requests.manage', 'purchasing.requests.view'],
             ],
             'after' => [
                 'name' => 'Stock Clerk',

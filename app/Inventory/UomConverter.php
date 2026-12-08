@@ -57,10 +57,23 @@ class UomConverter
             return BigDecimal::one();
         }
 
-        $conversion = ItemUomConversion::query()
+        return $this->factorWith($item, $uom, ItemUomConversion::query()
             ->where('item_id', $item->id)
             ->where('uom_id', $uom->id)
-            ->value('factor_to_base');
+            ->value('factor_to_base'));
+    }
+
+    /**
+     * Same as factor(), but the item's own conversion (factor_to_base, or null when it has none for this unit)
+     * is supplied by the caller, so a batch can load conversions in one query.
+     */
+    public function factorWith(Item $item, Uom $uom, mixed $conversion): BigDecimal
+    {
+        $base = $this->baseUom($item);
+
+        if ($uom->id === $base->id) {
+            return BigDecimal::one();
+        }
 
         if ($conversion !== null) {
             return BigDecimal::of((string) $conversion);

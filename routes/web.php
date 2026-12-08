@@ -199,6 +199,8 @@ Route::middleware('auth')->group(function (): void {
         Route::get('settings/inventory/opening-balances/{import}/errors', [OpeningBalanceController::class, 'errors'])->name('inventory.opening-balances.errors');
         Route::post('settings/inventory/opening-balances/{import}/post', [OpeningBalanceController::class, 'post'])->name('inventory.opening-balances.post');
     });
+
+    require __DIR__.'/purchasing.php';
 });
 
 Route::get('login', fn (): RedirectResponse => to_route('login'));

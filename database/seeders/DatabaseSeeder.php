@@ -20,6 +20,7 @@ class DatabaseSeeder extends Seeder
         $this->call(DemoUserSeeder::class);
         $this->call(InventoryDemoSeeder::class);
         app(InventoryBootstrapper::class)->ensureForCompany(Company::current());
+        $this->call(PurchasingSeeder::class);
 
         $testEmail = 'test@example.com';
 

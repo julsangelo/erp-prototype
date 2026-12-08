@@ -120,12 +120,12 @@ class UserManagementTest extends TestCase
             ->where('user.role_name', 'Viewer')
             ->missing('user.role')
             ->where('setupPending', true)
-            ->has('roles', 6)
+            ->has('roles', 10)
             ->where('roles.0', ['id' => Role::forKey('admin')->id, 'name' => 'Administrator'])
             ->missing('user.password'));
 
         $this->get(route('users.edit', $user))->assertInertia(
-            fn (AssertableInertia $page) => $page->component('users/edit')->where('user.email', $input['email'])->has('roles', 6),
+            fn (AssertableInertia $page) => $page->component('users/edit')->where('user.email', $input['email'])->has('roles', 10),
         );
         $clerkRoleId = Role::forKey('warehouse_clerk')->id;
         $this->put(route('users.update', $user), [...$input, 'name' => 'Updated Name', 'role_id' => $clerkRoleId])

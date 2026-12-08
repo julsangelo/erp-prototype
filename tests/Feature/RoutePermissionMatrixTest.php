@@ -40,6 +40,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
 
 /**
@@ -50,7 +51,7 @@ class RoutePermissionMatrixTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    /** @return array<string, array{string, string}> route name => [method, permission key] */
+    /** @return array<string, array{string, string|list<string>}> route name => [method, permission key, or a list meaning any-of] */
     public static function matrix(): array
     {
         return [
@@ -147,6 +148,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.opening-balances.show' => ['get', 'inventory.settings.manage'],
             'inventory.opening-balances.errors' => ['get', 'inventory.settings.manage'],
             'inventory.opening-balances.post' => ['post', 'inventory.settings.manage'],
+            ...PurchasingRouteFixtures::matrix(),
             'inventory.families.index' => ['get', 'inventory.items.view'],
             'inventory.families.show' => ['get', 'inventory.items.view'],
             'inventory.families.store' => ['post', 'inventory.items.manage'],
@@ -191,6 +193,14 @@ class RoutePermissionMatrixTest extends TestCase
      */
     private const array EXTRA_KEYS = [
         'inventory.opening-balances.post' => ['inventory.documents.create'],
+        'purchasing.returns.ship' => ['inventory.documents.post'],
+        'purchasing.orders.dropship.store' => ['inventory.documents.post'],
+        'purchasing.rfqs.award' => ['purchasing.orders.create'],
+        'purchasing.landed-costs.post' => ['inventory.costs.view'],
+        'purchasing.orders.subcontract.send-components' => ['inventory.documents.create'],
+        'purchasing.orders.subcontract.return-components' => ['inventory.documents.create'],
+        'purchasing.orders.subcontract.write-off' => ['inventory.adjustments.approve', 'inventory.documents.create'],
+        'purchasing.orders.subcontract.receive' => ['inventory.documents.post'],
         'accounting.journals.export-csv' => ['inventory.costs.view'],
         'accounting.journals.batches.download' => ['inventory.costs.view'],
     ];
@@ -232,12 +242,15 @@ class RoutePermissionMatrixTest extends TestCase
         foreach (self::matrix() as $name => [$method, $key]) {
             $this->assertTrue(Route::has($name), "Unknown route {$name}.");
             $this->assertContains(strtoupper($method), Route::getRoutes()->getByName($name)?->methods() ?? []);
-            $this->assertArrayHasKey($key, PermissionCatalogue::permissions());
+
+            foreach ((array) $key as $single) {
+                $this->assertArrayHasKey($single, PermissionCatalogue::permissions());
+            }
         }
     }
 
     #[DataProvider('matrix')]
-    public function test_guests_are_redirected_to_sign_in(string $method, string $key): void
+    public function test_guests_are_redirected_to_sign_in(string $method, string|array $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
 
@@ -246,21 +259,30 @@ class RoutePermissionMatrixTest extends TestCase
     }
 
     #[DataProvider('matrix')]
-    public function test_a_user_without_the_key_gets_403(string $method, string $key): void
+    public function test_a_user_without_the_key_gets_403(string $method, string|array $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
-        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [$key, ...(self::ALTERNATIVE_KEYS[$name] ?? [])]))->id]);
+        $everythingElse = User::factory()->create(['role_id' => $this->roleWith(array_diff(array_keys(PermissionCatalogue::permissions()), [...(array) $key, ...(self::ALTERNATIVE_KEYS[$name] ?? [])]))->id]);
 
         $this->actingAs($everythingElse);
         $this->send($method, $this->url($name, $everythingElse), $this->payload($name))->assertForbidden();
     }
 
     #[DataProvider('matrix')]
-    public function test_a_user_with_only_the_key_is_let_in(string $method, string $key): void
+    public function test_a_user_with_only_the_key_is_let_in(string $method, string|array $key): void
+    {
+        $name = $this->nameFor($method, $key, $this->dataName());
+
+        // A list means any-of: each key on its own must be enough.
+        foreach ((array) $key as $single) {
+            $this->assertLetIn($name, $method, $single);
+        }
+    }
+
+    private function assertLetIn(string $name, string $method, string $key): void
     {
         Notification::fake();
         $this->withoutVite();
-        $name = $this->nameFor($method, $key, $this->dataName());
         $user = User::factory()->create(['role_id' => $this->roleWith([$key, ...(self::EXTRA_KEYS[$name] ?? [])])->id]);
         $this->actingAs($user);
 
@@ -281,7 +303,7 @@ class RoutePermissionMatrixTest extends TestCase
     }
 
     #[DataProvider('matrix')]
-    public function test_setup_pending_admins_are_forbidden_everywhere(string $method, string $key): void
+    public function test_setup_pending_admins_are_forbidden_everywhere(string $method, string|array $key): void
     {
         $name = $this->nameFor($method, $key, $this->dataName());
         $pending = User::factory()->admin()->create(['setup_pending' => true]);
@@ -303,7 +325,8 @@ class RoutePermissionMatrixTest extends TestCase
         return in_array('auth', $route->gatherMiddleware(), true);
     }
 
-    private function nameFor(string $method, string $key, int|string $dataName): string
+    /** @param string|list<string> $key */
+    private function nameFor(string $method, string|array $key, int|string $dataName): string
     {
         $this->assertIsString($dataName);
         $this->assertSame($method, self::matrix()[$dataName][0]);
@@ -369,6 +392,7 @@ class RoutePermissionMatrixTest extends TestCase
         return match (true) {
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
+            str_starts_with($name, 'purchasing.') => PurchasingRouteFixtures::url($name),
             default => route($name),
         };
     }
@@ -442,7 +466,7 @@ class RoutePermissionMatrixTest extends TestCase
                 'over_receipt_tolerance_pct' => 5,
                 'retention_years' => 10,
             ],
-            default => [],
+            default => str_starts_with($name, 'purchasing.') ? PurchasingRouteFixtures::payload($name) : [],
         };
     }
 

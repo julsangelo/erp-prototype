@@ -100,20 +100,20 @@ class PermissionsTest extends TestCase
             $this->assertTrue(Gate::forUser($admin)->allows($key), "Admin is missing {$key}.");
         }
 
-        $this->assertSame(['inventory.items.view', 'inventory.reports.view', 'manufacturing.view'], $viewer->permissionKeys());
+        $this->assertSame(['inventory.items.view', 'inventory.reports.view', 'manufacturing.view', 'purchasing.orders.view', 'purchasing.requests.view'], $viewer->permissionKeys());
         $this->assertFalse(Gate::forUser($viewer)->allows('users.manage'));
     }
 
     public function test_catalogue_roles_get_the_documented_permissions(): void
     {
         $this->assertSame(
-            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post'],
+            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
             PermissionCatalogue::roles()['accountant']['permissions'],
         );
 
         $clerk = User::factory()->withRole('warehouse_clerk')->create();
         $this->assertSame(
-            ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.manage'],
+            ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.create', 'purchasing.requests.manage', 'purchasing.requests.view'],
             $clerk->permissionKeys(),
         );
     }

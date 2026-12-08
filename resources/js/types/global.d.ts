@@ -1,5 +1,6 @@
 import type { Auth } from '@/types/auth';
 import type { InventoryShared } from '@/types/inventory';
+import type { PurchasingShared } from '@/types/purchasing';
 import type { UserActionFeedback } from '@/components/user-action-notice';
 import type { NavBadgeKey } from '@/lib/navigation';
 
@@ -22,6 +23,7 @@ declare module '@inertiajs/core' {
             auth: Auth;
             features: Record<string, boolean>;
             inventory: InventoryShared | null;
+            purchasing: PurchasingShared | null;
             navBadges: Record<NavBadgeKey, number>;
             sidebarOpen: boolean;
             [key: string]: unknown;

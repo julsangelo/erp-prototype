@@ -11,6 +11,7 @@ use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Models\Company;
 use App\Models\InventorySetting;
 use App\Models\ProductionOrder;
+use App\Models\PurchasingSetting;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -55,6 +56,7 @@ class HandleInertiaRequests extends Middleware
             'auth' => fn () => $this->auth($user),
             'features' => fn () => $this->features($user),
             'inventory' => fn () => $this->inventory($user),
+            'purchasing' => fn () => $this->purchasing($user),
             'navBadges' => fn () => $this->badges($user),
         ];
     }
@@ -92,6 +94,26 @@ class HandleInertiaRequests extends Middleware
         $profile = InventorySetting::current()->business_profile;
 
         return ['profile' => $profile->value, 'profile_label' => $profile->label()];
+    }
+
+    /**
+     * Purchasing feature switches and profile of the current company; null for guests.
+     *
+     * @return array{features: array<string, bool>, profile: string, profile_label: string}|null
+     */
+    private function purchasing(?User $user): ?array
+    {
+        if ($user === null) {
+            return null;
+        }
+
+        $settings = PurchasingSetting::current();
+
+        return [
+            'features' => $settings->featureMap(),
+            'profile' => $settings->business_profile->value,
+            'profile_label' => $settings->business_profile->label(),
+        ];
     }
 
     /**
