@@ -49,6 +49,7 @@ return [
         '1150' => 'Inventory – Raw materials',
         '1160' => 'Work in process',
         '2110' => 'Goods received not invoiced',
+        '2115' => 'Drop-ship clearing',
         '2120' => 'Accrued freight',
         '3900' => 'Opening balance equity',
         '5100' => 'Cost of goods sold',

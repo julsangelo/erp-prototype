@@ -49,12 +49,13 @@ class LineRules
 
         $problems = [];
         $inbound = ! $from->holdsStock() && $to->holdsStock();
+        $dropship = $type === DocumentType::Dropship;
 
         if ($item->isLotTracked()) {
             if ($this->entersFromOutside($from)) {
                 if ($line->lot_no === null || trim($line->lot_no) === '') {
                     $problems['lot_no'] = "Enter a lot number for {$item->sku}.";
-                } elseif ($item->has_expiry && $line->expiry_date === null && ! $this->lotHasExpiry($line)) {
+                } elseif (! $dropship && $item->has_expiry && $line->expiry_date === null && ! $this->lotHasExpiry($line)) {
                     $problems['expiry_date'] = "Enter the expiry date of lot {$line->lot_no} ({$item->sku}).";
                 }
             } elseif ($line->lot_id === null || $line->lot?->item_id !== $item->id) {
@@ -62,7 +63,8 @@ class LineRules
             }
         }
 
-        if ($item->isSerialTracked()) {
+        // Drop-ship lines only record the serial number given (the item never enters our stock).
+        if ($item->isSerialTracked() && ! $dropship) {
             if (BigDecimal::of($line->qty_base)->compareTo(1) !== 0) {
                 $problems['qty'] = "Enter one line per serial number of {$item->sku} (quantity 1).";
             } elseif ($line->serial_no === null || trim($line->serial_no) === '') {
@@ -72,6 +74,12 @@ class LineRules
 
         if ($inbound && $type->takesUnitCost() && ! $type->unitCostIsOptional() && $line->unit_cost === null) {
             $problems['unit_cost'] = "Enter the unit cost of {$item->sku}.";
+        }
+
+        if ($dropship && $line->unit_cost === null) {
+            $problems['unit_cost'] = "Enter the unit cost of {$item->sku}.";
+        } elseif ($dropship && BigDecimal::of($line->unit_cost)->isNegative()) {
+            $problems['unit_cost'] = 'The unit cost cannot be negative.';
         }
 
         return $problems;

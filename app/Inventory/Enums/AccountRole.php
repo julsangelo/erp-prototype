@@ -17,6 +17,8 @@ enum AccountRole: string
     case WriteDown = 'write_down';
     case Freight = 'freight';
     case Ppv = 'ppv';
+    /** Drop-ship deliveries: goods the supplier delivered straight to our customer, not yet billed to the customer. */
+    case DropshipClearing = 'dropship_clearing';
 
     /** Column on item_categories that overrides this role, if any. */
     public function categoryColumn(): ?string
@@ -45,6 +47,7 @@ enum AccountRole: string
             self::WriteDown => '5195',
             self::Freight => '2120',
             self::Ppv => '5180',
+            self::DropshipClearing => '2115',
         };
     }
 

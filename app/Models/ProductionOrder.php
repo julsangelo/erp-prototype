@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Manufacturing\Enums\ProductionOrderStatus;
+use App\Manufacturing\Enums\ProductionOrderType;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -13,6 +14,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $id
  * @property int $company_id
  * @property string $number
+ * @property ProductionOrderType $order_type
+ * @property int|null $purchase_order_line_id Purchasing PO line of a subcontract order (no foreign key)
+ * @property int|null $consume_location_id subcontractor location the components are sent to (subcontract orders)
  * @property int|null $parent_id
  * @property int $item_id
  * @property int $bom_id
@@ -31,6 +35,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $material_cost
  * @property string $labour_cost
  * @property string $overhead_cost
+ * @property string $external_cost subcontract fees charged to the order while open
  * @property string $output_value
  * @property string $abnormal_scrap_value
  * @property string $variance
@@ -45,6 +50,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read ProductionOrder|null $parent
  * @property-read Location|null $sourceLocation
  * @property-read Location|null $outputLocation
+ * @property-read Location|null $consumeLocation
  * @property-read User|null $creator
  * @property-read Collection<int, ProductionOrder> $children
  * @property-read Collection<int, ProductionOrderMaterial> $materials
@@ -56,7 +62,12 @@ class ProductionOrder extends Model
 {
     protected $guarded = ['id'];
 
-    protected $attributes = ['status' => 'draft'];
+    protected $attributes = ['status' => 'draft', 'order_type' => 'in_house'];
+
+    public function isSubcontract(): bool
+    {
+        return $this->order_type === ProductionOrderType::Subcontract;
+    }
 
     /** @return BelongsTo<Item, $this> */
     public function item(): BelongsTo
@@ -100,6 +111,12 @@ class ProductionOrder extends Model
         return $this->belongsTo(Location::class, 'output_location_id');
     }
 
+    /** @return BelongsTo<Location, $this> */
+    public function consumeLocation(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'consume_location_id');
+    }
+
     /** @return BelongsTo<User, $this> */
     public function creator(): BelongsTo
     {
@@ -135,6 +152,9 @@ class ProductionOrder extends Model
     {
         return [
             'company_id' => 'integer',
+            'order_type' => ProductionOrderType::class,
+            'purchase_order_line_id' => 'integer',
+            'consume_location_id' => 'integer',
             'parent_id' => 'integer',
             'item_id' => 'integer',
             'bom_id' => 'integer',
@@ -153,6 +173,7 @@ class ProductionOrder extends Model
             'material_cost' => 'decimal:4',
             'labour_cost' => 'decimal:4',
             'overhead_cost' => 'decimal:4',
+            'external_cost' => 'decimal:4',
             'output_value' => 'decimal:4',
             'abnormal_scrap_value' => 'decimal:4',
             'variance' => 'decimal:4',

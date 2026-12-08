@@ -22,6 +22,7 @@ use InvalidArgumentException;
  * @property int $id
  * @property int $company_id
  * @property int|null $warehouse_id
+ * @property int|null $supplier_id Purchasing supplier of a subcontractor location (no foreign key)
  * @property int|null $parent_id
  * @property string $code
  * @property string $name
@@ -38,7 +39,7 @@ use InvalidArgumentException;
  * @property-read Location|null $parent
  * @property-read Collection<int, Location> $children
  */
-#[Fillable(['company_id', 'warehouse_id', 'parent_id', 'code', 'name', 'type', 'is_bin', 'is_quarantine', 'is_system', 'status'])]
+#[Fillable(['company_id', 'warehouse_id', 'supplier_id', 'parent_id', 'code', 'name', 'type', 'is_bin', 'is_quarantine', 'is_system', 'status'])]
 class Location extends Model
 {
     /** @use HasFactory<LocationFactory> */
@@ -66,10 +67,16 @@ class Location extends Model
         return $location;
     }
 
-    /** Internal and transit locations hold owned stock. */
+    /** Internal, transit and subcontractor locations hold owned stock. */
     public function holdsStock(): bool
     {
         return $this->type->holdsStock();
+    }
+
+    /** Stock we own held at a subcontractor: valued and counted, never available or pickable. */
+    public function isSubcontractor(): bool
+    {
+        return $this->type === LocationType::Subcontractor;
     }
 
     public function isInternal(): bool
@@ -106,6 +113,7 @@ class Location extends Model
         return [
             'company_id' => 'integer',
             'warehouse_id' => 'integer',
+            'supplier_id' => 'integer',
             'parent_id' => 'integer',
             'type' => LocationType::class,
             'is_bin' => 'boolean',

@@ -11,7 +11,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * Read-side stock figures. Available = on hand − reserved − held (lot not released, or a quarantine location).
+ * Read-side stock figures. Available = on hand − reserved − held (lot not released, a quarantine location, or stock
+ * at a subcontractor: owned and valued, but never available).
  */
 class StockFigures
 {
@@ -24,7 +25,7 @@ class StockFigures
     {
         return StockBalance::query()
             ->where('qty_on_hand', '!=', 0)
-            ->whereHas('location', fn (Builder $query) => $query->whereIn('type', [LocationType::Internal, LocationType::Transit]));
+            ->whereHas('location', fn (Builder $query) => $query->whereIn('type', LocationType::holdingValues()));
     }
 
     /**
@@ -82,13 +83,17 @@ class StockFigures
 
     public function isHeld(StockBalance $balance): bool
     {
-        return ($balance->location !== null && $balance->location->is_quarantine)
+        return ($balance->location !== null && ($balance->location->is_quarantine || $balance->location->isSubcontractor()))
             || ($balance->lot !== null && $balance->lot->qc_status !== LotStatus::Released);
     }
 
-    /** Status key of one balance: available, quarantine, blocked, rejected or expired. */
+    /** Status key of one balance: at_subcontractor, available, quarantine, blocked, rejected or expired. */
     public function status(StockBalance $balance): string
     {
+        if ($balance->location !== null && $balance->location->isSubcontractor()) {
+            return 'at_subcontractor';
+        }
+
         if ($balance->lot !== null && $balance->lot->qc_status !== LotStatus::Released) {
             return $balance->lot->qc_status->value;
         }

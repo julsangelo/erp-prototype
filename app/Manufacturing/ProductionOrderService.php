@@ -12,6 +12,8 @@ use App\Inventory\Enums\LotStatus;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\LotTraceService;
 use App\Inventory\PostingService;
+use App\Inventory\UomConverter;
+use App\Manufacturing\Concerns\SubcontractOrders;
 use App\Manufacturing\Enums\Consumption;
 use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Manufacturing\Enums\ReservationStatus;
@@ -45,9 +47,14 @@ use Illuminate\Support\Str;
  * Production order lifecycle: draft → released (BOM snapshot, materials, reservations, child orders)
  * → in progress (first issue) → completed (output ≥ planned) → closed (labour/overhead applied, variance posted).
  * Every stock change goes through PostingService documents whose source is the order.
+ *
+ * Subcontract orders (order_type subcontract, Purchasing drives them) use the methods of SubcontractOrders instead
+ * of release / issue / output / return / hours; cancel and close are shared.
  */
 class ProductionOrderService
 {
+    use SubcontractOrders;
+
     /** Default accounts for journals that have no stock move (company settings may override by key). */
     public const array ACCOUNTS = [
         'applied_labour' => '5300',
@@ -63,6 +70,7 @@ class ProductionOrderService
         private readonly AccountResolver $accounts,
         private readonly LotTraceService $trace,
         private readonly ProductionVarianceCalculator $variances,
+        private readonly UomConverter $converter,
     ) {}
 
     /**
@@ -117,6 +125,7 @@ class ProductionOrderService
     {
         return DB::transaction(function () use ($order, $user): ProductionOrder {
             $order = $this->lock($order);
+            $this->assertInHouse($order);
 
             if ($order->status !== ProductionOrderStatus::Draft) {
                 throw new ManufacturingException("{$order->number} is {$order->status->label()}; only a draft can be released.", 'order');
@@ -519,7 +528,12 @@ class ProductionOrderService
             $units = BigDecimal::of($order->produced_qty)->plus($order->scrapped_qty);
             $open = [];
 
-            foreach ($order->materials()->with('item.baseUom')->get() as $material) {
+            if ($order->isSubcontract() && ($left = $this->componentsAtSubcontractorText($order)) !== '') {
+                throw new ManufacturingException("Return or write off components still at the subcontractor before closing ({$left}).", 'order');
+            }
+
+            // Subcontract receipts consume exactly what the subcontractor used: nothing is left to return to stock.
+            foreach ($order->isSubcontract() ? [] : $order->materials()->with('item.baseUom')->get() as $material) {
                 if ($material->consumption !== Consumption::Manual || $material->item === null) {
                     continue;
                 }
@@ -549,7 +563,8 @@ class ProductionOrderService
 
             $this->totalApplied($order);
             $this->refreshMaterialCost($order);
-            $actual = BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost);
+            // Subcontract fees actually charged (receipts + price differences while open) are part of the actual cost.
+            $actual = BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost)->plus($order->external_cost);
             $variance = $actual->minus($order->output_value)->minus($order->abnormal_scrap_value)->toScale(4, RoundingMode::HalfUp);
             $item = Item::query()->findOrFail($order->item_id);
             $this->postVariances($order, $item, $variance);
@@ -579,6 +594,10 @@ class ProductionOrderService
                 throw new ManufacturingException("{$order->number} is {$order->status->label()} and cannot be cancelled.", 'order');
             }
 
+            if ($order->isSubcontract() && $this->hasSubcontractDocuments($order)) {
+                throw new ManufacturingException("Components of {$order->number} were already sent or received; it cannot be cancelled.", 'order');
+            }
+
             $this->reservations->releaseAll($order);
             $this->syncReserved($order);
 
@@ -605,8 +624,18 @@ class ProductionOrderService
 
     private function assertRunning(ProductionOrder $order, string $action): void
     {
+        $this->assertInHouse($order);
+
         if (! $order->status->isRunning()) {
             throw new ManufacturingException("{$order->number} is {$order->status->label()}; you cannot {$action} it.", 'order');
+        }
+    }
+
+    /** Subcontract orders move material only through the subcontract methods (Purchasing drives them). */
+    private function assertInHouse(ProductionOrder $order): void
+    {
+        if ($order->isSubcontract()) {
+            throw new ManufacturingException("{$order->number} is a subcontract order; it is managed from its purchase order.", 'order');
         }
     }
 
@@ -905,17 +934,28 @@ class ProductionOrderService
         }
     }
 
-    private function journal(ProductionOrder $order, string $debit, string $credit, BigDecimal $amount, string $memo, ?int $documentId = null): void
-    {
+    private function journal(
+        ProductionOrder $order,
+        string $debit,
+        string $credit,
+        BigDecimal $amount,
+        string $memo,
+        ?int $documentId = null,
+        ?CarbonImmutable $date = null,
+        ?string $sourceType = null,
+        ?int $sourceId = null,
+    ): ?InventoryJournalEntry {
         if ($amount->isZero()) {
-            return;
+            return null;
         }
 
-        InventoryJournalEntry::query()->create([
+        return InventoryJournalEntry::query()->create([
             'company_id' => $order->company_id,
             'stock_document_id' => $documentId,
             'production_order_id' => $order->id,
-            'entry_date' => CarbonImmutable::today()->toDateString(),
+            'source_type' => $sourceType,
+            'source_id' => $sourceId,
+            'entry_date' => ($date ?? CarbonImmutable::today())->toDateString(),
             'debit_account' => $debit,
             'credit_account' => $credit,
             'amount' => (string) $amount->toScale(4, RoundingMode::HalfUp),

@@ -22,6 +22,7 @@ use Brick\Math\RoundingMode;
  * - yield / scrap (5182): normal scrap qty × the item's standard cost (abnormal scrap is already expensed);
  * - labour efficiency (5183): applied labour − standard hours × cost per hour, per operation;
  * - overhead (5184): applied overhead − standard hours × overhead per hour, per operation;
+ * - subcontract fee (5185, subcontract orders): fees charged − planned fee per unit × good output;
  * - the residual (price differences, rounding, roll-up vs standard) goes to material usage.
  * Other output: one production variance row (5185).
  *
@@ -55,7 +56,8 @@ class ProductionVarianceCalculator
         [$usage, $usageDetail] = $this->materialUsage($order, $units);
         $yield = $normalScrap->multipliedBy($standard)->toScale(4, RoundingMode::HalfUp);
         [$labour, $overhead, $labourDetail, $overheadDetail] = $this->operations($order, $units);
-        $residual = $total->minus($usage)->minus($yield)->minus($labour)->minus($overhead);
+        [$fee, $feeDetail] = $this->subcontractFee($order, $good);
+        $residual = $total->minus($usage)->minus($yield)->minus($labour)->minus($overhead)->minus($fee);
         $precision = $item->baseUom->rounding_precision ?? 4;
         $uom = $item->baseUom->symbol ?? '';
 
@@ -64,6 +66,7 @@ class ProductionVarianceCalculator
             $this->row(VarianceCause::YieldScrap, $yield, $normalScrap->isZero() ? null : $this->plain($normalScrap, $precision)." {$uom} scrapped vs 0 allowed"),
             $this->row(VarianceCause::LabourEfficiency, $labour, $labourDetail),
             $this->row(VarianceCause::Overhead, $overhead, $overheadDetail),
+            $this->row(VarianceCause::SubcontractFee, $fee, $feeDetail),
         ];
 
         return array_values(array_filter($rows, fn (array $row): bool => ! $row['amount']->isZero()));
@@ -115,6 +118,20 @@ class ProductionVarianceCalculator
         return $consumed->isPositive()
             ? $value->dividedBy($consumed, 6, RoundingMode::HalfUp)
             : BigDecimal::of($component->average_cost);
+    }
+
+    /** @return array{0: BigDecimal, 1: string|null} fee charged − planned fee per unit × good output (subcontract orders) */
+    private function subcontractFee(ProductionOrder $order, BigDecimal $good): array
+    {
+        if (! $order->isSubcontract()) {
+            return [BigDecimal::zero(), null];
+        }
+
+        $perUnit = BigDecimal::of((string) (($order->bom_snapshot ?? [])['external_unit_cost'] ?? '0'));
+        $planned = $perUnit->multipliedBy($good)->toScale(4, RoundingMode::HalfUp);
+        $charged = BigDecimal::of($order->external_cost)->toScale(4, RoundingMode::HalfUp);
+
+        return [$charged->minus($planned), 'Fee charged '.$this->plain($charged, 2).' vs '.$this->plain($planned, 2).' planned'];
     }
 
     /** @return array{0: BigDecimal, 1: BigDecimal, 2: string|null, 3: string|null} */

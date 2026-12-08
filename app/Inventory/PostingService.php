@@ -122,6 +122,7 @@ class PostingService
                 PostingAction::Receive => $this->receiveDocument($locked, $user, $settings),
                 PostingAction::Reverse => $this->reverseDocument($locked, $user, $settings),
                 PostingAction::Revalue => throw new DocumentStateException('Revaluations are posted by ReceiptRevaluationService.'),
+                PostingAction::Subcontract, PostingAction::ExternalCost => throw new DocumentStateException('Subcontract steps are posted by ProductionOrderService.'),
             };
 
             PostingRequest::query()->create([
@@ -356,6 +357,12 @@ class PostingService
      */
     private function applyLegs(StockDocument $document, array $legs, User $user, InventorySetting $settings, CarbonInterface $postedAt): void
     {
+        if ($document->doc_type === DocumentType::Dropship) {
+            $this->applyDropshipLegs($document, $legs, $user, $postedAt);
+
+            return;
+        }
+
         foreach ($legs as $leg) {
             if (! $leg->isReversal && $leg->to->holdsStock() && $leg->to->status !== RecordStatus::Active) {
                 throw new StockRuleException("{$leg->to->code} is deactivated. Choose an active location.", "lines.{$this->lineIndex($leg->line)}.to_location_id");
@@ -446,6 +453,117 @@ class PostingService
 
         Item::query()->whereIn('id', $itemIds)->whereNull('costing_locked_at')->update(['costing_locked_at' => $now]);
         Item::query()->whereIn('id', $itemIds)->whereNull('base_uom_locked_at')->update(['base_uom_locked_at' => $now]);
+    }
+
+    /**
+     * Drop-ship: one move per line between the Supplier and Customer virtual locations at the line's unit cost × line
+     * qty (the PO price). No stock balance, item valuation, cost layer or serial changes. Lot items record the lot on
+     * the move (the lot row is created on first use, released; no quant). Journal per move: delivery (Supplier →
+     * Customer) Dr Drop-ship clearing / Cr GRNI, return (Customer → Supplier) Dr GRNI / Cr Drop-ship clearing. A
+     * reversal mirrors the original move and its journal entries.
+     *
+     * @param  list<Leg>  $legs
+     */
+    private function applyDropshipLegs(StockDocument $document, array $legs, User $user, CarbonInterface $postedAt): void
+    {
+        $originalJournals = $this->originalJournals($legs);
+
+        foreach ($legs as $leg) {
+            if ($leg->from->holdsStock() || $leg->to->holdsStock()) {
+                throw new StockRuleException('Drop-ship lines move between the supplier and the customer only.', "lines.{$this->lineIndex($leg->line)}.item_id");
+            }
+
+            $this->resolveDropshipLot($leg);
+            [$unitCost, $totalCost] = $leg->costFrom !== null
+                ? [BigDecimal::of($leg->costFrom->unit_cost), BigDecimal::of($leg->costFrom->total_cost)]
+                : $this->dropshipCost($leg);
+
+            $move = StockMove::query()->create([
+                'company_id' => $document->company_id,
+                'item_id' => $leg->item->id,
+                'lot_id' => $leg->lotId,
+                'serial_id' => null,
+                'from_location_id' => $leg->from->id,
+                'to_location_id' => $leg->to->id,
+                'qty_base' => (string) $leg->qty->toScale(4),
+                'unit_cost' => (string) $unitCost->toScale(6, RoundingMode::HalfUp),
+                'total_cost' => (string) $totalCost->toScale(4, RoundingMode::HalfUp),
+                'posted_at' => $postedAt->toDateString(),
+                'document_id' => $document->id,
+                'document_line_id' => $leg->line->id,
+                'reversal_of_id' => $leg->isReversal ? $leg->costFrom?->id : null,
+                'created_by' => $user->id,
+            ]);
+
+            if ($leg->isReversal) {
+                foreach ($originalJournals[(int) $leg->costFrom?->id] ?? [] as $entry) {
+                    $this->writeJournal($document, $move, $entry->credit_account, $entry->debit_account, $entry->amount, $postedAt, "Reversal of {$entry->memo}");
+                }
+
+                continue;
+            }
+
+            if ($totalCost->isZero()) {
+                continue;
+            }
+
+            $clearing = $this->accounts->code($leg->item, AccountRole::DropshipClearing);
+            $grni = $this->accounts->code($leg->item, AccountRole::Grni);
+            [$debit, $credit] = $leg->from->type === LocationType::Supplier ? [$clearing, $grni] : [$grni, $clearing];
+            $this->writeJournal($document, $move, $debit, $credit, (string) $totalCost->toScale(4, RoundingMode::HalfUp), $postedAt, "{$document->number} {$leg->item->sku}");
+        }
+
+        $itemIds = array_values(array_unique(array_map(fn (Leg $leg): int => $leg->item->id, $legs)));
+        Item::query()->whereIn('id', $itemIds)->whereNull('base_uom_locked_at')->update(['base_uom_locked_at' => now()]);
+    }
+
+    /** @return array{0: BigDecimal, 1: BigDecimal} unit cost per base unit (6 dp) and total (4 dp) of a drop-ship line */
+    private function dropshipCost(Leg $leg): array
+    {
+        $field = "lines.{$this->lineIndex($leg->line)}.unit_cost";
+        $lineCost = BigDecimal::of($leg->line->unit_cost ?? throw new StockRuleException("Enter the unit cost of {$leg->item->sku}.", $field));
+
+        if ($lineCost->isNegative()) {
+            throw new StockRuleException('The unit cost cannot be negative.', $field);
+        }
+
+        $total = BigDecimal::of($leg->line->qty)->multipliedBy($lineCost)->toScale(4, RoundingMode::HalfUp);
+
+        return [$leg->qty->isZero() ? BigDecimal::zero() : $total->dividedBy($leg->qty, 6, RoundingMode::HalfUp), $total];
+    }
+
+    /** Drop-ship lot: the chosen lot, else the lot number (lot row created released on first use, no expiry needed). */
+    private function resolveDropshipLot(Leg $leg): void
+    {
+        $item = $leg->item;
+
+        if (! $item->isLotTracked()) {
+            $leg->lotId = null;
+
+            return;
+        }
+
+        if ($leg->lotId !== null || $leg->costFrom !== null) {
+            return;
+        }
+
+        $line = $leg->line;
+        $lotNo = trim((string) $line->lot_no);
+
+        if ($lotNo === '') {
+            throw new StockRuleException("Enter a lot number for {$item->sku}.", "lines.{$this->lineIndex($line)}.lot_no");
+        }
+
+        $lot = Lot::query()->firstOrCreate(
+            ['item_id' => $item->id, 'lot_no' => $lotNo],
+            ['company_id' => $item->company_id, 'expiry_date' => $line->expiry_date?->toDateString(), 'qc_status' => LotStatus::Released],
+        );
+        $leg->lotId = $lot->id;
+
+        if ($line->lot_id !== $lot->id) {
+            $line->lot_id = $lot->id;
+            $line->save();
+        }
     }
 
     /**
@@ -1081,8 +1199,10 @@ class PostingService
 
         $document->loadMissing(['lines.fromLocation', 'lines.toLocation']);
 
+        // Transfers to or from a subcontractor location (subcontract send / return) post in one step.
         return $document->lines->contains(
-            fn (StockDocumentLine $line): bool => $line->fromLocation?->warehouse_id !== $line->toLocation?->warehouse_id,
+            fn (StockDocumentLine $line): bool => $line->fromLocation?->warehouse_id !== $line->toLocation?->warehouse_id
+                && $line->fromLocation?->isSubcontractor() !== true && $line->toLocation?->isSubcontractor() !== true,
         );
     }
 
