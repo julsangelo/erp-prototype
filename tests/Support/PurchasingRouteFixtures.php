@@ -4,19 +4,28 @@ namespace Tests\Support;
 
 use App\Approvals\ApprovalRegistry;
 use App\Approvals\ApprovalService;
+use App\Inventory\DocumentService;
+use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\Feature;
+use App\Inventory\Enums\ItemClass;
 use App\Inventory\InventoryBootstrapper;
+use App\Inventory\PostingService;
+use App\Manufacturing\BomService;
 use App\Models\ApprovalStep;
 use App\Models\BlanketAgreement;
 use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Department;
+use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\LandedCost;
 use App\Models\Location;
+use App\Models\ProductionOrder;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseRequest;
 use App\Models\PurchasingSetting;
+use App\Models\ReasonCode;
 use App\Models\Rfq;
 use App\Models\RfqQuote;
 use App\Models\Role;
@@ -30,12 +39,14 @@ use App\Purchasing\BlanketAgreementService;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
+use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\VendorReturnStatus;
 use App\Purchasing\LandedCostService;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseRequestService;
 use App\Purchasing\ReceivingService;
 use App\Purchasing\RfqService;
+use App\Purchasing\SubcontractService;
 use App\Purchasing\SupplierInvoiceService;
 use App\Purchasing\VendorReturnService;
 use Illuminate\Support\Str;
@@ -150,6 +161,11 @@ final class PurchasingRouteFixtures
             'purchasing.landed-costs.update' => ['put', 'purchasing.orders.create'],
             'purchasing.landed-costs.post' => ['post', 'accounting.journals.post'],
             'purchasing.landed-costs.cancel' => ['post', 'purchasing.orders.create'],
+            'purchasing.subcontractors.index' => ['get', 'purchasing.orders.view'],
+            'purchasing.orders.subcontract.send-components' => ['post', 'inventory.documents.post'],
+            'purchasing.orders.subcontract.return-components' => ['post', 'inventory.documents.post'],
+            'purchasing.orders.subcontract.write-off' => ['post', 'inventory.documents.post'],
+            'purchasing.orders.subcontract.receive' => ['post', 'inventory.documents.create'],
         ];
     }
 
@@ -185,6 +201,9 @@ final class PurchasingRouteFixtures
             'purchasing.agreements.close' => route($name, self::agreement('active')),
             'purchasing.landed-costs.show', 'purchasing.landed-costs.edit', 'purchasing.landed-costs.update', 'purchasing.landed-costs.post', 'purchasing.landed-costs.cancel' => route($name, self::landedCost()),
             'purchasing.landed-costs.create', 'purchasing.landed-costs.store', 'purchasing.landed-costs.index' => self::landedCostsOn(route($name)),
+            'purchasing.subcontractors.index' => self::subcontractingOn(route($name)),
+            'purchasing.orders.subcontract.send-components', 'purchasing.orders.subcontract.return-components',
+            'purchasing.orders.subcontract.write-off', 'purchasing.orders.subcontract.receive' => route($name, self::subcontractOrder()),
             default => route($name),
         };
     }
@@ -243,6 +262,14 @@ final class PurchasingRouteFixtures
             'purchasing.landed-costs.store' => ['kind' => 'import', ...self::landedCostPayload()],
             'purchasing.landed-costs.update' => self::landedCostPayload(),
             'purchasing.orders.close' => ['reason' => 'Rest is not coming.'],
+            'purchasing.orders.subcontract.send-components', 'purchasing.orders.subcontract.return-components' => self::componentsPayload(),
+            'purchasing.orders.subcontract.write-off' => [...self::componentsPayload(), 'reason_code_id' => ReasonCode::query()->where('status', 'active')->orderBy('id')->value('id')],
+            'purchasing.orders.subcontract.receive' => [
+                'purchase_order_line_id' => self::$subcontractOrder?->lines()->value('id'),
+                'good_qty' => '1',
+                'date' => now()->toDateString(),
+                'idempotency_key' => (string) Str::uuid(),
+            ],
             'purchasing.orders.receive.store' => [
                 'posting_date' => now()->toDateString(),
                 'lines' => [[
@@ -590,5 +617,75 @@ final class PurchasingRouteFixtures
         $agreement = $service->create($buyer, self::agreementPayload());
 
         return $state === 'draft' ? $agreement : $service->activate($agreement, $buyer);
+    }
+
+    private static ?PurchaseOrder $subcontractOrder = null;
+
+    /** Subcontracting switched on (it is an optional feature), for the URL given. */
+    private static function subcontractingOn(string $url): string
+    {
+        app(InventoryBootstrapper::class)->ensureForCompany(Company::current());
+        $inventory = InventorySetting::current();
+        $inventory->features = [...$inventory->featureMap(), Feature::Manufacturing->value => true];
+        $inventory->save();
+        $settings = PurchasingSetting::current();
+        $settings->features = [...$settings->featureMap(), PurchasingFeature::Subcontracting->value => true];
+        $settings->save();
+
+        return $url;
+    }
+
+    /**
+     * A sent subcontract order (10 finished units, 2 components each) with its production order and 4 components
+     * already at the subcontractor, kept for the payload of the same request.
+     */
+    private static function subcontractOrder(): PurchaseOrder
+    {
+        self::subcontractingOn('');
+        $admin = User::factory()->admin()->create();
+        $finished = Item::factory()->create(['item_class' => ItemClass::FinishedGood, 'is_purchasable' => true]);
+        $component = Item::factory()->create(['item_class' => ItemClass::RawMaterial]);
+        $boms = app(BomService::class);
+        $boms->activate($boms->create($admin, [
+            'item_id' => $finished->id,
+            'output_qty' => '1',
+            'output_uom_id' => $finished->base_uom_id,
+            'lines' => [['component_item_id' => $component->id, 'qty' => '2', 'uom_id' => $component->base_uom_id, 'scrap_pct' => '0', 'consumption' => 'manual', 'is_phantom' => false]],
+            'operations' => [],
+        ]), $admin);
+        $stock = Location::query()->where('code', 'MAIN/STOCK')->firstOrFail();
+        app(PostingService::class)->post(app(DocumentService::class)->createDraft($admin, DocumentType::Receipt, [
+            'posting_date' => now()->toDateString(),
+            'lines' => [['item_id' => $component->id, 'qty' => '100', 'uom_id' => $component->base_uom_id, 'to_location_id' => $stock->id, 'unit_cost' => '10']],
+        ]), $admin, (string) Str::uuid());
+
+        $supplier = Supplier::factory()->create(['is_subcontractor' => true]);
+        $subcontracts = app(SubcontractService::class);
+        $subcontracts->ensureLocation($supplier);
+        $order = app(PurchaseOrderService::class)->createDraft(User::factory()->withRole('buyer')->create(), [
+            'supplier_id' => $supplier->id,
+            'order_date' => now()->toDateString(),
+            'lines' => [['line_type' => 'subcontract', 'item_id' => $finished->id, 'qty' => '10', 'uom_id' => $finished->base_uom_id, 'unit_price' => '15', 'vat_type' => 'vatable']],
+        ]);
+        $order->status = PurchaseOrderStatus::Sent;
+        $order->save();
+        $subcontracts->onApproved($order, $admin);
+        $subcontracts->sendComponents($order, (int) $order->lines()->value('id'), $admin, [['item_id' => $component->id, 'qty' => '4', 'uom_id' => $component->base_uom_id]], now()->toDateString(), (string) Str::uuid());
+
+        return self::$subcontractOrder = $order;
+    }
+
+    /** @return array<string, mixed> one component of the subcontract order made by the last url() call */
+    private static function componentsPayload(): array
+    {
+        $production = ProductionOrder::query()->findOrFail(self::$subcontractOrder?->lines()->value('production_order_id'));
+        $material = $production->materials()->with('item')->firstOrFail();
+
+        return [
+            'purchase_order_line_id' => self::$subcontractOrder?->lines()->value('id'),
+            'date' => now()->toDateString(),
+            'idempotency_key' => (string) Str::uuid(),
+            'lines' => [['item_id' => $material->item_id, 'qty' => '1', 'uom_id' => $material->item?->base_uom_id]],
+        ];
     }
 }

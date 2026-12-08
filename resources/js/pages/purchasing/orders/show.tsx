@@ -11,6 +11,7 @@ import {
     CloseOrderButton,
     ConfirmDeliveryButton,
 } from '@/components/purchasing/receiving-dialogs';
+import SubcontractPanel from '@/components/purchasing/subcontract-panel';
 import StatusBadge, { type StatusTone } from '@/components/status-badge';
 import {
     AlertDialog,
@@ -576,12 +577,6 @@ export default function PurchaseOrderShow({
                         text="Price and remaining qty come from the agreement. Blanket agreements arrive in a later phase."
                     />
                 )}
-                {features?.subcontracting && (
-                    <PlaceholderCard
-                        title="Components to send"
-                        text="Transfer to the subcontractor's location before receipt. Subcontracting arrives in a later phase."
-                    />
-                )}
             </div>
 
             <section aria-labelledby="po-lines" className="grid gap-2">
@@ -691,6 +686,8 @@ export default function PurchaseOrderShow({
                     </Table>
                 </div>
             </section>
+
+            <SubcontractPanel orderId={order.id} />
 
             {landedCosts.items.length > 0 && (
                 <section

@@ -196,6 +196,10 @@ class RoutePermissionMatrixTest extends TestCase
         'purchasing.returns.ship' => ['inventory.documents.post'],
         'purchasing.rfqs.award' => ['purchasing.orders.create'],
         'purchasing.landed-costs.post' => ['inventory.costs.view'],
+        'purchasing.orders.subcontract.send-components' => ['inventory.documents.create'],
+        'purchasing.orders.subcontract.return-components' => ['inventory.documents.create'],
+        'purchasing.orders.subcontract.write-off' => ['inventory.adjustments.approve'],
+        'purchasing.orders.subcontract.receive' => ['inventory.documents.post'],
         'accounting.journals.export-csv' => ['inventory.costs.view'],
         'accounting.journals.batches.download' => ['inventory.costs.view'],
     ];

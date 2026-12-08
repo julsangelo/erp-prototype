@@ -12,6 +12,7 @@ use App\Http\Controllers\Purchasing\PurchaseRequestController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
 use App\Http\Controllers\Purchasing\ReceivingController;
 use App\Http\Controllers\Purchasing\RfqController;
+use App\Http\Controllers\Purchasing\SubcontractController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierInvoiceController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
@@ -117,3 +118,10 @@ Route::resource('purchasing/landed-costs', LandedCostController::class)
     ->except('destroy')
     ->names('purchasing.landed-costs')
     ->parameters(['landed-costs' => 'landedCost']);
+
+// Subcontracting (refused with the toggle off).
+Route::get('purchasing/subcontractors', [SubcontractController::class, 'index'])->name('purchasing.subcontractors.index');
+Route::post('purchasing/orders/{order}/subcontract/send', [SubcontractController::class, 'sendComponents'])->name('purchasing.orders.subcontract.send-components');
+Route::post('purchasing/orders/{order}/subcontract/return', [SubcontractController::class, 'returnComponents'])->name('purchasing.orders.subcontract.return-components');
+Route::post('purchasing/orders/{order}/subcontract/write-off', [SubcontractController::class, 'writeOff'])->name('purchasing.orders.subcontract.write-off');
+Route::post('purchasing/orders/{order}/subcontract/receive', [SubcontractController::class, 'receive'])->name('purchasing.orders.subcontract.receive');
