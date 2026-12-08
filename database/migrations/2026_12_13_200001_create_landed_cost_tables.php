@@ -81,7 +81,7 @@ return new class extends Migration
             $table->decimal('new_unit_cost', 18, 6)->nullable();
             $table->timestamps();
 
-            $table->unique(['landed_cost_id', 'stock_document_line_id']);
+            $table->unique(['landed_cost_id', 'stock_document_line_id'], 'landed_cost_allocations_cost_line_unique');
         });
     }
 
