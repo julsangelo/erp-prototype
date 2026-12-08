@@ -187,16 +187,23 @@ class SubcontractOperationsTest extends TestCase
         app(PurchaseOrderService::class)->amend($order->refresh(), $this->buyer, $this->payload(extra: ['id' => $line->id, 'qty' => '9', 'unit_price' => '16']), 'Less');
     }
 
-    public function test_cancelling_the_order_cancels_the_production_order_until_something_is_posted(): void
+    public function test_cancelling_the_order_cancels_the_production_order_once_nothing_is_at_the_subcontractor(): void
     {
         $order = $this->approvedOrder();
         $production = ProductionOrder::query()->findOrFail($order->lines()->sole()->production_order_id);
 
         $this->send($order, [[$this->rm1, '2']]);
         $this->actingAs($this->buyer)->post(route('purchasing.orders.cancel', $order), ['reason' => 'Not needed'])
-            ->assertSessionHasErrors(['reason' => "Subcontract order {$production->number} (line 1) already has posted documents, so {$order->number} cannot drop it. Return the components and close the order instead."]);
+            ->assertSessionHasErrors('reason');
+        $this->assertStringContainsString('Return or write off components still at the subcontractor', (string) session('errors')->first('reason'));
         $this->assertSame(PurchaseOrderStatus::Approved, $order->refresh()->status);
         $this->assertSame(ProductionOrderStatus::InProgress, $production->refresh()->status);
+
+        // Everything sent came back and nothing was received: the order can be cancelled after all.
+        $this->returnComponents($order, [[$this->rm1, '2']]);
+        $this->actingAs($this->buyer)->post(route('purchasing.orders.cancel', $order), ['reason' => 'Not needed'])->assertSessionHasNoErrors();
+        $this->assertSame(PurchaseOrderStatus::Cancelled, $order->refresh()->status);
+        $this->assertSame(ProductionOrderStatus::Cancelled, $production->refresh()->status);
 
         $other = $this->approvedOrder();
         $this->actingAs($this->buyer)->post(route('purchasing.orders.cancel', $other), ['reason' => 'Not needed'])->assertSessionHasNoErrors();
@@ -439,6 +446,17 @@ class SubcontractOperationsTest extends TestCase
         $order = $this->sentOrder();
 
         app(ReceivingService::class)->close($order, $this->buyer, 'Not needed');
+
+        $this->assertSame(ProductionOrderStatus::Cancelled, ProductionOrder::query()->findOrFail($order->lines()->sole()->production_order_id)->status);
+    }
+
+    public function test_closing_an_order_whose_components_all_came_back_cancels_the_production_order(): void
+    {
+        $order = $this->sentOrder();
+        $this->send($order, [[$this->rm1, '20']]);
+        $this->returnComponents($order, [[$this->rm1, '20']]);
+
+        app(ReceivingService::class)->close($order->refresh(), $this->buyer, 'Supplier could not do it');
 
         $this->assertSame(ProductionOrderStatus::Cancelled, ProductionOrder::query()->findOrFail($order->lines()->sole()->production_order_id)->status);
     }

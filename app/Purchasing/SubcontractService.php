@@ -2,7 +2,6 @@
 
 namespace App\Purchasing;
 
-use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Exceptions\DocumentStateException;
@@ -11,6 +10,7 @@ use App\Inventory\Exceptions\UomConversionException;
 use App\Inventory\SubcontractorLocations;
 use App\Inventory\UomConverter;
 use App\Manufacturing\Enums\ProductionOrderStatus;
+use App\Manufacturing\ManufacturingException;
 use App\Manufacturing\ProductionOrderService;
 use App\Models\Company;
 use App\Models\Item;
@@ -208,12 +208,12 @@ class SubcontractService
             $produced = BigDecimal::of($production->produced_qty);
 
             if ($produced->isZero()) {
-                if (! $this->hasPostings($production)) {
+                // Nothing received and (checked above) nothing left at the subcontractor: cancel the order.
+                // Only-scrap receipts cannot be cancelled or completed; that order stays open (documented).
+                if (BigDecimal::of($production->scrapped_qty)->isZero()) {
                     $this->orders->cancel($production, $user);
                 }
 
-                // Components went out and all came back, nothing was received: the order has no cost left to
-                // settle and Manufacturing cannot complete it, so it stays as it is.
                 continue;
             }
 
@@ -519,20 +519,13 @@ class SubcontractService
             return;
         }
 
-        if ($this->hasPostings($production)) {
-            throw new DocumentStateException("Subcontract order {$production->number} (line {$line->line_no}) already has posted documents, so {$order->number} cannot drop it. Return the components and close the order instead.", 'reason');
+        // Manufacturing cancels an order with no output and nothing left at the subcontractor (any fee already
+        // booked to WIP goes to variance); otherwise it refuses and says why.
+        try {
+            $this->orders->cancel($production, $user);
+        } catch (ManufacturingException $exception) {
+            throw new DocumentStateException("Line {$line->line_no} of {$order->number}: {$exception->getMessage()}", 'reason');
         }
-
-        $this->orders->cancel($production, $user);
-    }
-
-    private function hasPostings(ProductionOrder $production): bool
-    {
-        return StockDocument::query()
-            ->where('source_type', $production->getMorphClass())
-            ->where('source_id', $production->id)
-            ->whereIn('status', [DocumentStatus::Posted, DocumentStatus::InTransit])
-            ->exists();
     }
 
     /** Where components leave from when neither the line nor the order names a location: the main stock location. */
