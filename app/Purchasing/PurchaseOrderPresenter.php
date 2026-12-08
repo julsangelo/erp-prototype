@@ -81,7 +81,7 @@ class PurchaseOrderPresenter
                 'number' => $order->number,
                 'revision' => $order->revision,
                 'status' => $order->status->value,
-                'status_label' => $order->status->label(),
+                'status_label' => $order->status->labelFor($order->is_dropship),
                 'order_date' => $order->order_date->toDateString(),
                 'expected_date' => $order->expected_date?->toDateString(),
                 'department' => $order->department?->name,
@@ -550,7 +550,7 @@ class PurchaseOrderPresenter
         foreach (self::STEPS as $position => $status) {
             $bar[] = [
                 'status' => $status->value,
-                'label' => $status->label(),
+                'label' => $status->labelFor($order->is_dropship),
                 'state' => $current === false ? 'upcoming' : ($position < $current ? 'done' : ($position === $current ? 'current' : 'upcoming')),
             ];
         }
@@ -580,8 +580,10 @@ class PurchaseOrderPresenter
             PurchaseOrderStatus::Approved => 'Next step: send the purchase order to the supplier.',
             PurchaseOrderStatus::Sent => $order->pending_revision !== null
                 ? "Amendment Rev {$order->pending_revision} is waiting for approval by {$approver}. The order stays as sent until it is approved."
-                : 'Next step: receive the goods or accept the service when they arrive.',
-            PurchaseOrderStatus::PartiallyReceived => 'Next step: receive the remaining qty, or close the order if no more will come.',
+                : ($order->is_dropship ? "Next step: confirm delivery once the supplier's DR shows the customer received the goods." : 'Next step: receive the goods or accept the service when they arrive.'),
+            PurchaseOrderStatus::PartiallyReceived => $order->is_dropship
+                ? 'Next step: confirm the remaining deliveries, or close the order if no more will come.'
+                : 'Next step: receive the remaining qty, or close the order if no more will come.',
             PurchaseOrderStatus::Received => 'Next step: match the supplier invoice.',
             PurchaseOrderStatus::Billed => 'Billed. Close the order once payment is settled.',
             PurchaseOrderStatus::Closed => 'Closed'.($order->close_reason === null ? '. No further action.' : ': '.$order->close_reason),

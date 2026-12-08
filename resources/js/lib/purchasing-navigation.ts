@@ -1,6 +1,7 @@
 import type { NavItem } from '@/lib/navigation';
 import { index as approvals } from '@/routes/purchasing/approvals';
 import { index as debitMemos } from '@/routes/purchasing/debit-memos';
+import { index as dropshipDeliveries } from '@/routes/purchasing/dropship';
 import { index as exceptions } from '@/routes/purchasing/exceptions';
 import { index as invoices } from '@/routes/purchasing/invoices';
 import { index as landedCosts } from '@/routes/purchasing/landed-costs';
@@ -23,7 +24,8 @@ export type PurchasingNavIcon =
     | 'returns'
     | 'rfqs'
     | 'agreements'
-    | 'shipments';
+    | 'shipments'
+    | 'dropship';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -111,6 +113,15 @@ export const purchasingNavItems: NavItem[] = [
         purchasingFeature: 'imports_landed_cost',
     },
     {
+        key: 'purchasing-dropship',
+        label: 'Drop-ship not yet billed',
+        group: 'Purchasing',
+        href: () => dropshipDeliveries().url,
+        icon: 'dropship',
+        permission: 'purchasing.orders.view',
+        purchasingFeature: 'dropship',
+    },
+    {
         key: 'purchasing-approvals',
         label: 'Approvals',
         group: 'Purchasing',
@@ -152,5 +163,11 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
         'M13 10h4l3 3v3h-7',
         'M6 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
         'M16 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
+    ],
+    dropship: [
+        'M3 7h10v8H3Z',
+        'M13 10h4l3 3v2h-7',
+        'M15 4l3 3-3 3',
+        'M18 7h-6',
     ],
 };

@@ -41,6 +41,7 @@ const NO_REASON = 'none';
 export default function CreateReturn({
     order,
     lines,
+    dropship = false,
     locations,
     reasonCodes,
     settlements,
@@ -264,25 +265,35 @@ export default function CreateReturn({
                                                 />
                                             </TableCell>
                                             <TableCell className="min-w-44 align-top">
-                                                <SelectBox
-                                                    value={row.from_location_id}
-                                                    onChange={(value) =>
-                                                        setRow(position, {
-                                                            from_location_id:
-                                                                value,
-                                                        })
-                                                    }
-                                                    options={locationOptions}
-                                                    label={
-                                                        'Return from, ' +
-                                                        line.receipt
-                                                    }
-                                                    invalid={Boolean(
-                                                        field(
-                                                            'from_location_id',
-                                                        ),
-                                                    )}
-                                                />
+                                                {dropship ? (
+                                                    <span className="text-muted-foreground">
+                                                        Customer (drop-ship)
+                                                    </span>
+                                                ) : (
+                                                    <SelectBox
+                                                        value={
+                                                            row.from_location_id
+                                                        }
+                                                        onChange={(value) =>
+                                                            setRow(position, {
+                                                                from_location_id:
+                                                                    value,
+                                                            })
+                                                        }
+                                                        options={
+                                                            locationOptions
+                                                        }
+                                                        label={
+                                                            'Return from, ' +
+                                                            line.receipt
+                                                        }
+                                                        invalid={Boolean(
+                                                            field(
+                                                                'from_location_id',
+                                                            ),
+                                                        )}
+                                                    />
+                                                )}
                                                 <FieldError
                                                     message={field(
                                                         'from_location_id',

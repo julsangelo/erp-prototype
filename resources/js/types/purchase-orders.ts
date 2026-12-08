@@ -1,3 +1,4 @@
+import type { DropshipOrderPart } from '@/types/dropship';
 import type { Paginator } from '@/types/inventory';
 import type {
     DebitMemoStatus,
@@ -391,6 +392,8 @@ export type PurchaseOrderReceiving = {
         unit: string;
     }[];
     service_lines: { id: number; label: string; accepted_pct: string }[];
+    /** Drop-ship deliveries; null for other orders and while drop-ship is off. */
+    dropship: DropshipOrderPart | null;
     can: {
         receive: boolean;
         confirm_delivery: boolean;

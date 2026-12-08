@@ -6,6 +6,7 @@ import {
     FieldError,
     numCell,
 } from '@/components/inventory/shared';
+import DropshipDeliveries from '@/components/purchasing/dropship-deliveries';
 import {
     AcceptServiceButton,
     CloseOrderButton,
@@ -49,6 +50,7 @@ import {
 } from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
 import { requestApproval as requestReceiptApproval } from '@/routes/purchasing/orders/receipts';
+import { create as dropshipCreate } from '@/routes/purchasing/orders/dropship';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import {
     create as returnCreate,
@@ -111,7 +113,8 @@ export default function PurchaseOrderShow({
     const receiveActions =
         receiving.can.receive ||
         receiving.can.confirm_delivery ||
-        receiving.can.accept_service;
+        receiving.can.accept_service ||
+        Boolean(receiving.dropship?.can_confirm);
     const nextRevision =
         Math.max(order.revision, ...revisions.map((row) => row.revision)) + 1;
 
@@ -309,9 +312,24 @@ export default function PurchaseOrderShow({
                                 </Link>
                             </Button>
                         )}
+                        {receiving.dropship?.can_confirm && (
+                            <Button asChild size="sm">
+                                <Link href={dropshipCreate(order.id).url}>
+                                    Confirm delivery
+                                </Link>
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>
+
+            {receiving.dropship &&
+                receiving.dropship.confirmations.length > 0 && (
+                    <DropshipDeliveries
+                        confirmations={receiving.dropship.confirmations}
+                        viewPrices={can.view_prices}
+                    />
+                )}
 
             {rejection && (
                 <Notice tone="danger" title="Returned to draft">

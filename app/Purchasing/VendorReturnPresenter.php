@@ -120,7 +120,9 @@ class VendorReturnPresenter
                 'status_label' => $order->status->label(),
             ],
             'lines' => $rows,
-            'locations' => Location::query()
+            // Drop-ship: lines are the customer deliveries and the goods come back from the customer.
+            'dropship' => $order->is_dropship,
+            'locations' => $order->is_dropship ? [] : Location::query()
                 ->where('company_id', $order->company_id)
                 ->where('type', LocationType::Internal)
                 ->where('status', 'active')

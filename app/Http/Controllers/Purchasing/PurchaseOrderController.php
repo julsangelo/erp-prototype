@@ -378,7 +378,7 @@ class PurchaseOrderController extends Controller
                 ? null
                 : $received->multipliedBy(100)->dividedBy($ordered, 0, RoundingMode::Down).'%',
             'status' => $order->status->value,
-            'status_label' => $order->status->label(),
+            'status_label' => $order->status->labelFor($order->is_dropship),
             'pending_amendment' => $order->pending_revision !== null,
             'is_dropship' => $order->is_dropship && $dropship,
         ];

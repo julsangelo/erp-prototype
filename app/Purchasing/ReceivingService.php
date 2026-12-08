@@ -79,6 +79,10 @@ class ReceivingService
 
                 $this->progress->assertReceivable($order);
 
+                if ($order->is_dropship) {
+                    throw new DocumentStateException("{$order->number} is a drop-ship order: the supplier delivers to the customer. Use Confirm delivery instead of receiving goods.");
+                }
+
                 if ($data['lines'] === []) {
                     throw new StockRuleException('Enter a received qty on at least one line.', 'lines');
                 }

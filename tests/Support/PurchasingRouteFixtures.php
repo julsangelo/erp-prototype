@@ -10,6 +10,7 @@ use App\Models\BlanketAgreement;
 use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Department;
+use App\Models\DropshipConfirmation;
 use App\Models\Item;
 use App\Models\LandedCost;
 use App\Models\Location;
@@ -27,6 +28,7 @@ use App\Models\SupplierPrice;
 use App\Models\User;
 use App\Models\VendorReturn;
 use App\Purchasing\BlanketAgreementService;
+use App\Purchasing\DropshipService;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchaseOrderStatus;
@@ -38,6 +40,8 @@ use App\Purchasing\ReceivingService;
 use App\Purchasing\RfqService;
 use App\Purchasing\SupplierInvoiceService;
 use App\Purchasing\VendorReturnService;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 /**
@@ -150,6 +154,12 @@ final class PurchasingRouteFixtures
             'purchasing.landed-costs.update' => ['put', 'purchasing.orders.create'],
             'purchasing.landed-costs.post' => ['post', 'accounting.journals.post'],
             'purchasing.landed-costs.cancel' => ['post', 'purchasing.orders.create'],
+            'purchasing.orders.dropship.create' => ['get', 'inventory.documents.create'],
+            'purchasing.orders.dropship.store' => ['post', 'inventory.documents.create'],
+            'purchasing.dropship.index' => ['get', 'purchasing.orders.view'],
+            'purchasing.dropship.export' => ['get', 'purchasing.orders.view'],
+            'purchasing.dropship.photo' => ['get', 'purchasing.orders.view'],
+            'purchasing.dropship.billed' => ['post', 'accounting.journals.post'],
         ];
     }
 
@@ -185,6 +195,9 @@ final class PurchasingRouteFixtures
             'purchasing.agreements.close' => route($name, self::agreement('active')),
             'purchasing.landed-costs.show', 'purchasing.landed-costs.edit', 'purchasing.landed-costs.update', 'purchasing.landed-costs.post', 'purchasing.landed-costs.cancel' => route($name, self::landedCost()),
             'purchasing.landed-costs.create', 'purchasing.landed-costs.store', 'purchasing.landed-costs.index' => self::landedCostsOn(route($name)),
+            'purchasing.orders.dropship.create', 'purchasing.orders.dropship.store' => route($name, self::dropshipOrder()),
+            'purchasing.dropship.index', 'purchasing.dropship.export' => self::dropshipOn(route($name)),
+            'purchasing.dropship.photo', 'purchasing.dropship.billed' => route($name, self::dropshipConfirmation()),
             default => route($name),
         };
     }
@@ -243,6 +256,14 @@ final class PurchasingRouteFixtures
             'purchasing.landed-costs.store' => ['kind' => 'import', ...self::landedCostPayload()],
             'purchasing.landed-costs.update' => self::landedCostPayload(),
             'purchasing.orders.close' => ['reason' => 'Rest is not coming.'],
+            'purchasing.orders.dropship.store' => [
+                'delivered_on' => now()->toDateString(),
+                'received_by_name' => 'Ana Lim',
+                'supplier_dr_no' => 'DR-1',
+                'idempotency_key' => (string) Str::uuid(),
+                'lines' => [['purchase_order_line_id' => (int) self::$dropshipOrder?->lines()->value('id'), 'qty' => '1']],
+            ],
+            'purchasing.dropship.billed' => ['billed_reference' => 'CI-1'],
             'purchasing.orders.receive.store' => [
                 'posting_date' => now()->toDateString(),
                 'lines' => [[
@@ -379,6 +400,52 @@ final class PurchasingRouteFixtures
         $settings->save();
 
         return $url;
+    }
+
+    /** Drop-ship switched on (it is an optional feature), for the URL given. */
+    private static function dropshipOn(string $url): string
+    {
+        $settings = PurchasingSetting::current();
+        $settings->features = [...$settings->featureMap(), 'dropship' => true];
+        $settings->save();
+
+        return $url;
+    }
+
+    private static ?PurchaseOrder $dropshipOrder = null;
+
+    /** A sent drop-ship order for 10 units of one stock item, drop-ship switched on. */
+    private static function dropshipOrder(): PurchaseOrder
+    {
+        app(InventoryBootstrapper::class)->ensureForCompany(Company::current());
+        self::dropshipOn('');
+        $item = self::item();
+        $order = app(PurchaseOrderService::class)->createDraft(User::factory()->withRole('buyer')->create(), [
+            'supplier_id' => Supplier::factory()->create()->id,
+            'order_date' => now()->toDateString(),
+            'is_dropship' => true,
+            'dropship_customer_name' => 'Matrix Customer',
+            'dropship_address' => 'Matrix Street',
+            'lines' => [['line_type' => 'stock', 'item_id' => $item->id, 'qty' => '10', 'uom_id' => $item->base_uom_id, 'unit_price' => '5', 'vat_type' => 'vatable']],
+        ]);
+        $order->status = PurchaseOrderStatus::Sent;
+        $order->save();
+
+        return self::$dropshipOrder = $order->refresh();
+    }
+
+    /** A delivery of 1 unit with a proof photo, confirmed by a warehouse clerk on a fresh drop-ship order. */
+    private static function dropshipConfirmation(): DropshipConfirmation
+    {
+        Storage::fake('local');
+        $order = self::dropshipOrder();
+
+        return app(DropshipService::class)->confirm($order, User::factory()->withRole('warehouse_clerk')->create(), [
+            'delivered_on' => now()->toDateString(),
+            'received_by_name' => 'Ana Lim',
+            'supplier_dr_no' => 'DR-1',
+            'lines' => [['row' => 0, 'purchase_order_line_id' => (int) $order->lines()->value('id'), 'qty' => '1']],
+        ], UploadedFile::fake()->image('dr.jpg'), (string) Str::uuid());
     }
 
     /** @return array<string, mixed> */

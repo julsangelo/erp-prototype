@@ -3,7 +3,10 @@
 namespace App\Purchasing;
 
 use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\LocationType;
 use App\Inventory\Exceptions\DocumentStateException;
+use App\Models\DropshipConfirmation;
+use App\Models\Location;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\StockDocument;
@@ -29,21 +32,32 @@ class ReceiptPostingHandler
         private readonly VendorReturnService $returns,
     ) {}
 
-    /** A goods receipt was posted: add each PO-linked line's qty to the order line's received qty. */
+    /**
+     * A goods receipt (or a drop-ship delivery, Supplier → Customer) was posted: add each PO-linked line's qty to
+     * the order line's received qty. Drop-ship customer returns are handled by the return to vendor flow.
+     */
     public function handlePosted(StockDocument $document): void
     {
-        if ($document->doc_type !== DocumentType::Receipt || $document->isReversal()) {
+        if (! $this->receives($document) || $document->isReversal()) {
             return;
         }
 
         $this->apply($document, $this->links($document), false);
     }
 
-    /** A goods receipt was reversed: subtract what it added (reversal lines carry the original's PO links). */
+    /** A goods receipt or drop-ship delivery was reversed: subtract what it added (reversal lines carry the original's PO links). */
     public function handleReversed(StockDocument $reversal, StockDocument $original): void
     {
-        if ($original->doc_type !== DocumentType::Receipt) {
+        if (! $this->receives($original)) {
             return;
+        }
+
+        if ($original->doc_type === DocumentType::Dropship) {
+            $billed = DropshipConfirmation::query()->where('stock_document_id', $original->id)->whereNotNull('billed_at')->first();
+
+            if ($billed !== null) {
+                throw new DocumentStateException("Drop-ship delivery {$original->number} is already marked billed to the customer ({$billed->billed_reference}), so it cannot be reversed.");
+            }
         }
 
         $open = VendorReturn::query()
@@ -78,6 +92,7 @@ class ReceiptPostingHandler
         $orderLines = PurchaseOrderLine::query()->whereIn('purchase_order_id', $orderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
         $touched = [];
         $added = [];
+        $dropship = $document->doc_type === DocumentType::Dropship;
 
         foreach ($links as [$line, $orderLineId]) {
             $field = 'lines.'.max(0, $line->line_no - 1);
@@ -96,6 +111,13 @@ class ReceiptPostingHandler
 
             if ($orderLine->line_type !== LineType::Stock || $orderLine->item_id !== $line->item_id) {
                 throw new DocumentStateException("Line {$line->line_no} does not match line {$orderLine->line_no} of {$order->number}.", "{$field}.item_id");
+            }
+
+            // Drop-ship orders are received by delivery confirmations (DS), every other order by goods receipts.
+            if (! $reversal && $order->is_dropship !== $dropship) {
+                throw new DocumentStateException($dropship
+                    ? "{$order->number} is not a drop-ship order; receive its goods with a goods receipt."
+                    : "{$order->number} is a drop-ship order; confirm the supplier's delivery to the customer instead of receiving goods.", "{$field}.item_id");
             }
 
             $qty = $this->pricing->qtyInOrderUnit($line, $orderLine);
@@ -117,9 +139,10 @@ class ReceiptPostingHandler
                 $added[$orderLine->id] = ($added[$orderLine->id] ?? BigDecimal::zero())->plus($qty);
                 $breach = $this->progress->toleranceBreach($orderLine, $received);
 
-                // Over the tolerance only with an approved over-receipt that covers this cumulative qty.
-                if ($breach !== null && ! $this->approvals->covers($document, $orderLine->id, $received)) {
-                    throw new DocumentStateException($breach.' '.$this->approvals->hint($document, $order), "{$field}.qty");
+                // Over the tolerance only with an approved over-receipt that covers this cumulative qty
+                // (drop-ship deliveries have no over-receipt approval: refused outright).
+                if ($breach !== null && ($dropship || ! $this->approvals->covers($document, $orderLine->id, $received))) {
+                    throw new DocumentStateException($dropship ? $breach : $breach.' '.$this->approvals->hint($document, $order), "{$field}.qty");
                 }
             }
 
@@ -145,9 +168,12 @@ class ReceiptPostingHandler
             ActivityLogger::record(
                 $reversal ? 'purchase_order.receipt_reversed' : 'purchase_order.received',
                 $order,
-                $reversal
-                    ? "Goods receipt reversed by {$document->number}; received qty reduced."
-                    : "Received goods with {$document->number}.",
+                match (true) {
+                    $reversal && $dropship => "Drop-ship delivery reversed by {$document->number}; delivered qty reduced.",
+                    $reversal => "Goods receipt reversed by {$document->number}; received qty reduced.",
+                    $dropship => "Supplier delivered to the customer with {$document->number}.",
+                    default => "Received goods with {$document->number}.",
+                },
                 [
                     'document_id' => $document->id,
                     'document_number' => $document->number,
@@ -156,6 +182,21 @@ class ReceiptPostingHandler
                 ],
             );
         }
+    }
+
+    /**
+     * Goods receipts and drop-ship deliveries (Supplier → Customer) add to received qty. Drop-ship documents count
+     * only when Purchasing made them from a purchase order (Confirm delivery); customer returns come from a return.
+     */
+    private function receives(StockDocument $document): bool
+    {
+        if ($document->doc_type === DocumentType::Receipt) {
+            return true;
+        }
+
+        return $document->doc_type === DocumentType::Dropship
+            && $document->source_type === (new PurchaseOrder)->getMorphClass()
+            && Location::query()->find($document->from_location_id)?->type === LocationType::Supplier;
     }
 
     /**
