@@ -88,7 +88,9 @@ export type SubcontractPanelData = {
     locations: { id: number; label: string }[];
     reasonCodes: { id: number; label: string }[];
     today: string;
+    /** Fresh on every page load: put into a dialog's form each time it opens, so each submission has its own key. */
     idempotencyKey: string;
+    can: { view_production_orders: boolean };
 };
 
 type Mode = 'send' | 'return' | 'write_off';
@@ -240,7 +242,13 @@ function ComponentsButton({
             open={open}
             onOpenChange={(next) => {
                 if (next) {
-                    form.setData('lines', defaults());
+                    // The page props carry a new key after every submission (the redirect reloads them); the
+                    // form keeps its state across that reload, so the key is taken again on each open.
+                    form.setData((previous) => ({
+                        ...previous,
+                        lines: defaults(),
+                        idempotency_key: data.idempotencyKey,
+                    }));
                     form.clearErrors();
                 }
 
@@ -462,7 +470,15 @@ function ReceiveButton({
             open={open}
             onOpenChange={(next) => {
                 if (next) {
+                    // A new key and the line's current open qty for every receipt (see ComponentsButton).
                     setEdited(false);
+                    form.setData((previous) => ({
+                        ...previous,
+                        good_qty: line.open,
+                        scrap_qty: '0',
+                        materials: [],
+                        idempotency_key: data.idempotencyKey,
+                    }));
                     form.clearErrors();
                 }
 
@@ -740,7 +756,8 @@ export default function SubcontractPanel({ orderId }: { orderId: number }) {
                         </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-sm">
-                        {line.production_order ? (
+                        {line.production_order &&
+                        data.can.view_production_orders ? (
                             <Link
                                 href={
                                     productionOrderShow(
@@ -756,6 +773,15 @@ export default function SubcontractPanel({ orderId }: { orderId: number }) {
                                     {line.production_order.status_label}
                                 </StatusBadge>
                             </Link>
+                        ) : line.production_order ? (
+                            <span className="inline-flex items-center gap-2 rounded-md border border-border px-2.5 py-1">
+                                <span className="font-mono text-xs font-semibold">
+                                    {line.production_order.number}
+                                </span>
+                                <StatusBadge tone="info">
+                                    {line.production_order.status_label}
+                                </StatusBadge>
+                            </span>
                         ) : (
                             <span className="text-muted-foreground">
                                 The subcontract production order is created when

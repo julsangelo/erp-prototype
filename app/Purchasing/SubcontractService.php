@@ -3,6 +3,7 @@
 namespace App\Purchasing;
 
 use App\Inventory\Enums\LocationType;
+use App\Inventory\Enums\ReasonAffects;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\Exceptions\StockRuleException;
@@ -20,6 +21,7 @@ use App\Models\ProductionOrder;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchasingSetting;
+use App\Models\ReasonCode;
 use App\Models\StockBalance;
 use App\Models\StockDocument;
 use App\Models\Supplier;
@@ -34,6 +36,7 @@ use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -83,6 +86,9 @@ class SubcontractService
     ];
 
     public const string INVOICE_SOURCE = 'supplier_invoice';
+
+    /** Reason code kinds a write-off at the subcontractor takes (the panel lists the same). */
+    public const array WRITE_OFF_REASONS = [ReasonAffects::Scrap, ReasonAffects::Adjustment];
 
     public function __construct(
         private readonly ProductionOrderService $orders,
@@ -141,18 +147,77 @@ class SubcontractService
     }
 
     /**
-     * Before an approved amendment replaces the lines: the orders of subcontract lines it removes are cancelled
-     * (refused once anything was posted on them).
+     * Before an approved amendment replaces the lines: the orders of subcontract lines it removes are cancelled,
+     * and so are the orders of kept lines whose item, BOM or type changes (afterAmendment then creates a new order
+     * when the line is still a subcontract line). Refused, with Manufacturing's reason, once the order cannot be
+     * cancelled any more (output received, components still at the subcontractor).
      *
-     * @param  list<int>  $keptLineIds
+     * @param  list<array{id: int|null, line_type: string, item_id: int|null, bom_id?: int|null}>  $lines  the amended lines
      */
-    public function beforeAmendment(PurchaseOrder $order, array $keptLineIds, User $user): void
+    public function beforeAmendment(PurchaseOrder $order, array $lines, User $user): void
     {
-        foreach ($this->subcontractLines($order) as $line) {
-            if (! in_array($line->id, $keptLineIds, true) && $line->production_order_id !== null) {
-                $this->cancelProductionOrder($order, $line, $user);
+        $proposed = [];
+
+        foreach ($lines as $line) {
+            if ($line['id'] !== null) {
+                $proposed[$line['id']] = $line;
             }
         }
+
+        foreach ($this->subcontractLines($order) as $line) {
+            if ($line->production_order_id === null) {
+                continue;
+            }
+
+            $next = $proposed[$line->id] ?? null;
+
+            if ($next === null) {
+                $this->cancelProductionOrder($order, $line, $user);
+
+                continue;
+            }
+
+            if ($next['line_type'] === LineType::Subcontract->value && $next['item_id'] === $line->item_id && ($next['bom_id'] ?? null) === $line->bom_id) {
+                continue;
+            }
+
+            $production = $this->productionOrder($line);
+            $this->cancelProductionOrder($order, $line, $user, 'its item, BOM or type cannot change');
+            $line->production_order_id = null;
+            $line->save();
+
+            ActivityLogger::record('purchase_order.subcontract_order_replaced', $order, "Cancelled subcontract order {$production->number} of line {$line->line_no}: the amendment changes its item, BOM or type.", [
+                'purchase_order_line_id' => $line->id,
+                'production_order_id' => $production->id,
+            ]);
+        }
+    }
+
+    /**
+     * Why an amendment may not give a subcontract line with an order a new item, BOM or type, or null when it may:
+     * the order is replaced, so Manufacturing must still be able to cancel it (no output received, nothing left at
+     * the subcontractor).
+     */
+    public function replacementRefusal(PurchaseOrderLine $line): ?string
+    {
+        if ($line->production_order_id === null) {
+            return null;
+        }
+
+        $production = $this->productionOrder($line);
+
+        if ($production->status === ProductionOrderStatus::Cancelled) {
+            return null;
+        }
+
+        $reason = match (true) {
+            ! in_array($production->status, [ProductionOrderStatus::Draft, ProductionOrderStatus::Released, ProductionOrderStatus::InProgress], true) => "{$production->number} is {$production->status->label()}",
+            BigDecimal::of($production->produced_qty)->isPositive() || BigDecimal::of($production->scrapped_qty)->isPositive() => "finished goods were already received on {$production->number}",
+            ($left = $this->componentsText($this->orders->componentsAtSubcontractor($production))) !== '' => "components are at the subcontractor for {$production->number} ({$left}); return or write them off first",
+            default => null,
+        };
+
+        return $reason === null ? null : "The item, BOM and type of line {$line->line_no} cannot change: {$reason}. Raise a new line or purchase order instead.";
     }
 
     /** After an approved amendment: quantities and fees follow the lines; new subcontract lines get their order. */
@@ -267,9 +332,18 @@ class SubcontractService
     public function writeOff(PurchaseOrder $order, int $lineId, User $user, array $lines, int $reasonCodeId, string $date, string $key): StockDocument
     {
         return DB::transaction(function () use ($order, $lineId, $user, $lines, $reasonCodeId, $date, $key): StockDocument {
-            [$order, $line, $production] = $this->operable($order, $lineId, self::RETURNABLE, 'write off components of');
-            $this->assertNoSerials($lines);
-            $document = $this->orders->writeOffComponents($production, $user, $lines, $reasonCodeId, CarbonImmutable::parse($date), $this->key('write_off', $line, $key));
+            [$order, $line, $production, $postKey, $replay] = $this->operable($order, $lineId, self::RETURNABLE, 'write off components of', 'write_off', $key);
+
+            if (! $replay) {
+                $this->assertNoSerials($lines);
+                $this->assertWriteOffReason($order, $reasonCodeId);
+            }
+
+            $document = $this->orders->writeOffComponents($production, $user, $lines, $reasonCodeId, CarbonImmutable::parse($date), $postKey);
+
+            if ($replay) {
+                return $document;
+            }
 
             ActivityLogger::record('purchase_order.subcontract_written_off', $order, "Wrote off components at the subcontractor for line {$line->line_no} ({$document->number}).", [
                 'purchase_order_line_id' => $line->id,
@@ -291,8 +365,14 @@ class SubcontractService
     public function receive(PurchaseOrder $order, int $lineId, User $user, array $data, string $key): StockDocument
     {
         return DB::transaction(function () use ($order, $lineId, $user, $data, $key): StockDocument {
-            [$order, $line, $production] = $this->operable($order, $lineId, null, 'receive finished goods for');
-            $this->progress->assertReceivable($order, 'good_qty');
+            // A replay of the same submission returns the earlier document (Manufacturing checks it is the same
+            // submission); the line was already updated then. The receipt guards below would refuse retrying a
+            // lost final receipt, so they only run for a new submission.
+            [$order, $line, $production, $postKey, $replay] = $this->operable($order, $lineId, null, 'receive finished goods for', 'receive', $key);
+
+            if (! $replay) {
+                $this->progress->assertReceivable($order, 'good_qty');
+            }
 
             $good = BigDecimal::of($data['good_qty'])->toScale(4, RoundingMode::HalfUp);
             $scrap = BigDecimal::of($data['scrap_qty'] ?? '0')->toScale(4, RoundingMode::HalfUp);
@@ -301,14 +381,13 @@ class SubcontractService
                 throw ValidationException::withMessages(['good_qty' => 'Enter a good or scrap qty above zero.']);
             }
 
-            $this->progress->assertWithinTolerance($line, BigDecimal::of($line->qty_received)->plus($good), 'good_qty');
+            if (! $replay) {
+                $this->progress->assertWithinTolerance($line, BigDecimal::of($line->qty_received)->plus($good), 'good_qty');
+            }
 
             $item = Item::query()->with('baseUom')->findOrFail($line->item_id);
             $settings = PurchasingSetting::current();
             $fee = $good->multipliedBy($this->pricing->netUnitPrice($order, $line))->toScale(2, RoundingMode::HalfUp);
-            $postKey = $this->key('receive', $line, $key);
-            // A replay of the same submission returns the earlier document; the line was already updated then.
-            $replay = PostingRequest::query()->where('idempotency_key', $postKey)->exists();
 
             $document = $this->orders->receiveSubcontract($production, $user, array_filter([
                 'good_qty' => (string) $this->toBase($item, $line, $good, 'good_qty'),
@@ -373,19 +452,22 @@ class SubcontractService
                 $invoice->id,
                 $date,
                 $user,
-                "pur-si:{$invoice->id}:{$difference['line_id']}:post",
+                "pur-si:{$invoice->company_id}:{$invoice->id}:{$difference['line_id']}:post",
             );
         }
     }
 
-    /** Voiding a posted invoice gives the fee differences it charged back (same transaction). */
-    public function invoiceVoided(SupplierInvoice $invoice, User $user): void
+    /**
+     * Voiding a posted invoice gives the fee differences it charged back (same transaction), dated like the
+     * invoice's reversal journal.
+     */
+    public function invoiceVoided(SupplierInvoice $invoice, User $user, CarbonImmutable $date): void
     {
         $ppv = PurchasingSetting::current()->account('ppv');
         $requests = PostingRequest::query()
             ->where('source_type', self::INVOICE_SOURCE)
             ->where('source_id', $invoice->id)
-            ->where('idempotency_key', 'like', "pur-si:{$invoice->id}:%:post")
+            ->where('idempotency_key', 'like', "pur-si:{$invoice->company_id}:{$invoice->id}:%:post")
             ->orderBy('id')
             ->get();
 
@@ -404,7 +486,7 @@ class SubcontractService
                 $ppv,
                 self::INVOICE_SOURCE,
                 $invoice->id,
-                CarbonImmutable::today(),
+                $date,
                 $user,
                 str_replace(':post', ':void', $request->idempotency_key),
             );
@@ -511,7 +593,7 @@ class SubcontractService
         return $production;
     }
 
-    private function cancelProductionOrder(PurchaseOrder $order, PurchaseOrderLine $line, User $user): void
+    private function cancelProductionOrder(PurchaseOrder $order, PurchaseOrderLine $line, User $user, ?string $context = null): void
     {
         $production = $this->productionOrder($line);
 
@@ -524,7 +606,9 @@ class SubcontractService
         try {
             $this->orders->cancel($production, $user);
         } catch (ManufacturingException $exception) {
-            throw new DocumentStateException("Line {$line->line_no} of {$order->number}: {$exception->getMessage()}", 'reason');
+            $context = $context === null ? '' : " {$context}";
+
+            throw new DocumentStateException("Line {$line->line_no} of {$order->number}{$context}: {$exception->getMessage()}", 'reason');
         }
     }
 
@@ -550,13 +634,20 @@ class SubcontractService
     {
         return DB::transaction(function () use ($order, $lineId, $user, $lines, $date, $key, $step): StockDocument {
             $send = $step === 'send';
-            [$order, $line, $production] = $this->operable($order, $lineId, $send ? self::SENDABLE : self::RETURNABLE, $send ? 'send components for' : 'return components of');
-            $this->assertNoSerials($lines);
+            [$order, $line, $production, $postKey, $replay] = $this->operable($order, $lineId, $send ? self::SENDABLE : self::RETURNABLE, $send ? 'send components for' : 'return components of', $step, $key);
+
+            if (! $replay) {
+                $this->assertNoSerials($lines);
+            }
+
             $day = CarbonImmutable::parse($date);
-            $postKey = $this->key($step, $line, $key);
             $document = $send
                 ? $this->orders->sendComponents($production, $user, $lines, $day, $postKey)
                 : $this->orders->returnComponents($production, $user, $lines, $day, $postKey);
+
+            if ($replay) {
+                return $document;
+            }
 
             ActivityLogger::record($send ? 'purchase_order.subcontract_sent' : 'purchase_order.subcontract_returned', $order, ($send ? 'Sent components to the subcontractor' : 'Returned components from the subcontractor')." for line {$line->line_no} ({$document->number}).", [
                 'purchase_order_line_id' => $line->id,
@@ -568,30 +659,49 @@ class SubcontractService
     }
 
     /**
-     * Lock the purchase order and line and check the order may be operated on.
+     * Lock the purchase order and line, build the step's idempotency key and check the order may be operated on.
+     * A replay (the key was already posted) skips the status check: the earlier submission passed it, and
+     * retrying a lost response must return its document even when that step changed the status.
      *
      * @param  list<PurchaseOrderStatus>|null  $statuses  null: the receipt rules decide
-     * @return array{0: PurchaseOrder, 1: PurchaseOrderLine, 2: ProductionOrder}
+     * @return array{0: PurchaseOrder, 1: PurchaseOrderLine, 2: ProductionOrder, 3: string, 4: bool} order, line, production order, posting key, replay
      */
-    private function operable(PurchaseOrder $order, int $lineId, ?array $statuses, string $action): array
+    private function operable(PurchaseOrder $order, int $lineId, ?array $statuses, string $action, string $step, string $submission): array
     {
         $order = PurchaseOrder::query()->with('supplier')->whereKey($order->id)->lockForUpdate()->firstOrFail();
-
-        if ($statuses !== null && ! in_array($order->status, $statuses, true)) {
-            throw new DocumentStateException("Purchase order {$order->number} is {$order->status->label()}; you cannot {$action} it.", 'purchase_order_line_id');
-        }
-
         $line = PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->whereKey($lineId)->lockForUpdate()->first();
 
         if ($line === null || $line->line_type !== LineType::Subcontract) {
             throw new DocumentStateException('Choose a subcontract line of this purchase order.', 'purchase_order_line_id');
         }
 
+        $postKey = self::key($step, $order->company_id, $line->id, $submission);
+        $replay = $line->production_order_id !== null && PostingRequest::query()->where('idempotency_key', $postKey)->exists();
+
+        if (! $replay && $statuses !== null && ! in_array($order->status, $statuses, true)) {
+            throw new DocumentStateException("Purchase order {$order->number} is {$order->status->label()}; you cannot {$action} it.", 'purchase_order_line_id');
+        }
+
         if ($line->production_order_id === null) {
             throw new DocumentStateException("Line {$line->line_no} has no subcontract order yet; it is created when the purchase order is approved.", 'purchase_order_line_id');
         }
 
-        return [$order, $line, $this->productionOrder($line)];
+        return [$order, $line, $this->productionOrder($line), $postKey, $replay];
+    }
+
+    /** Write-offs take the reason codes the subcontract panel offers: active scrap or adjustment reasons. */
+    private function assertWriteOffReason(PurchaseOrder $order, int $reasonCodeId): void
+    {
+        $allowed = ReasonCode::query()
+            ->where('company_id', $order->company_id)
+            ->where('status', RecordStatus::Active)
+            ->whereIn('affects', array_map(fn (ReasonAffects $affects): string => $affects->value, self::WRITE_OFF_REASONS))
+            ->whereKey($reasonCodeId)
+            ->exists();
+
+        if (! $allowed) {
+            throw ValidationException::withMessages(['reason_code_id' => 'Choose an active scrap or adjustment reason code.']);
+        }
     }
 
     /**
@@ -611,16 +721,20 @@ class SubcontractService
         }
     }
 
-    /** Idempotency key of one action on one line for one submission. */
-    private function key(string $action, PurchaseOrderLine $line, string $submission): string
+    /**
+     * Idempotency key of one action on one line for one submission. posting_requests keys are global and at most
+     * 100 characters, so the key names the company and takes the client's UUID only:
+     * "pur-sc:{company}:{action}:{line}:{uuid}" is at most 7 + 20 + 1 + 9 + 1 + 20 + 1 + 36 = 95 characters.
+     */
+    public static function key(string $action, int $companyId, int $lineId, string $submission): string
     {
         $submission = trim($submission);
 
-        if ($submission === '') {
-            throw new DocumentStateException('The request has no idempotency key. Reload the page and try again.', 'idempotency_key');
+        if (! Str::isUuid($submission)) {
+            throw new DocumentStateException('The request has no valid idempotency key. Reload the page and try again.', 'idempotency_key');
         }
 
-        return "pur-sc:{$action}:{$line->id}:{$submission}";
+        return "pur-sc:{$companyId}:{$action}:{$lineId}:".strtolower($submission);
     }
 
     private function toBase(Item $item, PurchaseOrderLine $line, BigDecimal $qty, string $field): BigDecimal

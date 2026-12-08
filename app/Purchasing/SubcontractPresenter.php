@@ -38,6 +38,9 @@ use Illuminate\Support\Str;
  */
 class SubcontractPresenter
 {
+    /** Open subcontract orders per location whose components the "At subcontractors" page lists. */
+    public const int ORDERS_PER_LOCATION = 50;
+
     public function __construct(
         private readonly SubcontractService $subcontracts,
         private readonly ProductionOrderService $orders,
@@ -57,7 +60,7 @@ class SubcontractPresenter
         return [
             'send' => $move,
             'return' => $move,
-            'write_off' => Gate::allows('inventory.documents.post') && (! $approval || Gate::allows('inventory.adjustments.approve')),
+            'write_off' => $move && (! $approval || Gate::allows('inventory.adjustments.approve')),
             'receive' => $move,
         ];
     }
@@ -143,13 +146,15 @@ class SubcontractPresenter
             'reasonCodes' => ReasonCode::query()
                 ->where('company_id', $order->company_id)
                 ->where('status', RecordStatus::Active)
-                ->whereIn('affects', [ReasonAffects::Scrap->value, ReasonAffects::Adjustment->value])
+                ->whereIn('affects', array_map(fn (ReasonAffects $affects): string => $affects->value, SubcontractService::WRITE_OFF_REASONS))
                 ->orderBy('code')
                 ->get()
                 ->map(fn (ReasonCode $reason): array => ['id' => $reason->id, 'label' => $reason->code.' · '.$reason->name])
                 ->values()->all(),
             'today' => now()->toDateString(),
+            // A fresh key per page load; the panel puts it into a dialog each time the dialog opens.
             'idempotencyKey' => (string) Str::uuid(),
+            'can' => ['view_production_orders' => self::canViewProductionOrders()],
         ];
     }
 
@@ -194,31 +199,51 @@ class SubcontractPresenter
         }
 
         $orders = [];
-        $productionOrders = ProductionOrder::query()
+        $openStatuses = array_map(fn (ProductionOrderStatus $status): string => $status->value, ProductionOrderStatus::open());
+        $openQuery = fn () => ProductionOrder::query()
             ->where('company_id', $companyId)
             ->where('order_type', ProductionOrderType::Subcontract->value)
             ->whereIn('consume_location_id', $scope->pluck('id')->all())
-            ->whereIn('status', array_map(fn (ProductionOrderStatus $status): string => $status->value, ProductionOrderStatus::open()))
-            ->with(['consumeLocation'])
-            ->orderBy('id')
-            ->get();
+            ->whereIn('status', $openStatuses);
+        // Open subcontract lines are counted over every open order; the components there are read for the oldest
+        // ORDERS_PER_LOCATION open orders of each location (one ledger read per order), the rest is a "more" note.
+        $openLines = PurchaseOrderLine::query()
+            ->whereIn('id', $openQuery()->whereNotNull('purchase_order_line_id')->select('purchase_order_line_id'))
+            ->whereHas('order', fn ($query) => $query->whereNotIn('status', [PurchaseOrderStatus::Closed->value, PurchaseOrderStatus::Cancelled->value]))
+            ->count();
+        $productionOrders = collect();
+        $more = [];
+
+        foreach ($scope as $location) {
+            $atLocation = $openQuery()->where('consume_location_id', $location->id)->orderBy('id')->limit(self::ORDERS_PER_LOCATION + 1)->get();
+
+            if ($atLocation->count() > self::ORDERS_PER_LOCATION) {
+                $more[] = [
+                    'location' => $location->code,
+                    'count' => $openQuery()->where('consume_location_id', $location->id)->count() - self::ORDERS_PER_LOCATION,
+                ];
+                $atLocation = $atLocation->take(self::ORDERS_PER_LOCATION);
+            }
+
+            foreach ($atLocation as $production) {
+                $production->setRelation('consumeLocation', $location);
+                $productionOrders->push($production);
+            }
+        }
+
         $poLines = PurchaseOrderLine::query()->whereIn('id', $productionOrders->pluck('purchase_order_line_id')->filter()->all())->with('order')->get()->keyBy('id');
-        $openLines = 0;
+        $components = [];
 
         foreach ($productionOrders as $production) {
-            $at = $this->orders->componentsAtSubcontractor($production);
+            $components[$production->id] = $this->orders->componentsAtSubcontractor($production);
+        }
+
+        $items = Item::query()->with('baseUom')->whereIn('id', array_unique(array_merge([], ...array_map(array_keys(...), array_values($components)))))->get()->keyBy('id');
+
+        foreach ($productionOrders as $production) {
+            $at = $components[$production->id];
             $poLine = $poLines->get((int) $production->purchase_order_line_id);
             $closed = $poLine?->order !== null && in_array($poLine->order->status, [PurchaseOrderStatus::Closed, PurchaseOrderStatus::Cancelled], true);
-
-            if ($poLine !== null && ! $closed) {
-                $openLines++;
-            }
-
-            if ($at === []) {
-                continue;
-            }
-
-            $items = Item::query()->with('baseUom')->whereIn('id', array_keys($at))->get()->keyBy('id');
 
             foreach ($at as $itemId => $qty) {
                 $item = $items->get($itemId);
@@ -250,8 +275,15 @@ class SubcontractPresenter
             ],
             'stock' => $stock,
             'orders' => $orders,
-            'can' => ['view_values' => $values],
+            'more' => $more,
+            'can' => ['view_values' => $values, 'view_production_orders' => self::canViewProductionOrders()],
         ];
+    }
+
+    /** Production order numbers link to Manufacturing only for people who may open them there. */
+    public static function canViewProductionOrders(): bool
+    {
+        return Gate::allows('manufacturing.view');
     }
 
     /**

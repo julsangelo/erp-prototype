@@ -9,12 +9,14 @@ use App\Inventory\Enums\Feature;
 use App\Inventory\Enums\ItemClass;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\Tracking;
+use App\Inventory\Exceptions\DocumentStateException;
 use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Models\ApprovalStep;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\Location;
+use App\Models\PostingRequest;
 use App\Models\ProductionOrder;
 use App\Models\PurchaseJournalEntry;
 use App\Models\PurchaseOrder;
@@ -31,9 +33,11 @@ use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\ReceivingService;
+use App\Purchasing\SubcontractPresenter;
 use App\Purchasing\SubcontractService;
 use App\Purchasing\SupplierInvoiceService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Tests\Feature\Manufacturing\ManufacturingTestHelpers;
@@ -276,7 +280,9 @@ class SubcontractOperationsTest extends TestCase
         $payload = [...$this->componentsPayload($line, [[$this->rm1, '2']]), 'reason_code_id' => $reason->id];
 
         $this->actingAs($this->userWith(['inventory.documents.create']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertForbidden();
-        $this->actingAs($this->userWith(['inventory.documents.post']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertSessionHasNoErrors();
+        // A write-off creates and posts a scrap document: post alone is not enough.
+        $this->actingAs($this->userWith(['inventory.documents.post']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertForbidden();
+        $this->actingAs($this->userWith(['inventory.documents.create', 'inventory.documents.post']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertSessionHasNoErrors();
 
         $scrap = StockDocument::query()->where('doc_type', DocumentType::Scrap)->sole();
         $this->assertSame(DocumentStatus::Posted, $scrap->status);
@@ -284,9 +290,38 @@ class SubcontractOperationsTest extends TestCase
 
         $this->features(on: [Feature::AdjustmentApproval]);
         $payload['idempotency_key'] = (string) Str::uuid();
-        $this->actingAs($this->userWith(['inventory.documents.post']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertForbidden();
-        $this->actingAs($this->userWith(['inventory.documents.post', 'inventory.adjustments.approve']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertSessionHasNoErrors();
+        $this->actingAs($this->userWith(['inventory.documents.create', 'inventory.documents.post']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertForbidden();
+        $this->actingAs($this->userWith(['inventory.documents.create', 'inventory.documents.post', 'inventory.adjustments.approve']))->post(route('purchasing.orders.subcontract.write-off', $order), $payload)->assertSessionHasNoErrors();
         $this->assertSame('2.0000', $this->onHand($this->rm1, $this->sub));
+    }
+
+    public function test_write_off_needs_create_in_the_panel_and_takes_only_the_reason_codes_the_panel_offers(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->sole();
+        $this->send($order, [[$this->rm1, '6']]);
+
+        $this->actingAs($this->userWith(['purchasing.orders.view', 'inventory.documents.post']))->get(route('purchasing.orders.show', $order))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('subcontracting.lines.0.can.write_off', false));
+
+        $return = ReasonCode::query()->create(['company_id' => $order->company_id, 'code' => 'RET-X', 'name' => 'Customer return', 'affects' => 'return', 'status' => 'active']);
+        $offered = [];
+        $this->actingAs($this->admin)->get(route('purchasing.orders.show', $order))
+            ->assertInertia(function (AssertableInertia $page) use (&$offered) {
+                $offered = array_column($page->toArray()['props']['subcontracting']['reasonCodes'], 'id');
+
+                return $page;
+            });
+        $this->assertNotContains($return->id, $offered);
+        $this->assertNotEmpty($offered);
+
+        $payload = [...$this->componentsPayload($line, [[$this->rm1, '2']]), 'reason_code_id' => $return->id];
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.write-off', $order), $payload)
+            ->assertSessionHasErrors(['reason_code_id' => 'Choose an active scrap or adjustment reason code.']);
+        $this->assertSame(0, StockDocument::query()->where('doc_type', DocumentType::Scrap)->count());
+
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.write-off', $order), [...$payload, 'reason_code_id' => $offered[0]])->assertSessionHasNoErrors();
+        $this->assertSame('4.0000', $this->onHand($this->rm1, $this->sub));
     }
 
     // ------------------------------------------------------------------ receive
@@ -526,6 +561,231 @@ class SubcontractOperationsTest extends TestCase
         $this->actingAs($this->admin)->get(route('purchasing.orders.show', $order))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('subcontracting', null));
         $this->assertSame('0.0000', $this->onHand($this->rm1, $this->sub));
+    }
+
+    // ------------------------------------------------------------------ QA fixes
+
+    public function test_two_identical_receipts_with_their_own_keys_both_count_and_a_replay_does_not(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->sole();
+        $this->sendAll($order);
+
+        // Every page load hands the panel a new key (the panel puts it into a dialog each time it opens).
+        $keys = [];
+
+        foreach ([1, 2] as $visit) {
+            $this->actingAs($this->admin)->get(route('purchasing.orders.show', $order))
+                ->assertInertia(function (AssertableInertia $page) use (&$keys) {
+                    $keys[] = $page->toArray()['props']['subcontracting']['idempotencyKey'];
+
+                    return $page;
+                });
+        }
+
+        $this->assertNotSame($keys[0], $keys[1]);
+
+        $first = [...$this->receivePayload($line, '3'), 'idempotency_key' => $keys[0]];
+        $second = [...$this->receivePayload($line, '3'), 'idempotency_key' => $keys[1]];
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.receive', $order), $first)->assertSessionHasNoErrors();
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.receive', $order), $second)->assertSessionHasNoErrors();
+        $this->assertSame('6.0000', $line->refresh()->qty_received);
+        $this->assertSame(2, StockDocument::query()->where('doc_type', DocumentType::ProductionOutput)->count());
+
+        // The same submission again (a double click, a retried request) is a replay.
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.receive', $order), $second)->assertSessionHasNoErrors();
+        $this->assertSame('6.0000', $line->refresh()->qty_received);
+        $this->assertSame(2, StockDocument::query()->where('doc_type', DocumentType::ProductionOutput)->count());
+        $this->assertSame('6.0000', ProductionOrder::query()->findOrFail($line->production_order_id)->produced_qty);
+    }
+
+    public function test_keys_are_company_scoped_uuids_within_the_posting_key_column(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->sole();
+        $payload = $this->componentsPayload($line, [[$this->rm1, '4']]);
+
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.send-components', $order), [...$payload, 'idempotency_key' => 'not-a-uuid'])
+            ->assertSessionHasErrors('idempotency_key');
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.send-components', $order), [...$payload, 'idempotency_key' => str_repeat('k', 100)])
+            ->assertSessionHasErrors('idempotency_key');
+        $this->assertSame('0.0000', $this->onHand($this->rm1, $this->sub));
+
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.send-components', $order), $payload)->assertSessionHasNoErrors();
+        $key = "pur-sc:{$order->company_id}:send:{$line->id}:{$payload['idempotency_key']}";
+        $this->assertTrue(PostingRequest::query()->where('idempotency_key', $key)->exists());
+        $this->assertLessThanOrEqual(100, strlen(SubcontractService::key('write_off', PHP_INT_MAX, PHP_INT_MAX, (string) Str::uuid())));
+    }
+
+    public function test_retrying_a_lost_final_receipt_or_send_returns_the_first_result(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->sole();
+        $send = $this->componentsPayload($line, [[$this->rm1, '20'], [$this->rm2, '11']]);
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.send-components', $order), $send)->assertSessionHasNoErrors();
+        $inventory = InventorySetting::current();
+        $inventory->over_receipt_tolerance_pct = '0';
+        $inventory->save();
+
+        $receipt = $this->receivePayload($line, '10');
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.receive', $order), $receipt)->assertSessionHasNoErrors();
+        $this->assertSame(PurchaseOrderStatus::Received, $order->refresh()->status);
+
+        // The response was lost: the same submissions come again on a received order, beyond any tolerance.
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.receive', $order), $receipt)->assertSessionHasNoErrors();
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.send-components', $order), $send)->assertSessionHasNoErrors();
+        $this->assertSame('10.0000', $line->refresh()->qty_received);
+        $this->assertSame(1, StockDocument::query()->where('doc_type', DocumentType::ProductionOutput)->count());
+        $this->assertSame(1, StockDocument::query()->where('doc_type', DocumentType::Transfer)->count());
+
+        // A new submission is still refused.
+        $this->actingAs($this->admin)->post(route('purchasing.orders.subcontract.receive', $order), $this->receivePayload($line, '1'))->assertSessionHasErrors('good_qty');
+    }
+
+    public function test_an_amendment_that_changes_the_item_replaces_the_subcontract_order_or_drops_it_for_another_type(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->sole();
+        $old = ProductionOrder::query()->findOrFail($line->production_order_id);
+        $fg2 = $this->item('FG-2', ItemClass::FinishedGood);
+        $this->bom($fg2, '1', [[$this->rm1, '3']]);
+
+        app(PurchaseOrderService::class)->amend($order, $this->buyer, $this->payload(extra: ['id' => $line->id, 'item_id' => $fg2->id, 'uom_id' => $fg2->base_uom_id]), 'Other product');
+        $this->approveAll($order);
+
+        $this->assertSame(ProductionOrderStatus::Cancelled, $old->refresh()->status);
+        $new = ProductionOrder::query()->findOrFail($line->refresh()->production_order_id);
+        $this->assertNotSame($old->id, $new->id);
+        $this->assertSame($fg2->id, $new->item_id);
+        $this->assertSame($line->id, $new->purchase_order_line_id);
+        $this->assertSame(['30.0000'], $new->materials()->pluck('required_qty')->all());
+
+        // No longer a subcontract line: the order is cancelled and none replaces it.
+        app(PurchaseOrderService::class)->amend($order->refresh(), $this->buyer, $this->payload(extra: ['id' => $line->id, 'line_type' => 'service', 'item_id' => null, 'uom_id' => null, 'uom_label' => 'lot', 'description' => 'Packing service', 'expense_account' => '6100 Services']), 'Service only');
+        $this->approveAll($order);
+
+        $this->assertSame(ProductionOrderStatus::Cancelled, $new->refresh()->status);
+        $this->assertNull($line->refresh()->production_order_id);
+        $this->assertSame(0, ProductionOrder::query()->whereNotIn('status', [ProductionOrderStatus::Cancelled->value])->count());
+    }
+
+    public function test_an_amendment_cannot_change_the_item_or_bom_once_components_are_at_the_subcontractor(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->sole();
+        $production = ProductionOrder::query()->findOrFail($line->production_order_id);
+        $fg2 = $this->item('FG-2', ItemClass::FinishedGood);
+        $this->bom($fg2, '1', [[$this->rm1, '3']]);
+        $amended = $this->payload(extra: ['id' => $line->id, 'item_id' => $fg2->id, 'uom_id' => $fg2->base_uom_id]);
+
+        // Raised before anything was sent, approved after components went out: refused at approval.
+        app(PurchaseOrderService::class)->amend($order, $this->buyer, $amended, 'Other product');
+        $this->send($order, [[$this->rm1, '2']]);
+
+        try {
+            $this->approveAll($order);
+            $this->fail('The amendment was applied with components at the subcontractor.');
+        } catch (DocumentStateException $exception) {
+            $this->assertStringContainsString('Return or write off components still at the subcontractor', $exception->getMessage());
+        }
+
+        $this->assertSame($production->id, $line->refresh()->production_order_id);
+        $this->assertSame($this->fg->id, $line->item_id);
+        $this->assertNotSame(ProductionOrderStatus::Cancelled, $production->refresh()->status);
+
+        // Raised now: refused straight away.
+        $fresh = $this->sentOrder();
+        $freshLine = $fresh->lines()->sole();
+        $this->send($fresh, [[$this->rm1, '2']]);
+        $this->actingAs($this->buyer)->post(route('purchasing.orders.amend', $fresh), [...$this->payload(extra: ['id' => $freshLine->id, 'item_id' => $fg2->id, 'uom_id' => $fg2->base_uom_id]), 'change_note' => 'Other product'])
+            ->assertSessionHasErrors('lines.0.item_id');
+        $this->assertStringContainsString('cannot change: components are at the subcontractor', (string) session('errors')->first('lines.0.item_id'));
+        $this->assertNull($fresh->refresh()->pending_revision);
+    }
+
+    public function test_a_draft_cannot_keep_its_subcontract_lines_under_a_supplier_that_is_not_a_subcontractor(): void
+    {
+        $service = app(PurchaseOrderService::class);
+        $draft = $service->createDraft($this->buyer, $this->payload());
+        $plain = Supplier::factory()->create(['is_subcontractor' => false]);
+        $payload = $this->payload(extra: ['id' => $draft->lines()->sole()->id]);
+        $payload['supplier_id'] = $plain->id;
+
+        $this->actingAs($this->buyer)->put(route('purchasing.orders.update', $draft), $payload)
+            ->assertSessionHasErrors(['lines.0.line_type' => 'Subcontract lines need a supplier flagged as a subcontractor.']);
+        $this->assertSame($this->contractor->id, $draft->refresh()->supplier_id);
+    }
+
+    public function test_the_at_subcontractors_page_reads_items_once_and_caps_the_open_orders_per_location(): void
+    {
+        $order = $this->sentOrder();
+        $this->send($order, [[$this->rm1, '2'], [$this->rm2, '1']]);
+        $itemQueries = function (): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->actingAs($this->admin)->get(route('purchasing.subcontractors.index'))->assertOk();
+            $count = count(array_filter(DB::getQueryLog(), fn (array $query): bool => preg_match('/from "items"/', $query['query']) === 1));
+            DB::disableQueryLog();
+
+            return $count;
+        };
+        $one = $itemQueries();
+
+        foreach ([1, 2] as $more) {
+            $this->send($this->sentOrder(), [[$this->rm1, '2'], [$this->rm2, '1']]);
+        }
+
+        $this->assertSame($one, $itemQueries(), 'Items are read once for all the orders on the page.');
+
+        $this->actingAs($this->admin)->get(route('purchasing.subcontractors.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('more', [])->where('summary.open_lines', 3)->has('orders', 6));
+
+        // More open orders than the page reads at one location: the oldest are listed, the rest is a note.
+        $template = ProductionOrder::query()->orderBy('id')->firstOrFail();
+
+        foreach (range(1, SubcontractPresenter::ORDERS_PER_LOCATION - 2) as $copy) {
+            $template->replicate()->forceFill(['number' => 'SC-COPY-'.$copy, 'purchase_order_line_id' => null])->save();
+        }
+
+        $this->actingAs($this->admin)->get(route('purchasing.subcontractors.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('more', [['location' => 'SUB-ACME', 'count' => 1]])
+                ->where('summary.open_lines', 3)
+                ->has('orders', 6));
+    }
+
+    public function test_production_order_links_need_the_manufacturing_view_key(): void
+    {
+        $order = $this->sentOrder();
+        $this->send($order, [[$this->rm1, '2']]);
+
+        $this->actingAs($this->admin)->get(route('purchasing.subcontractors.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.view_production_orders', true));
+        $this->actingAs($this->admin)->get(route('purchasing.orders.show', $order))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('subcontracting.can.view_production_orders', true));
+
+        $viewer = $this->userWith(['purchasing.orders.view']);
+        $this->actingAs($viewer)->get(route('purchasing.subcontractors.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.view_production_orders', false)->where('orders.0.production_order', ProductionOrder::query()->value('number')));
+        $this->actingAs($viewer)->get(route('purchasing.orders.show', $order))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('subcontracting.can.view_production_orders', false));
+    }
+
+    public function test_voiding_dates_the_fee_reversal_like_the_invoice_reversal_journal(): void
+    {
+        $order = $this->fullyReceivedOrder();
+        $production = ProductionOrder::query()->findOrFail($order->lines()->sole()->production_order_id);
+        $service = app(SupplierInvoiceService::class);
+        $invoice = $service->create($this->buyer, [...$this->invoicePayload($order->lines()->sole(), '10', '16'), 'invoice_date' => now()->subDays(3)->toDateString()], true);
+        $invoice = $service->post($invoice, User::factory()->withRole('accountant')->create());
+        $this->travel(1)->days();
+
+        $service->void($invoice->refresh(), User::factory()->withRole('accountant')->create(), 'Wrong price');
+
+        $reversal = PurchaseJournalEntry::query()->where('source_id', $invoice->id)->where('memo', 'like', 'Void%')->orderBy('id')->firstOrFail();
+        $fee = InventoryJournalEntry::query()->where('production_order_id', $production->id)->whereNull('stock_document_id')->orderByDesc('id')->firstOrFail();
+        $this->assertSame(['5180', '1160'], [$fee->debit_account, $fee->credit_account]);
+        $this->assertSame($reversal->entry_date->toDateString(), $fee->entry_date->toDateString());
     }
 
     // ------------------------------------------------------------------ helpers

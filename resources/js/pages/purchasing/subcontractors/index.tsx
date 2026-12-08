@@ -50,7 +50,9 @@ type Props = {
     };
     stock: StockRow[];
     orders: OrderRow[];
-    can: { view_values: boolean };
+    /** Locations with more open subcontract orders than the page reads. */
+    more: { location: string; count: number }[];
+    can: { view_values: boolean; view_production_orders: boolean };
 };
 
 export default function SubcontractorStock({
@@ -59,6 +61,7 @@ export default function SubcontractorStock({
     summary,
     stock,
     orders,
+    more,
     can,
 }: Props) {
     return (
@@ -246,16 +249,22 @@ export default function SubcontractorStock({
                                         )}
                                     </TableCell>
                                     <TableCell>
-                                        <Link
-                                            href={
-                                                productionOrderShow(
-                                                    row.production_order_id,
-                                                ).url
-                                            }
-                                            className="font-mono text-xs hover:underline"
-                                        >
-                                            {row.production_order}
-                                        </Link>
+                                        {can.view_production_orders ? (
+                                            <Link
+                                                href={
+                                                    productionOrderShow(
+                                                        row.production_order_id,
+                                                    ).url
+                                                }
+                                                className="font-mono text-xs hover:underline"
+                                            >
+                                                {row.production_order}
+                                            </Link>
+                                        ) : (
+                                            <span className="font-mono text-xs">
+                                                {row.production_order}
+                                            </span>
+                                        )}
                                     </TableCell>
                                     <TableCell>{row.item}</TableCell>
                                     <TableCell className={numCell}>
@@ -288,6 +297,17 @@ export default function SubcontractorStock({
                         </TableBody>
                     </Table>
                 </div>
+                {more.map((note) => (
+                    <p
+                        key={note.location}
+                        className="text-sm text-muted-foreground"
+                    >
+                        {note.location}: the oldest open subcontract orders are
+                        listed; {note.count} more{' '}
+                        {note.count === 1 ? 'order is' : 'orders are'} not shown
+                        here. Close finished orders to see them.
+                    </p>
+                ))}
             </section>
 
             <ul className="grid list-disc gap-1 pl-5 text-sm text-muted-foreground">

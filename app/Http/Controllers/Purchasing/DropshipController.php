@@ -63,12 +63,13 @@ class DropshipController extends Controller
             'received_by_name' => ['required', 'string', 'max:150'],
             'supplier_dr_no' => ['required', 'string', 'max:100'],
             'photo' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
-            'idempotency_key' => ['required', 'string', 'max:100'],
+            'idempotency_key' => ['required', 'uuid'],
             'lines' => ['required', 'array', 'max:200'],
             'lines.*.purchase_order_line_id' => ['required', 'integer'],
             'lines.*.qty' => ['nullable', 'numeric', 'gt:0', 'max:999999999'],
             'lines.*.lot_no' => ['nullable', 'string', 'max:64'],
         ], [
+            'idempotency_key.uuid' => 'This form is out of date. Reload the page and try again.',
             'delivered_on.required' => 'Enter the delivery date.',
             'received_by_name.required' => 'Enter who received the goods at the customer.',
             'supplier_dr_no.required' => "Enter the supplier's delivery receipt (DR) number.",
@@ -184,24 +185,38 @@ class DropshipController extends Controller
 
             fputcsv($out, ['Delivered', 'PO', 'Customer', 'Customer ref', 'Supplier DR', 'Received by', 'DS document', 'Items', ...($prices ? ['Clearing (PHP)'] : [])], escape: '');
 
-            foreach ($query->lazyById(200) as $confirmation) {
-                $row = $this->presenter->rows(collect([$confirmation]), $prices, null)[0];
-                $items = implode('; ', array_map(fn (array $item): string => "{$item['item']} × {$item['qty']} {$item['unit']}".($item['lot_no'] ? " (lot {$item['lot_no']})" : ''), $row['items']));
-                fputcsv($out, array_map($this->neutraliseFormula(...), [
-                    $row['delivered_on'],
-                    $row['order']['number'] ?? '',
-                    $row['customer'] ?? '',
-                    $row['customer_ref'] ?? '',
-                    $row['supplier_dr_no'],
-                    $row['received_by_name'],
-                    $row['document']['number'] ?? '',
-                    $items,
-                    ...($prices ? [str_replace(',', '', (string) $row['clearing'])] : []),
-                ]), escape: '');
-            }
+            // Chunks keep the delivered_on order (lazyById would page by id); rows are built per chunk.
+            $query->chunk(200, function ($confirmations) use ($out, $prices): void {
+                foreach ($this->presenter->rows($confirmations, $prices, null) as $row) {
+                    $this->exportRow($out, $row, $prices);
+                }
+            });
 
             fclose($out);
         }, 'dropship-not-yet-billed-'.now()->format('Ymd').'.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    /**
+     * @param  resource  $out
+     * @param  array<string, mixed>  $row
+     */
+    private function exportRow($out, array $row, bool $prices): void
+    {
+        /** @var list<array{item: string, qty: string, unit: string, lot_no: string|null}> $lines */
+        $lines = $row['items'];
+        $items = implode('; ', array_map(fn (array $item): string => "{$item['item']} × {$item['qty']} {$item['unit']}".($item['lot_no'] ? " (lot {$item['lot_no']})" : ''), $lines));
+
+        fputcsv($out, array_map($this->neutraliseFormula(...), [
+            $row['delivered_on'],
+            $row['order']['number'] ?? '',
+            $row['customer'] ?? '',
+            $row['customer_ref'] ?? '',
+            $row['supplier_dr_no'],
+            $row['received_by_name'],
+            $row['document']['number'] ?? '',
+            $items,
+            ...($prices ? [str_replace(',', '', (string) $row['clearing'])] : []),
+        ]), escape: '');
     }
 
     public function markBilled(Request $request, DropshipConfirmation $dropshipConfirmation): RedirectResponse

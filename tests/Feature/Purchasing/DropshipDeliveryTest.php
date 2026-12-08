@@ -12,6 +12,7 @@ use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\Location;
+use App\Models\PostingRequest;
 use App\Models\PurchaseJournalEntry;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -24,6 +25,7 @@ use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Models\VendorReturn;
+use App\Purchasing\DropshipService;
 use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\SupplierInvoiceStatus;
@@ -32,8 +34,12 @@ use App\Purchasing\PurchaseOrderService;
 use App\Purchasing\PurchaseOrderSupplySource;
 use App\Purchasing\SupplierInvoiceService;
 use App\Purchasing\VendorReturnService;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -558,6 +564,138 @@ class DropshipDeliveryTest extends TestCase
         $this->actingAs($this->accountant)->post(route('purchasing.dropship.billed', $confirmation), ['billed_reference' => 'X'])->assertNotFound();
 
         $this->assertSame(1, DropshipConfirmation::query()->count());
+        $this->assertNull($confirmation->refresh()->billed_at);
+    }
+
+    // ------------------------------------------------------------------ QA fixes
+
+    public function test_an_order_with_a_confirmed_delivery_stays_drop_ship_even_after_the_reversal(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->firstOrFail();
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']])->assertSessionHasNoErrors();
+        $this->reverse(StockDocument::query()->where('doc_type', DocumentType::Dropship)->sole())->assertSessionHasNoErrors();
+        $this->assertSame('0.0000', $line->refresh()->qty_received);
+
+        $this->actingAs($this->buyer)
+            ->post(route('purchasing.orders.amend', $order), [
+                'supplier_id' => $this->supplier->id,
+                'order_date' => now()->toDateString(),
+                'is_dropship' => false,
+                'lines' => [['id' => $line->id, 'line_type' => 'stock', 'item_id' => $this->bottle->id, 'qty' => '100', 'uom_id' => $this->bottle->base_uom_id, 'unit_price' => '8.50', 'vat_type' => 'vatable']],
+            ])
+            ->assertSessionHasErrors(['is_dropship' => "Deliveries to the customer were already confirmed on {$order->number}, so it stays a drop-ship order."]);
+        $this->assertNull($order->refresh()->pending_revision);
+        $this->assertTrue($order->is_dropship);
+    }
+
+    public function test_reversing_a_delivery_locks_its_confirmation_like_mark_billed_does(): void
+    {
+        $order = $this->sentOrder();
+        $this->confirm($order, [['purchase_order_line_id' => $order->lines()->value('id'), 'qty' => '10']])->assertSessionHasNoErrors();
+        $document = StockDocument::query()->where('doc_type', DocumentType::Dropship)->sole();
+
+        // SQLite drops FOR UPDATE; a grammar that keeps it as a comment shows which reads lock.
+        $connection = DB::connection();
+        $connection->setQueryGrammar(new class($connection) extends SQLiteGrammar
+        {
+            protected function compileLock(Builder $query, $value)
+            {
+                return $value === true ? '/* for update */' : '';
+            }
+        });
+        $locked = [];
+        DB::listen(function (QueryExecuted $query) use (&$locked): void {
+            if (str_contains($query->sql, 'from "dropship_confirmations"') && str_contains($query->sql, '/* for update */')) {
+                $locked[] = $query->sql;
+            }
+        });
+
+        try {
+            $this->reverse($document)->assertSessionHasNoErrors();
+        } finally {
+            $connection->useDefaultQueryGrammar();
+        }
+
+        $this->assertNotNull($document->refresh()->reversed_by_id);
+        $this->assertNotEmpty($locked, 'The reversal reads the confirmation without a lock.');
+    }
+
+    public function test_the_key_is_a_uuid_and_the_posting_key_is_company_scoped(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->firstOrFail();
+
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['idempotency_key' => str_repeat('k', 100)])
+            ->assertSessionHasErrors('idempotency_key');
+        $this->assertSame(0, DropshipConfirmation::query()->count());
+
+        $key = (string) Str::uuid();
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['idempotency_key' => $key])->assertSessionHasNoErrors();
+        $this->assertTrue(PostingRequest::query()->where('idempotency_key', "dropship-confirm:{$order->company_id}:{$key}")->exists());
+        $this->assertLessThanOrEqual(100, strlen(DropshipService::postingKey(PHP_INT_MAX, $key)));
+    }
+
+    public function test_the_list_and_the_export_read_returns_once_per_page_and_export_keeps_the_delivery_date_order(): void
+    {
+        $order = $this->sentOrder();
+        $line = $order->lines()->firstOrFail();
+        $returnQueries = function (callable $request): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $request();
+            $count = count(array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], 'from "vendor_return_lines"')));
+            DB::disableQueryLog();
+
+            return $count;
+        };
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['supplier_dr_no' => 'DR-LATE'])->assertSessionHasNoErrors();
+        $orderPage = $returnQueries(fn () => $this->actingAs($this->buyer)->get(route('purchasing.orders.show', $order))->assertOk());
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['supplier_dr_no' => 'DR-EARLY', 'delivered_on' => now()->subDay()->toDateString()])->assertSessionHasNoErrors();
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['supplier_dr_no' => 'DR-MID'])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, $returnQueries(fn () => $this->actingAs($this->accountant)->get(route('purchasing.dropship.index'))->assertOk()));
+        $this->assertSame($orderPage, $returnQueries(fn () => $this->actingAs($this->buyer)->get(route('purchasing.orders.show', $order))->assertOk()));
+
+        $csv = '';
+        $queries = $returnQueries(function () use (&$csv): void {
+            $csv = (string) $this->actingAs($this->accountant)->get(route('purchasing.dropship.export'))->streamedContent();
+        });
+        $this->assertSame(1, $queries);
+        $early = strpos($csv, 'DR-EARLY');
+        $late = strpos($csv, 'DR-LATE');
+        $this->assertNotFalse($early);
+        $this->assertNotFalse($late);
+        $this->assertLessThan($late, $early);
+    }
+
+    public function test_a_fully_returned_delivery_is_not_open_and_cannot_be_marked_billed(): void
+    {
+        $this->setFeature(PurchasingFeature::VendorReturns, true);
+        $order = $this->sentOrder();
+        $line = $order->lines()->firstOrFail();
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '40']])->assertSessionHasNoErrors();
+        $delivery = StockDocumentLine::query()->whereHas('document', fn ($query) => $query->where('doc_type', DocumentType::Dropship))->sole();
+        $service = app(VendorReturnService::class);
+        $return = $service->create($order, $this->buyer, [
+            'settlement' => 'debit_memo',
+            'reason' => 'Customer refused the whole lot.',
+            'lines' => [['stock_document_line_id' => $delivery->id, 'qty' => '40']],
+        ]);
+        $return->status = VendorReturnStatus::Approved;
+        $return->save();
+        $service->ship($return, $this->clerk);
+        $confirmation = DropshipConfirmation::query()->sole();
+
+        $this->actingAs($this->accountant)
+            ->get(route('purchasing.dropship.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('deliveries.data', [])->where('counts.open', 0));
+        $csv = (string) $this->actingAs($this->accountant)->get(route('purchasing.dropship.export'))->streamedContent();
+        $this->assertStringNotContainsString((string) StockDocument::query()->whereKey($delivery->document_id)->value('number'), $csv);
+
+        $this->actingAs($this->accountant)->post(route('purchasing.dropship.billed', $confirmation), ['billed_reference' => 'CI-1'])
+            ->assertSessionHasErrors('document');
+        $this->assertStringContainsString('there is nothing to bill', (string) session('errors')->first('document'));
         $this->assertNull($confirmation->refresh()->billed_at);
     }
 

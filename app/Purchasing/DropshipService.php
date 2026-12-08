@@ -16,16 +16,21 @@ use App\Models\Item;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchasingSetting;
+use App\Models\StockDocumentLine;
 use App\Models\Uom;
 use App\Models\User;
+use App\Models\VendorReturnLine;
 use App\Purchasing\Enums\LineType;
 use App\Purchasing\Enums\PurchasingFeature;
+use App\Purchasing\Enums\VendorReturnStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -106,6 +111,11 @@ class DropshipService
     {
         $rows = array_map(fn (array $line): int => $line['row'], $data['lines']);
         $stored = null;
+        $idempotencyKey = strtolower(trim($idempotencyKey));
+
+        if (! Str::isUuid($idempotencyKey)) {
+            throw new DocumentStateException('The request has no valid idempotency key. Reload the page and try again.', 'idempotency_key');
+        }
 
         try {
             return DB::transaction(function () use ($order, $user, $data, $photo, $idempotencyKey, &$stored): DropshipConfirmation {
@@ -157,7 +167,7 @@ class DropshipService
                     'notes' => "Supplier DR {$data['supplier_dr_no']}, received by {$data['received_by_name']}",
                     'lines' => $lines,
                 ], $order);
-                $document = $this->posting->post($document->refresh(), $user, 'dropship-confirm-'.$idempotencyKey);
+                $document = $this->posting->post($document->refresh(), $user, self::postingKey($order->company_id, $idempotencyKey));
 
                 if ($photo !== null) {
                     $stored = $photo->store("dropship/{$order->company_id}", self::DISK);
@@ -224,6 +234,12 @@ class DropshipService
                 throw new DocumentStateException("{$number} was reversed; there is nothing to bill.");
             }
 
+            $clearing = $this->clearing(StockDocumentLine::query()->where('document_id', $confirmation->stock_document_id)->get());
+
+            if (! $clearing['delivered']->minus($clearing['returned'])->isPositive()) {
+                throw new DocumentStateException("Everything delivered with {$number} came back from the customer and went back to the supplier; there is nothing to bill.");
+            }
+
             if ($confirmation->created_by === $user->id) {
                 throw new DocumentStateException('You confirmed this delivery, so someone else must mark it billed.');
             }
@@ -243,6 +259,71 @@ class DropshipService
 
             return $confirmation;
         }, attempts: 3);
+    }
+
+    /**
+     * Inventory posting key of a confirmation: company-scoped (posting_requests keys are global) and within the
+     * 100 characters of the column: "dropship-confirm:{company}:{uuid}" is at most 17 + 20 + 1 + 36 = 74.
+     */
+    public static function postingKey(int $companyId, string $uuid): string
+    {
+        return "dropship-confirm:{$companyId}:{$uuid}";
+    }
+
+    /**
+     * Drop-ship clearing of DS delivery lines, in pesos (4 dp per line): the delivered value and the customer
+     * returns already shipped back to the supplier (their DS return credits the clearing account).
+     *
+     * @param  iterable<StockDocumentLine>  $lines
+     * @param  array<int, BigDecimal>|null  $returned  returned value per line id (returnedByLine); read when null
+     * @return array{delivered: BigDecimal, returned: BigDecimal}
+     */
+    public function clearing(iterable $lines, ?array $returned = null): array
+    {
+        $delivered = BigDecimal::zero();
+        $ids = [];
+
+        foreach ($lines as $line) {
+            $delivered = $delivered->plus(BigDecimal::of($line->qty)->multipliedBy($line->unit_cost ?? '0')->toScale(4, RoundingMode::HalfUp));
+            $ids[] = $line->id;
+        }
+
+        $returned ??= $this->returnedByLine($ids);
+        $back = BigDecimal::zero();
+
+        foreach ($ids as $id) {
+            $back = $back->plus($returned[$id] ?? BigDecimal::zero());
+        }
+
+        return ['delivered' => $delivered, 'returned' => $back];
+    }
+
+    /**
+     * Value of the customer returns shipped back to the supplier per DS line id, in one query.
+     *
+     * @param  list<int>  $lineIds
+     * @return array<int, BigDecimal>
+     */
+    public function returnedByLine(array $lineIds): array
+    {
+        if ($lineIds === []) {
+            return [];
+        }
+
+        $values = [];
+        $rows = VendorReturnLine::query()
+            ->join('vendor_returns', 'vendor_returns.id', '=', 'vendor_return_lines.vendor_return_id')
+            ->whereIn('vendor_return_lines.stock_document_line_id', $lineIds)
+            ->whereIn('vendor_returns.status', [VendorReturnStatus::Shipped->value, VendorReturnStatus::Settled->value])
+            ->toBase()
+            ->get(['vendor_return_lines.stock_document_line_id', 'vendor_return_lines.qty', 'vendor_return_lines.unit_cost']);
+
+        foreach ($rows as $row) {
+            $id = (int) $row->stock_document_line_id;
+            $values[$id] = ($values[$id] ?? BigDecimal::zero())->plus(BigDecimal::of((string) $row->qty)->multipliedBy((string) $row->unit_cost)->toScale(4, RoundingMode::HalfUp));
+        }
+
+        return $values;
     }
 
     /**

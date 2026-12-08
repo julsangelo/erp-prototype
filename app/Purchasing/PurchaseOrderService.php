@@ -14,6 +14,7 @@ use App\Models\ApprovalStep;
 use App\Models\Bom;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\DropshipConfirmation;
 use App\Models\Item;
 use App\Models\Location;
 use App\Models\PurchaseOrder;
@@ -468,6 +469,12 @@ class PurchaseOrderService
         $before = $order->total;
 
         $this->assertReceiptsKept($order, $snapshot['lines']);
+
+        // Deliveries recorded since the amendment was raised keep the order's kind of receiving.
+        if (($refusal = $this->dropshipFlipRefusal($order, (bool) ($snapshot['header']['is_dropship'] ?? false))) !== null) {
+            throw new DocumentStateException($refusal, 'is_dropship');
+        }
+
         $this->callOffs->onAmended($order, $snapshot['lines']);
         $requestIds = $this->conversion->requestIdsOfOrder($order->id);
         $this->applyHeader($order, $snapshot);
@@ -475,7 +482,7 @@ class PurchaseOrderService
         $order->pending_revision = null;
         $order->save();
         $order->unsetRelation('pendingRevision');
-        app(SubcontractService::class)->beforeAmendment($order, array_values(array_filter(array_column($snapshot['lines'], 'id'))), $approver);
+        app(SubcontractService::class)->beforeAmendment($order, $snapshot['lines'], $approver);
         $this->syncLines($order, $snapshot['lines']);
         app(SubcontractService::class)->afterAmendment($order, $approver);
         // A qty cut down to what is already received can complete the order.
@@ -700,6 +707,11 @@ class PurchaseOrderService
         }
 
         $dropship = $this->dropship($data, $settings, $order, $lines, $errors);
+
+        if ($order !== null && $order->exists && ($refusal = $this->dropshipFlipRefusal($order, $dropship['is_dropship'])) !== null) {
+            $errors['is_dropship'] = $refusal;
+        }
+
         $lines = $this->callOffs->check($lines, $supplier, $currency, is_string($orderDate) ? $orderDate : now()->toDateString(), $order, $amending, $errors);
         $linked = [];
 
@@ -817,6 +829,28 @@ class PurchaseOrderService
         }
 
         return ['is_dropship' => true, ...$fields];
+    }
+
+    /**
+     * Why the order cannot switch between drop-ship and regular receiving, or null when it can (or does not
+     * switch): once goods were received or a delivery to the customer was confirmed (even a reversed one), goods
+     * receipts would become unreturnable or goods could be both received and delivered.
+     */
+    private function dropshipFlipRefusal(PurchaseOrder $order, bool $dropship): ?string
+    {
+        if ($dropship === $order->is_dropship) {
+            return null;
+        }
+
+        $received = PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->where('qty_received', '>', 0)->exists();
+
+        if (! $received && ! DropshipConfirmation::query()->where('purchase_order_id', $order->id)->exists()) {
+            return null;
+        }
+
+        return $order->is_dropship
+            ? "Deliveries to the customer were already confirmed on {$order->number}, so it stays a drop-ship order."
+            : "Goods were already received on {$order->number}, so it cannot become a drop-ship order.";
     }
 
     /**
@@ -955,8 +989,10 @@ class PurchaseOrderService
         } elseif ($type === LineType::Stock && ! $settings->enabled(PurchasingFeature::StockLines) && $live?->line_type !== LineType::Stock) {
             // Switching stock lines off stops new stock lines; lines that already are stock keep their type.
             $errors["{$key}.line_type"] = 'Stock lines are switched off in Purchasing settings. Use non-stock, service or asset.';
-        } elseif ($type === LineType::Subcontract && $live?->line_type !== LineType::Subcontract) {
-            if (! $settings->enabled(PurchasingFeature::Subcontracting)) {
+        } elseif ($type === LineType::Subcontract) {
+            // Switching subcontracting off stops new subcontract lines; every subcontract line, kept ones too
+            // (the draft's supplier may have changed), needs a supplier flagged as a subcontractor.
+            if ($live?->line_type !== LineType::Subcontract && ! $settings->enabled(PurchasingFeature::Subcontracting)) {
                 $errors["{$key}.line_type"] = 'Subcontracting is switched off in Purchasing settings.';
             } elseif (! $supplier->is_subcontractor) {
                 $errors["{$key}.line_type"] = 'Subcontract lines need a supplier flagged as a subcontractor.';
@@ -1082,6 +1118,14 @@ class PurchaseOrderService
 
             if ($qty !== null && $qty->isLessThan($received)) {
                 $errors["{$key}.qty"] = "The qty cannot go below the {$live->qty_received} already received.";
+            }
+
+            // A new item, BOM or type replaces the line's subcontract order: only while it can still be cancelled.
+            $replaced = $type !== LineType::Subcontract || $live->item_id !== $item?->id || $live->bom_id !== $bomId;
+
+            if ($replaced && $live->line_type === LineType::Subcontract && $live->production_order_id !== null && ! isset($errors["{$key}.line_type"])
+                && ($refusal = app(SubcontractService::class)->replacementRefusal($live)) !== null) {
+                $errors["{$key}.item_id"] = $refusal;
             }
         }
 

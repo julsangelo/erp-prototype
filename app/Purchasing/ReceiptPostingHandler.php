@@ -53,9 +53,10 @@ class ReceiptPostingHandler
         }
 
         if ($original->doc_type === DocumentType::Dropship) {
-            $billed = DropshipConfirmation::query()->where('stock_document_id', $original->id)->whereNotNull('billed_at')->first();
+            // Locked like DropshipService::markBilled locks it, so a reversal and Mark billed never both pass.
+            $billed = DropshipConfirmation::query()->where('stock_document_id', $original->id)->lockForUpdate()->first();
 
-            if ($billed !== null) {
+            if ($billed?->billed_at !== null) {
                 throw new DocumentStateException("Drop-ship delivery {$original->number} is already marked billed to the customer ({$billed->billed_reference}), so it cannot be reversed.");
             }
         }

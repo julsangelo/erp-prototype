@@ -59,6 +59,8 @@ class SubcontractController extends Controller
 
     public function writeOff(Request $request, PurchaseOrder $order): RedirectResponse
     {
+        // A write-off creates and posts a scrap document: the same keys as sending, plus approve under adjustment approval.
+        Gate::authorize('inventory.documents.create');
         Gate::authorize('inventory.documents.post');
 
         if (InventorySetting::current()->enabled(Feature::AdjustmentApproval)) {
@@ -87,11 +89,12 @@ class SubcontractController extends Controller
             'expiry_date' => ['nullable', 'date_format:Y-m-d'],
             'output_location_id' => ['nullable', 'integer'],
             'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
-            'idempotency_key' => ['required', 'string', 'max:100'],
+            'idempotency_key' => ['required', 'uuid'],
             'materials' => ['nullable', 'array', 'max:200'],
             'materials.*.item_id' => ['required', 'integer'],
             'materials.*.qty' => ['required', 'numeric', 'min:0', 'max:999999999'],
         ], [
+            'idempotency_key.uuid' => 'This form is out of date. Reload the page and try again.',
             'good_qty.required' => 'Enter the good qty received (0 when only scrap is reported).',
             'date.before_or_equal' => 'The receipt date cannot be in the future.',
             'materials.*.qty.required' => 'Enter the qty used, or 0.',
@@ -126,7 +129,7 @@ class SubcontractController extends Controller
         $validated = $request->validate([
             'purchase_order_line_id' => ['required', 'integer'],
             'date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
-            'idempotency_key' => ['required', 'string', 'max:100'],
+            'idempotency_key' => ['required', 'uuid'],
             'lines' => ['required', 'array', 'min:1', 'max:200'],
             'lines.*.item_id' => ['required', 'integer'],
             'lines.*.qty' => ['nullable', 'numeric', 'min:0', 'max:999999999'],
@@ -134,6 +137,7 @@ class SubcontractController extends Controller
             'lines.*.lot_no' => ['nullable', 'string', 'max:64'],
         ], [
             'lines.required' => 'Add at least one component.',
+            'idempotency_key.uuid' => 'This form is out of date. Reload the page and try again.',
             'date.before_or_equal' => 'The date cannot be in the future.',
         ]);
 

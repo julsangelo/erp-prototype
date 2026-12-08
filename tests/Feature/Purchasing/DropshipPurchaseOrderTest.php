@@ -3,6 +3,7 @@
 namespace Tests\Feature\Purchasing;
 
 use App\Approvals\ApprovalService;
+use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\InventoryBootstrapper;
 use App\Models\ApprovalStep;
 use App\Models\Company;
@@ -191,6 +192,57 @@ class DropshipPurchaseOrderTest extends TestCase
         $this->actingAs($this->buyer)
             ->post(route('purchasing.orders.amend', $order), $bad)
             ->assertSessionHasErrors('lines.1.line_type');
+    }
+
+    public function test_the_drop_ship_flag_cannot_flip_once_goods_were_received_or_delivered(): void
+    {
+        // A drop-ship order with a delivered qty cannot become a regular order.
+        $order = $this->sent();
+        $line = $order->lines()->firstOrFail();
+        $line->forceFill(['qty_received' => '10'])->save();
+        $payload = $this->payload();
+        $payload['lines'][0]['id'] = $line->id;
+        $payload['is_dropship'] = false;
+
+        $this->actingAs($this->buyer)->post(route('purchasing.orders.amend', $order), $payload)
+            ->assertSessionHasErrors(['is_dropship' => "Deliveries to the customer were already confirmed on {$order->number}, so it stays a drop-ship order."]);
+        $this->assertNull($order->refresh()->pending_revision);
+
+        // A regular order with received goods cannot become drop-ship.
+        $service = app(PurchaseOrderService::class);
+        $regular = $service->submit($service->createDraft($this->buyer, [...$this->payload(), 'is_dropship' => false]), $this->buyer);
+        $this->approveAll($regular);
+        $regular = $service->send($regular->refresh(), $this->buyer)->refresh();
+        $this->assertFalse($regular->is_dropship);
+        $regularLine = $regular->lines()->firstOrFail();
+        $regularLine->forceFill(['qty_received' => '5'])->save();
+        $payload = $this->payload();
+        $payload['lines'][0]['id'] = $regularLine->id;
+
+        $this->actingAs($this->buyer)->post(route('purchasing.orders.amend', $regular), $payload)
+            ->assertSessionHasErrors(['is_dropship' => "Goods were already received on {$regular->number}, so it cannot become a drop-ship order."]);
+        $this->assertFalse($regular->refresh()->is_dropship);
+    }
+
+    public function test_an_amendment_raised_before_a_receipt_cannot_flip_the_flag_when_approved_after_it(): void
+    {
+        $order = $this->sent();
+        $line = $order->lines()->firstOrFail();
+        $payload = $this->payload();
+        $payload['lines'][0]['id'] = $line->id;
+        $payload['is_dropship'] = false;
+        $this->actingAs($this->buyer)->post(route('purchasing.orders.amend', $order), $payload)->assertSessionHasNoErrors();
+
+        $line->forceFill(['qty_received' => '10'])->save();
+
+        try {
+            $this->approveAll($order);
+            $this->fail('The amendment switched a delivered drop-ship order to regular receiving.');
+        } catch (DocumentStateException $exception) {
+            $this->assertSame('is_dropship', $exception->field());
+        }
+
+        $this->assertTrue($order->refresh()->is_dropship);
     }
 
     public function test_only_people_who_may_create_orders_can_save_a_drop_ship_order(): void

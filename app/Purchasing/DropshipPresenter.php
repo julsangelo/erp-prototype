@@ -8,10 +8,8 @@ use App\Models\DropshipConfirmation;
 use App\Models\InventorySetting;
 use App\Models\PurchaseOrder;
 use App\Models\StockDocumentLine;
-use App\Models\VendorReturnLine;
 use App\Purchasing\Enums\VendorReturnStatus;
 use Brick\Math\BigDecimal;
-use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
@@ -55,12 +53,12 @@ class DropshipPresenter
             ->where('purchase_order_id', $order->id)
             ->orderBy('id')
             ->get();
-        $lines = $this->documentLines($confirmations);
+        [$lines, $returned] = $this->documentLines($confirmations);
 
         return [
             'can_confirm' => $this->canConfirm() && $this->dropship->refusal($order) === null,
             'confirmations' => array_values($confirmations->map(fn (DropshipConfirmation $confirmation): array => [
-                ...$this->base($confirmation, $lines[(int) $confirmation->stock_document_id] ?? collect()),
+                ...$this->base($confirmation, $lines[(int) $confirmation->stock_document_id] ?? collect(), $returned),
                 'confirmed_by' => $confirmation->creator?->name,
             ])->all()),
         ];
@@ -105,7 +103,8 @@ class DropshipPresenter
     }
 
     /**
-     * Posted, unreversed delivery confirmations, open (not yet billed) or billed.
+     * Posted, unreversed delivery confirmations, open (not yet billed) or billed. A delivery whose every line came
+     * back from the customer and was shipped back to the supplier has nothing to bill and is not open.
      *
      * @return Builder<DropshipConfirmation>
      */
@@ -113,7 +112,12 @@ class DropshipPresenter
     {
         return DropshipConfirmation::query()
             ->where('company_id', $companyId)
-            ->when($billed, fn (Builder $query) => $query->whereNotNull('billed_at'), fn (Builder $query) => $query->whereNull('billed_at'))
+            ->when($billed, fn (Builder $query) => $query->whereNotNull('billed_at'), fn (Builder $query) => $query->whereNull('billed_at')->whereExists(
+                fn ($lines) => $lines->selectRaw('1')
+                    ->from('stock_document_lines')
+                    ->whereColumn('stock_document_lines.document_id', 'dropship_confirmations.stock_document_id')
+                    ->whereRaw('stock_document_lines.qty > (select coalesce(sum(vendor_return_lines.qty), 0) from vendor_return_lines inner join vendor_returns on vendor_returns.id = vendor_return_lines.vendor_return_id where vendor_return_lines.stock_document_line_id = stock_document_lines.id and vendor_returns.status in (?, ?))', [VendorReturnStatus::Shipped->value, VendorReturnStatus::Settled->value]),
+            ))
             ->whereHas('document', fn (Builder $query) => $query->where('status', DocumentStatus::Posted)->whereNull('reversed_by_id'))
             ->with(['order:id,number,dropship_customer_name,dropship_customer_ref', 'document', 'creator:id,name', 'biller:id,name']);
     }
@@ -126,10 +130,10 @@ class DropshipPresenter
      */
     public function rows(Collection $confirmations, bool $prices, ?int $userId): array
     {
-        $lines = $this->documentLines($confirmations);
+        [$lines, $returned] = $this->documentLines($confirmations);
 
-        return array_values($confirmations->map(function (DropshipConfirmation $confirmation) use ($lines, $prices, $userId): array {
-            $row = $this->base($confirmation, $lines[(int) $confirmation->stock_document_id] ?? collect(), $prices);
+        return array_values($confirmations->map(function (DropshipConfirmation $confirmation) use ($lines, $returned, $prices, $userId): array {
+            $row = $this->base($confirmation, $lines[(int) $confirmation->stock_document_id] ?? collect(), $returned, $prices);
 
             return [
                 ...$row,
@@ -144,39 +148,11 @@ class DropshipPresenter
     }
 
     /**
-     * Drop-ship clearing still open for a confirmation, in pesos (4 dp): delivered value less customer returns
-     * already shipped back to the supplier (their DS return credits the clearing account).
-     *
-     * @param  Collection<int, StockDocumentLine>  $lines
-     * @return array{delivered: BigDecimal, returned: BigDecimal}
-     */
-    public function clearing(Collection $lines): array
-    {
-        $delivered = BigDecimal::zero();
-
-        foreach ($lines as $line) {
-            $delivered = $delivered->plus(BigDecimal::of($line->qty)->multipliedBy($line->unit_cost ?? '0')->toScale(4, RoundingMode::HalfUp));
-        }
-
-        $returned = BigDecimal::zero();
-        $returns = $lines->isEmpty() ? collect() : VendorReturnLine::query()
-            ->join('vendor_returns', 'vendor_returns.id', '=', 'vendor_return_lines.vendor_return_id')
-            ->whereIn('vendor_return_lines.stock_document_line_id', $lines->pluck('id')->all())
-            ->whereIn('vendor_returns.status', [VendorReturnStatus::Shipped->value, VendorReturnStatus::Settled->value])
-            ->get(['vendor_return_lines.qty', 'vendor_return_lines.unit_cost']);
-
-        foreach ($returns as $return) {
-            $returned = $returned->plus(BigDecimal::of($return->qty)->multipliedBy($return->unit_cost)->toScale(4, RoundingMode::HalfUp));
-        }
-
-        return ['delivered' => $delivered, 'returned' => $returned];
-    }
-
-    /**
-     * DS document lines per document id.
+     * DS document lines per document id, and the returned value per line: two queries for any number of
+     * confirmations.
      *
      * @param  Collection<int, DropshipConfirmation>  $confirmations
-     * @return array<int, Collection<int, StockDocumentLine>>
+     * @return array{0: array<int, Collection<int, StockDocumentLine>>, 1: array<int, BigDecimal>}
      */
     private function documentLines(Collection $confirmations): array
     {
@@ -184,7 +160,7 @@ class DropshipPresenter
         $grouped = [];
 
         if ($ids === []) {
-            return [];
+            return [[], []];
         }
 
         $lines = StockDocumentLine::query()
@@ -198,18 +174,19 @@ class DropshipPresenter
             $grouped[$line->document_id]->push($line);
         }
 
-        return $grouped;
+        return [$grouped, $this->dropship->returnedByLine(array_values(array_map(intval(...), $lines->modelKeys())))];
     }
 
     /**
      * @param  Collection<int, StockDocumentLine>  $lines
+     * @param  array<int, BigDecimal>  $returned  returned value per DS line id
      * @return array<string, mixed>
      */
-    private function base(DropshipConfirmation $confirmation, Collection $lines, ?bool $prices = null): array
+    private function base(DropshipConfirmation $confirmation, Collection $lines, array $returned, ?bool $prices = null): array
     {
         $prices ??= $this->showPrices();
         $document = $confirmation->document;
-        $clearing = $this->clearing($lines);
+        $clearing = $this->dropship->clearing($lines, $returned);
 
         return [
             'id' => $confirmation->id,

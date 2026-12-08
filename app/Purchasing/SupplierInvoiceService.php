@@ -21,6 +21,7 @@ use App\Purchasing\Enums\SupplierInvoiceStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
@@ -463,7 +464,8 @@ class SupplierInvoiceService
                 $this->journal->record($invoice, $date, $entry->credit_account, $entry->debit_account, $entry->amount, "Void {$invoice->number}: {$reason}");
             }
 
-            app(SubcontractService::class)->invoiceVoided($invoice, $user);
+            // The fee differences given back to subcontract orders carry the reversal journal's date.
+            app(SubcontractService::class)->invoiceVoided($invoice, $user, CarbonImmutable::parse($date));
 
             $orders = [];
 
