@@ -15,6 +15,8 @@ class PermissionCatalogue
         'manufacturing' => 'Manufacturing',
         'purchasing_accounting' => 'Purchasing and accounting',
         'purchasing' => 'Purchasing',
+        'hr' => 'Human Resources',
+        'payroll' => 'Payroll',
     ];
 
     /**
@@ -57,6 +59,10 @@ class PermissionCatalogue
         'purchasing.returns.manage' => ['Manage returns to vendor', 'purchasing', 'Create and approve returns to vendor', true, ['admin', 'buyer', 'inventory_manager']],
         'purchasing.settings.manage' => ['Manage purchasing settings', 'purchasing', 'Change purchasing features, approvals and departments', true, ['admin']],
         'purchasing.requests.view' => ['View purchase requests', 'purchasing', 'See purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant', 'viewer']],
+        'hr.settings.manage' => ['Manage HR settings', 'hr', 'Configure HR organization and employment policies', true, ['admin', 'hr_officer']],
+        'hr.overview.view' => ['View HR overview', 'hr', 'See authorized HR setup and workforce summaries', true, ['admin', 'hr_officer']],
+        'hr.audit.view' => ['View HR activity', 'hr', 'Read masked HR activity events', true, ['admin', 'hr_officer']],
+        'payroll.audit.view' => ['View payroll activity', 'payroll', 'Read masked payroll activity events', true, ['admin', 'payroll_officer', 'finance']],
     ];
 
     /**
@@ -75,6 +81,9 @@ class PermissionCatalogue
         'department_head' => ['Department head', 'Approves purchase requests and POs for a department.'],
         'ops_head' => ['Operations head', 'Approves larger purchase requests and POs.'],
         'finance' => ['Finance approver', 'Approves high-value POs and matching overrides.'],
+        'hr_officer' => ['HR Officer', 'Manages HR setup and reviews HR activity.'],
+        'payroll_officer' => ['Payroll Officer', 'Reviews payroll activity.'],
+        'employee' => ['Employee', 'Employee account.'],
     ];
 
     /** @return array<string, array{label: string, group: string}> */

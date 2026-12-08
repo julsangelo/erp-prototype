@@ -106,6 +106,11 @@ class PermissionsTest extends TestCase
 
     public function test_catalogue_roles_get_the_documented_permissions(): void
     {
+        $this->assertSame(['hr.audit.view', 'hr.overview.view', 'hr.settings.manage'], User::factory()->withRole('hr_officer')->create()->permissionKeys());
+        $this->assertSame(['payroll.audit.view'], User::factory()->withRole('payroll_officer')->create()->permissionKeys());
+        $this->assertSame([], User::factory()->withRole('employee')->create()->permissionKeys());
+        $this->assertTrue(User::factory()->withRole('finance')->create()->can('payroll.audit.view'));
+
         $this->assertSame(
             ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
             PermissionCatalogue::roles()['accountant']['permissions'],
@@ -172,8 +177,10 @@ class PermissionsTest extends TestCase
 
     public function test_permissions_sync_is_idempotent_and_keeps_custom_roles(): void
     {
-        $custom = $this->roleWith(['inventory.items.view']);
-        $expectedGrants = array_sum(array_map(fn (array $role): int => count($role['permissions']), PermissionCatalogue::roles())) + 1;
+        $custom = $this->roleWith(['inventory.items.view', 'hr.overview.view']);
+        $extra = Permission::query()->where('key', 'hr.audit.view')->firstOrFail();
+        Role::forKey('payroll_officer')->permissions()->attach($extra);
+        $expectedGrants = array_sum(array_map(fn (array $role): int => count($role['permissions']), PermissionCatalogue::roles())) + 3;
 
         $this->artisan('permissions:sync')->assertSuccessful();
         $this->artisan('permissions:sync')->assertSuccessful();
@@ -182,7 +189,8 @@ class PermissionsTest extends TestCase
         $this->assertDatabaseCount('roles', count(PermissionCatalogue::roles()) + 1);
         $this->assertDatabaseCount('permission_role', $expectedGrants);
         $this->assertModelExists($custom);
-        $this->assertSame(['inventory.items.view'], $custom->permissions()->pluck('key')->all());
+        $this->assertSame(['hr.overview.view', 'inventory.items.view'], $custom->permissions()->orderBy('key')->pluck('key')->all());
+        $this->assertTrue(Role::forKey('payroll_officer')->permissions()->whereKey($extra->id)->exists());
     }
 
     public function test_permissions_sync_restores_missing_catalogue_entries(): void

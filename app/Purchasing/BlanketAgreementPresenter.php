@@ -108,6 +108,7 @@ class BlanketAgreementPresenter
                 'view_prices' => $prices,
             ],
             'activity' => array_values(ActivityLog::query()
+                ->generalEvents()
                 ->with('user:id,name')
                 ->where('subject_type', $agreement->getMorphClass())
                 ->where('subject_id', $agreement->id)

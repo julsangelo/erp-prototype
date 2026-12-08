@@ -721,6 +721,7 @@ class StockDocumentController extends Controller
     private function activity(StockDocument $document): array
     {
         return ActivityLog::query()
+            ->generalEvents()
             ->with('user:id,name')
             ->where('subject_type', $document->getMorphClass())
             ->where('subject_id', $document->id)
