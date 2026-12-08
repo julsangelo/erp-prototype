@@ -6,7 +6,9 @@ use App\Approvals\Approvable;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -35,13 +37,23 @@ class FakeApprovalDocument extends Model implements Approvable
         'status' => 'for_approval',
     ];
 
+    /**
+     * Create the table as a TEMPORARY table: on MySQL a plain CREATE TABLE commits the test's open
+     * transaction implicitly (and drops its savepoints), while CREATE TEMPORARY TABLE does not.
+     * Temporary tables are not listed by Schema::hasTable() on MySQL, so existence is probed with a query.
+     */
     public static function createTable(): void
     {
-        if (Schema::hasTable('fake_approval_documents')) {
+        try {
+            DB::table('fake_approval_documents')->limit(1)->exists();
+
             return;
+        } catch (QueryException) {
+            // Not there yet on this connection.
         }
 
         Schema::create('fake_approval_documents', function (Blueprint $table): void {
+            $table->temporary();
             $table->id();
             $table->string('document_type');
             $table->unsignedInteger('revision')->default(1);
