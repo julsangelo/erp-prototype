@@ -164,7 +164,13 @@ class PurchasingSettingsTest extends TestCase
 
         $entry = ActivityLog::query()->where('event', 'purchasing.settings.updated')->sole();
         $this->assertSame($admin->id, $entry->user_id);
-        $this->assertSame($before['features'], $entry->properties['before']['features'] ?? null);
+        // MySQL's json column stores object keys in its own order, so compare with keys sorted.
+        $expectedFeatures = $before['features'];
+        $loggedFeatures = $entry->properties['before']['features'] ?? null;
+        $this->assertIsArray($loggedFeatures);
+        ksort($expectedFeatures);
+        ksort($loggedFeatures);
+        $this->assertSame($expectedFeatures, $loggedFeatures);
         $this->assertTrue($entry->properties['after']['features']['multi_currency'] ?? false);
 
         $this->put(route('purchasing.settings.update'), $this->validInput())->assertSessionHasNoErrors();
