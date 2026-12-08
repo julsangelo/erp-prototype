@@ -595,18 +595,24 @@ class DropshipDeliveryTest extends TestCase
         $this->confirm($order, [['purchase_order_line_id' => $order->lines()->value('id'), 'qty' => '10']])->assertSessionHasNoErrors();
         $document = StockDocument::query()->where('doc_type', DocumentType::Dropship)->sole();
 
-        // SQLite drops FOR UPDATE; a grammar that keeps it as a comment shows which reads lock.
+        // SQLite drops FOR UPDATE; there a grammar that keeps it as a comment shows which reads lock.
+        // Other engines (MySQL in CI) emit the real "for update".
         $connection = DB::connection();
-        $connection->setQueryGrammar(new class($connection) extends SQLiteGrammar
-        {
-            protected function compileLock(Builder $query, $value)
+        $sqlite = $connection->getDriverName() === 'sqlite';
+
+        if ($sqlite) {
+            $connection->setQueryGrammar(new class($connection) extends SQLiteGrammar
             {
-                return $value === true ? '/* for update */' : '';
-            }
-        });
+                protected function compileLock(Builder $query, $value)
+                {
+                    return $value === true ? '/* for update */' : '';
+                }
+            });
+        }
+
         $locked = [];
         DB::listen(function (QueryExecuted $query) use (&$locked): void {
-            if (str_contains($query->sql, 'from "dropship_confirmations"') && str_contains($query->sql, '/* for update */')) {
+            if (preg_match('/from [`"]dropship_confirmations[`"]/', $query->sql) === 1 && preg_match('/for update/i', $query->sql) === 1) {
                 $locked[] = $query->sql;
             }
         });
@@ -614,7 +620,9 @@ class DropshipDeliveryTest extends TestCase
         try {
             $this->reverse($document)->assertSessionHasNoErrors();
         } finally {
-            $connection->useDefaultQueryGrammar();
+            if ($sqlite) {
+                $connection->useDefaultQueryGrammar();
+            }
         }
 
         $this->assertNotNull($document->refresh()->reversed_by_id);
@@ -644,7 +652,7 @@ class DropshipDeliveryTest extends TestCase
             DB::flushQueryLog();
             DB::enableQueryLog();
             $request();
-            $count = count(array_filter(DB::getQueryLog(), fn (array $query): bool => str_contains($query['query'], 'from "vendor_return_lines"')));
+            $count = count(array_filter(DB::getQueryLog(), fn (array $query): bool => preg_match('/from [`"]vendor_return_lines[`"]/', $query['query']) === 1));
             DB::disableQueryLog();
 
             return $count;

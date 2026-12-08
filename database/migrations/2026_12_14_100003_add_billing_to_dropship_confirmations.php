@@ -26,6 +26,9 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('dropship_confirmations', function (Blueprint $table): void {
+            // MySQL drops its implicit company_id foreign-key index once a composite index starting with
+            // company_id exists, so give the foreign key a plain index before dropping the composites.
+            $table->index('company_id', 'dropship_conf_company_idx');
             $table->dropUnique('dropship_conf_idem_unique');
             $table->dropIndex('dropship_conf_billed_idx');
             $table->dropConstrainedForeignId('billed_by');

@@ -724,12 +724,13 @@ class SubcontractOperationsTest extends TestCase
             DB::flushQueryLog();
             DB::enableQueryLog();
             $this->actingAs($this->admin)->get(route('purchasing.subcontractors.index'))->assertOk();
-            $count = count(array_filter(DB::getQueryLog(), fn (array $query): bool => preg_match('/from "items"/', $query['query']) === 1));
+            $count = count(array_filter(DB::getQueryLog(), fn (array $query): bool => preg_match('/from [`"]items[`"]/', $query['query']) === 1));
             DB::disableQueryLog();
 
             return $count;
         };
         $one = $itemQueries();
+        $this->assertGreaterThan(0, $one, 'The matcher must see the items query.');
 
         foreach ([1, 2] as $more) {
             $this->send($this->sentOrder(), [[$this->rm1, '2'], [$this->rm2, '1']]);
