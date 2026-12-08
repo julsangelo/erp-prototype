@@ -36,6 +36,7 @@ export type PurchaseOrderRow = {
     status: PurchaseOrderStatus;
     status_label: string;
     pending_amendment: boolean;
+    is_dropship: boolean;
 };
 
 export type PurchaseOrderIndexProps = {
@@ -113,6 +114,13 @@ export type PurchaseOrderShowProps = {
         payment_terms_days: number;
         match_mode_label: string;
         notes: string | null;
+        dropship: {
+            customer_name: string | null;
+            contact: string | null;
+            phone: string | null;
+            address: string | null;
+            customer_ref: string | null;
+        } | null;
         void_reason: string | null;
         cancelled_by: string | null;
         submitted_at: string | null;
@@ -252,6 +260,12 @@ export type PurchaseOrderFormProps = {
         fx_rate: string | null;
         payment_terms_days: number;
         notes: string | null;
+        is_dropship?: boolean;
+        dropship_customer_name?: string | null;
+        dropship_contact?: string | null;
+        dropship_phone?: string | null;
+        dropship_address?: string | null;
+        dropship_customer_ref?: string | null;
         lines: PurchaseOrderFormLine[];
     } | null;
     defaults: { order_date: string };

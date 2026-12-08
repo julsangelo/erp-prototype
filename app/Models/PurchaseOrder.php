@@ -38,6 +38,13 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $payment_terms_days
  * @property MatchMode $match_mode
  * @property string|null $notes
+ * @property bool $is_dropship
+ * @property string|null $dropship_customer_name
+ * @property string|null $dropship_contact
+ * @property string|null $dropship_phone
+ * @property string|null $dropship_address
+ * @property string|null $dropship_customer_ref
+ * @property int|null $dropship_sales_order_id
  * @property string $subtotal
  * @property string $vatable_amount
  * @property string $zero_rated_amount
@@ -74,6 +81,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[Fillable([
     'supplier_id', 'order_date', 'expected_date', 'department_id', 'ship_to_location_id', 'currency',
     'fx_rate', 'payment_terms_days', 'match_mode', 'notes',
+    'is_dropship', 'dropship_customer_name', 'dropship_contact', 'dropship_phone', 'dropship_address', 'dropship_customer_ref',
 ])]
 class PurchaseOrder extends Model implements Approvable
 {
@@ -265,6 +273,7 @@ class PurchaseOrder extends Model implements Approvable
             'buyer_id' => 'integer',
             'fx_rate' => 'decimal:6',
             'prices_include_vat' => 'boolean',
+            'is_dropship' => 'boolean',
             'payment_terms_days' => 'integer',
             'match_mode' => MatchMode::class,
             'subtotal' => 'decimal:4',

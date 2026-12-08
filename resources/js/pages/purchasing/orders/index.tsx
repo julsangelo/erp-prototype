@@ -296,6 +296,11 @@ export default function PurchaseOrdersIndex({
                                             >
                                                 {order.status_label}
                                             </StatusBadge>
+                                            {order.is_dropship && (
+                                                <StatusBadge tone="info">
+                                                    Drop-ship
+                                                </StatusBadge>
+                                            )}
                                             {order.pending_amendment && (
                                                 <StatusBadge tone="warning">
                                                     Amendment pending

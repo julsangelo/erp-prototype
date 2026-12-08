@@ -529,7 +529,9 @@ export default function PurchaseOrderShow({
                     </Row>
                 </InfoCard>
                 <InfoCard title="Delivery">
-                    <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    {!order.dropship && (
+                        <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    )}
                     <Row label="Expected">
                         {formatDate(order.expected_date)}
                     </Row>
@@ -549,11 +551,24 @@ export default function PurchaseOrderShow({
                         </p>
                     </InfoCard>
                 )}
-                {features?.dropship && (
-                    <PlaceholderCard
-                        title="Ship to customer"
-                        text="Supplier delivers straight to the sales order's address. Linking a sales order arrives with drop-ship."
-                    />
+                {features?.dropship && order.dropship && (
+                    <InfoCard title="Deliver to customer">
+                        <Row label="Customer">
+                            {order.dropship.customer_name ?? '—'}
+                        </Row>
+                        <Row label="Contact">
+                            {order.dropship.contact ?? '—'}
+                        </Row>
+                        <Row label="Phone">{order.dropship.phone ?? '—'}</Row>
+                        <Row label="Address">
+                            <span className="whitespace-pre-line">
+                                {order.dropship.address ?? '—'}
+                            </span>
+                        </Row>
+                        <Row label="Customer PO">
+                            {order.dropship.customer_ref ?? '—'}
+                        </Row>
+                    </InfoCard>
                 )}
                 {features?.blanket_agreements && (
                     <PlaceholderCard

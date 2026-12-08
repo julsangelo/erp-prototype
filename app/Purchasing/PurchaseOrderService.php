@@ -52,7 +52,7 @@ use Illuminate\Validation\ValidationException;
  *  deliver_to_location_id?, qty, uom_id?, uom_label?, unit_price, vat_type?, ewt_atc?, expected_date?}]}
  *
  * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, agreement_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
- * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null}
+ * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null, is_dropship?: bool, dropship_customer_name?: string|null, dropship_contact?: string|null, dropship_phone?: string|null, dropship_address?: string|null, dropship_customer_ref?: string|null}
  * @phpstan-type Totals array{subtotal: string, vatable_amount: string, zero_rated_amount: string, exempt_amount: string, vat_amount: string, total: string, ewt_amount: string, net_payable: string}
  * @phpstan-type Snapshot array{header: Header, lines: list<LineSnapshot>, totals: Totals}
  */
@@ -432,6 +432,12 @@ class PurchaseOrderService
                 'payment_terms_days' => $order->payment_terms_days,
                 'match_mode' => $order->match_mode->value,
                 'notes' => $order->notes,
+                'is_dropship' => $order->is_dropship,
+                'dropship_customer_name' => $order->dropship_customer_name,
+                'dropship_contact' => $order->dropship_contact,
+                'dropship_phone' => $order->dropship_phone,
+                'dropship_address' => $order->dropship_address,
+                'dropship_customer_ref' => $order->dropship_customer_ref,
             ],
             'lines' => $lines,
             'totals' => [
@@ -540,6 +546,12 @@ class PurchaseOrderService
             'payment_terms_days' => $header['payment_terms_days'],
             'match_mode' => $header['match_mode'],
             'notes' => $header['notes'],
+            'is_dropship' => $header['is_dropship'] ?? false,
+            'dropship_customer_name' => $header['dropship_customer_name'] ?? null,
+            'dropship_contact' => $header['dropship_contact'] ?? null,
+            'dropship_phone' => $header['dropship_phone'] ?? null,
+            'dropship_address' => $header['dropship_address'] ?? null,
+            'dropship_customer_ref' => $header['dropship_customer_ref'] ?? null,
         ]);
 
         // The VAT basis is a snapshot taken while the order is a draft; it is frozen once the order is sent.
@@ -678,6 +690,7 @@ class PurchaseOrderService
             $lines[] = $this->line(is_array($raw) ? $raw : [], $position, $settings, $supplier, $existing, $amending, $errors, $order);
         }
 
+        $dropship = $this->dropship($data, $settings, $order, $lines, $errors);
         $lines = $this->callOffs->check($lines, $supplier, $currency, is_string($orderDate) ? $orderDate : now()->toDateString(), $order, $amending, $errors);
         $linked = [];
 
@@ -729,10 +742,72 @@ class PurchaseOrderService
                 'payment_terms_days' => $terms,
                 'match_mode' => $matchMode,
                 'notes' => $notes,
+                ...$dropship,
             ],
             'lines' => $priced,
             'totals' => $totals,
         ];
+    }
+
+    /**
+     * The drop-ship header fields. Switched off in settings, the flag is refused (an order that is
+     * already drop-ship keeps its stored details while the payload leaves the flag out); ticked, it
+     * needs the customer name and address and stock lines only.
+     *
+     * @param  list<LineSnapshot>  $lines
+     * @param  array<string, mixed>  $data
+     * @param  array<string, string>  $errors
+     * @return array{is_dropship: bool, dropship_customer_name: string|null, dropship_contact: string|null, dropship_phone: string|null, dropship_address: string|null, dropship_customer_ref: string|null}
+     */
+    private function dropship(array $data, PurchasingSetting $settings, ?PurchaseOrder $order, array $lines, array &$errors): array
+    {
+        $none = ['is_dropship' => false, 'dropship_customer_name' => null, 'dropship_contact' => null, 'dropship_phone' => null, 'dropship_address' => null, 'dropship_customer_ref' => null];
+        $enabled = $settings->enabled(PurchasingFeature::Dropship);
+
+        if (! array_key_exists('is_dropship', $data) && $order !== null && $order->is_dropship) {
+            return [
+                'is_dropship' => true,
+                'dropship_customer_name' => $order->dropship_customer_name,
+                'dropship_contact' => $order->dropship_contact,
+                'dropship_phone' => $order->dropship_phone,
+                'dropship_address' => $order->dropship_address,
+                'dropship_customer_ref' => $order->dropship_customer_ref,
+            ];
+        }
+
+        if (! filter_var($data['is_dropship'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return $none;
+        }
+
+        if (! $enabled) {
+            $errors['is_dropship'] = 'Drop-ship is switched off in Purchasing settings.';
+
+            return $none;
+        }
+
+        $fields = [
+            'dropship_customer_name' => $this->stringOrNull($data['dropship_customer_name'] ?? null, 150),
+            'dropship_contact' => $this->stringOrNull($data['dropship_contact'] ?? null, 150),
+            'dropship_phone' => $this->stringOrNull($data['dropship_phone'] ?? null, 50),
+            'dropship_address' => $this->stringOrNull($data['dropship_address'] ?? null, 1000),
+            'dropship_customer_ref' => $this->stringOrNull($data['dropship_customer_ref'] ?? null, 100),
+        ];
+
+        if ($fields['dropship_customer_name'] === null) {
+            $errors['dropship_customer_name'] = 'Enter the customer name.';
+        }
+
+        if ($fields['dropship_address'] === null) {
+            $errors['dropship_address'] = 'Enter the delivery address.';
+        }
+
+        foreach ($lines as $position => $line) {
+            if ($line['line_type'] !== LineType::Stock->value) {
+                $errors["lines.{$position}.line_type"] = 'Drop-ship orders take stock lines only.';
+            }
+        }
+
+        return ['is_dropship' => true, ...$fields];
     }
 
     /**

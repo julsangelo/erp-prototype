@@ -91,6 +91,7 @@ class PurchaseOrderPresenter
                 'payment_terms_days' => $order->payment_terms_days,
                 'match_mode_label' => $order->match_mode->shortLabel(),
                 'notes' => $order->notes,
+                'dropship' => $this->dropship($order, $settings),
                 'void_reason' => $order->void_reason,
                 'cancelled_by' => $order->canceller?->name,
                 'submitted_at' => $order->submitted_at?->toIso8601String(),
@@ -211,6 +212,49 @@ class PurchaseOrderPresenter
             ->all());
     }
 
+    /**
+     * The "Deliver to customer" block of a drop-ship order; null for other orders and everywhere
+     * while the drop-ship feature is switched off.
+     *
+     * @return array{customer_name: string|null, contact: string|null, phone: string|null, address: string|null, customer_ref: string|null}|null
+     */
+    private function dropship(PurchaseOrder $order, PurchasingSetting $settings): ?array
+    {
+        if (! $order->is_dropship || ! $settings->enabled(PurchasingFeature::Dropship)) {
+            return null;
+        }
+
+        return [
+            'customer_name' => $order->dropship_customer_name,
+            'contact' => $order->dropship_contact,
+            'phone' => $order->dropship_phone,
+            'address' => $order->dropship_address,
+            'customer_ref' => $order->dropship_customer_ref,
+        ];
+    }
+
+    /**
+     * Form values for the drop-ship fields; absent while the feature is switched off, so the form
+     * neither shows nor sends them.
+     *
+     * @return array<string, mixed>
+     */
+    private function dropshipFormValues(PurchaseOrder $order): array
+    {
+        if (! PurchasingSetting::current()->enabled(PurchasingFeature::Dropship)) {
+            return [];
+        }
+
+        return [
+            'is_dropship' => $order->is_dropship,
+            'dropship_customer_name' => $order->dropship_customer_name,
+            'dropship_contact' => $order->dropship_contact,
+            'dropship_phone' => $order->dropship_phone,
+            'dropship_address' => $order->dropship_address,
+            'dropship_customer_ref' => $order->dropship_customer_ref,
+        ];
+    }
+
     /** @return array<string, mixed> */
     private function formValues(PurchaseOrder $order): array
     {
@@ -233,6 +277,7 @@ class PurchaseOrderPresenter
             'fx_rate' => Format::raw($order->fx_rate),
             'payment_terms_days' => $order->payment_terms_days,
             'notes' => $order->notes,
+            ...$this->dropshipFormValues($order),
             'lines' => $order->lines->map(fn (PurchaseOrderLine $line): array => [
                 'id' => $line->id,
                 'request_line_id' => $line->request_line_id,
