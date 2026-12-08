@@ -7,6 +7,7 @@ use App\Http\Controllers\Inventory\Concerns\InventoryPages;
 use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\Feature;
 use App\Inventory\Enums\ItemClass;
+use App\Inventory\Enums\LocationType;
 use App\Inventory\Format;
 use App\Inventory\StockFigures;
 use App\Models\Company;
@@ -118,7 +119,8 @@ class OverviewController extends Controller
             $onHand = $this->figures->sum(
                 $this->figures->balances()->with(['location', 'lot'])
                     ->where('item_id', $item->id)
-                    ->whereHas('location', fn (Builder $query) => $query->where('warehouse_id', $rule->warehouse_id))
+                    // Components at a subcontractor are not on hand for reordering (same rule as replenishment).
+                    ->whereHas('location', fn (Builder $query) => $query->where('warehouse_id', $rule->warehouse_id)->where('type', '!=', LocationType::Subcontractor))
                     ->get(),
             )['on_hand'];
 

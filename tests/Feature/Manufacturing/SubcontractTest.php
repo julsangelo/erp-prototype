@@ -249,7 +249,7 @@ class SubcontractTest extends TestCase
         $this->receiveFg($order, '3', '1');
 
         try {
-            $this->orders()->updateSubcontractQty($order, $this->planner, '3.5', '20');
+            $this->orders()->updateSubcontractQty($order, $this->planner, '2.5', '20');
             $this->fail('The quantity went below what was received.');
         } catch (ManufacturingException $exception) {
             $this->assertSame('planned_qty', $exception->field());
