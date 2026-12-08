@@ -14,6 +14,7 @@ class PermissionCatalogue
         'inventory' => 'Inventory',
         'manufacturing' => 'Manufacturing',
         'purchasing_accounting' => 'Purchasing and accounting',
+        'purchasing' => 'Purchasing',
     ];
 
     /**
@@ -23,7 +24,7 @@ class PermissionCatalogue
      */
     private const array PERMISSIONS = [
         'users.manage' => ['Manage users and roles', 'administration', 'Invite users, assign roles and edit role permissions', false, ['admin']],
-        'inventory.items.view' => ['View items and stock', 'inventory', 'See items and stock', false, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'accountant', 'viewer']],
+        'inventory.items.view' => ['View items and stock', 'inventory', 'See items and stock', false, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'accountant', 'viewer', 'buyer', 'department_head', 'ops_head', 'finance']],
         'inventory.items.manage' => ['Manage items', 'inventory', 'Create and edit items', false, ['admin', 'inventory_manager']],
         'inventory.documents.create' => ['Create stock documents', 'inventory', 'Draft stock documents', false, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner']],
         'inventory.documents.post' => ['Post stock documents', 'inventory', 'Post documents to the ledger', false, ['admin', 'inventory_manager', 'warehouse_clerk']],
@@ -42,6 +43,20 @@ class PermissionCatalogue
         'manufacturing.planning.run' => ['Run material planning', 'manufacturing', 'Run material planning', true, ['admin', 'inventory_manager', 'production_planner']],
         'purchasing.requests.manage' => ['Manage purchase requests', 'purchasing_accounting', 'Raise purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner']],
         'accounting.journals.post' => ['Post journal entries', 'purchasing_accounting', 'Post journal entries to the GL', true, ['admin', 'accountant']],
+        'purchasing.requests.create' => ['Create purchase requests', 'purchasing', 'Draft and submit purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer']],
+        'purchasing.requests.approve' => ['Approve purchase requests', 'purchasing', 'Approve or reject purchase requests', true, ['admin', 'department_head', 'ops_head']],
+        'purchasing.orders.view' => ['View purchase orders', 'purchasing', 'See purchase orders, suppliers and approvals', true, ['admin', 'buyer', 'department_head', 'ops_head', 'finance', 'inventory_manager', 'accountant', 'viewer']],
+        'purchasing.orders.create' => ['Create purchase orders', 'purchasing', 'Draft, submit and amend purchase orders', true, ['admin', 'buyer']],
+        'purchasing.orders.approve' => ['Approve purchase orders', 'purchasing', 'Approve or reject purchase orders and amendments', true, ['admin', 'department_head', 'ops_head', 'finance']],
+        'purchasing.orders.send' => ['Send purchase orders', 'purchasing', 'Send approved purchase orders to suppliers', true, ['admin', 'buyer']],
+        'purchasing.rfq.manage' => ['Manage quotations', 'purchasing', 'Request and award quotations', true, ['admin', 'buyer']],
+        'purchasing.agreements.manage' => ['Manage blanket agreements', 'purchasing', 'Create agreements and call-offs', true, ['admin', 'buyer']],
+        'purchasing.suppliers.manage' => ['Manage suppliers', 'purchasing', 'Create, edit and archive suppliers', true, ['admin', 'buyer']],
+        'purchasing.prices.view' => ['View purchase prices', 'purchasing', 'See supplier prices and PO amounts', true, ['admin', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant']],
+        'purchasing.match.override' => ['Override matching', 'purchasing', 'Accept invoice differences over tolerance', true, ['admin', 'finance']],
+        'purchasing.returns.manage' => ['Manage returns to vendor', 'purchasing', 'Create and approve returns to vendor', true, ['admin', 'buyer', 'inventory_manager']],
+        'purchasing.settings.manage' => ['Manage purchasing settings', 'purchasing', 'Change purchasing features, approvals and departments', true, ['admin']],
+        'purchasing.requests.view' => ['View purchase requests', 'purchasing', 'See purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant', 'viewer']],
     ];
 
     /**
@@ -56,6 +71,10 @@ class PermissionCatalogue
         'production_planner' => ['Production Planner', 'Plans bills of materials and production orders.'],
         'accountant' => ['Accountant', 'Reviews costs, valuation and the audit trail.'],
         'viewer' => ['Viewer', 'Read-only access to stock and reports.'],
+        'buyer' => ['Buyer', 'Raises and sends POs, keeps suppliers and price lists.'],
+        'department_head' => ['Department head', 'Approves purchase requests and POs for a department.'],
+        'ops_head' => ['Operations head', 'Approves larger purchase requests and POs.'],
+        'finance' => ['Finance approver', 'Approves high-value POs and matching overrides.'],
     ];
 
     /** @return array<string, array{label: string, group: string}> */

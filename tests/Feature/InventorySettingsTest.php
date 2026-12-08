@@ -266,6 +266,17 @@ class InventorySettingsTest extends TestCase
         $this->assertNull(InventorySetting::current()->stock_frozen_until);
     }
 
+    public function test_the_frozen_date_cannot_be_in_the_future(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+
+        $this->put(route('inventory.settings.update'), [...$this->validInput(), 'stock_frozen_until' => now()->addDay()->toDateString()])
+            ->assertSessionHasErrors(['stock_frozen_until' => 'The stock freeze date cannot be in the future.']);
+
+        $this->put(route('inventory.settings.update'), [...$this->validInput(), 'stock_frozen_until' => now()->toDateString()])
+            ->assertSessionHasNoErrors();
+    }
+
     public function test_features_must_be_a_list_of_strings_not_a_map(): void
     {
         $this->actingAs(User::factory()->admin()->create());

@@ -76,12 +76,16 @@ class PermissionsTest extends TestCase
     {
         $this->withoutVite();
 
-        $this->actingAs(User::factory()->admin()->create())->get(route('home'))->assertRedirectToRoute('users.index');
+        $this->actingAs(User::factory()->admin()->create())->get(route('home'))->assertRedirectToRoute('inventory.overview');
+        $this->actingAs(User::factory()->create())->get(route('home'))->assertRedirectToRoute('inventory.overview');
+
+        $usersOnly = User::factory()->create(['role_id' => $this->roleWith(['users.manage'])->id]);
+        $this->actingAs($usersOnly)->get(route('home'))->assertRedirectToRoute('users.index');
 
         $settingsOnly = User::factory()->create(['role_id' => $this->roleWith(['inventory.settings.manage'])->id]);
         $this->actingAs($settingsOnly)->get(route('home'))->assertRedirectToRoute('inventory.settings.edit');
 
-        $this->actingAs(User::factory()->create())->get(route('home'))
+        $this->actingAs(User::factory()->create(['role_id' => $this->roleWith([])->id]))->get(route('home'))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->component('welcome'));
     }
@@ -96,20 +100,20 @@ class PermissionsTest extends TestCase
             $this->assertTrue(Gate::forUser($admin)->allows($key), "Admin is missing {$key}.");
         }
 
-        $this->assertSame(['inventory.items.view', 'inventory.reports.view', 'manufacturing.view'], $viewer->permissionKeys());
+        $this->assertSame(['inventory.items.view', 'inventory.reports.view', 'manufacturing.view', 'purchasing.orders.view', 'purchasing.requests.view'], $viewer->permissionKeys());
         $this->assertFalse(Gate::forUser($viewer)->allows('users.manage'));
     }
 
     public function test_catalogue_roles_get_the_documented_permissions(): void
     {
         $this->assertSame(
-            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post'],
+            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
             PermissionCatalogue::roles()['accountant']['permissions'],
         );
 
         $clerk = User::factory()->withRole('warehouse_clerk')->create();
         $this->assertSame(
-            ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.manage'],
+            ['inventory.documents.create', 'inventory.documents.post', 'inventory.items.view', 'purchasing.requests.create', 'purchasing.requests.manage', 'purchasing.requests.view'],
             $clerk->permissionKeys(),
         );
     }
@@ -145,7 +149,7 @@ class PermissionsTest extends TestCase
         $this->withoutVite();
         $user = User::factory()->withRole('accountant')->create();
 
-        $this->actingAs($user)->get(route('home'))->assertInertia(fn (AssertableInertia $page) => $page
+        $this->actingAs($user)->get(route('inventory.overview'))->assertInertia(fn (AssertableInertia $page) => $page
             ->where('auth.user', ['id' => $user->id, 'name' => $user->name, 'email' => $user->email])
             ->where('auth.permissions', $user->permissionKeys())
             ->has('features', count(Feature::cases()))

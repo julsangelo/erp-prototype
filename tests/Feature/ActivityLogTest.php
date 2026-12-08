@@ -54,7 +54,8 @@ class ActivityLogTest extends TestCase
         $this->assertSame(1, $entry->company_id);
         $this->assertSame($subject->getMorphClass(), $entry->subject_type);
         $this->assertSame($subject->id, $entry->subject_id);
-        $this->assertSame(['before' => ['name' => 'A'], 'after' => ['name' => 'B']], $entry->fresh()?->properties);
+        // assertEquals: MySQL's json type re-orders object keys, so only the content is compared.
+        $this->assertEquals(['before' => ['name' => 'A'], 'after' => ['name' => 'B']], $entry->fresh()?->properties);
         $this->assertNotNull($entry->created_at);
         $this->assertFalse(in_array('updated_at', array_keys($entry->getAttributes()), true));
     }

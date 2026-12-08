@@ -1,0 +1,366 @@
+<?php
+
+namespace App\Approvals;
+
+use App\Models\ApprovalRule;
+use App\Models\ApprovalStep;
+use App\Models\Company;
+use App\Models\PurchasingSetting;
+use App\Models\User;
+use App\Purchasing\Enums\ApprovalStepStatus;
+use App\Purchasing\Enums\PurchasingFeature;
+use App\Purchasing\Enums\RecordStatus;
+use App\Support\ActivityLogger;
+use Brick\Math\BigDecimal;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Generic approval engine shared by every module: builds the approval steps of a document
+ * from the approval matrix and moves them along as people approve or reject.
+ */
+class ApprovalService
+{
+    public const string CREATOR_MESSAGE = 'The person who created this document cannot approve it.';
+
+    public const string SECOND_STEP_MESSAGE = 'You already approved an earlier step of this document. Another person must approve this step.';
+
+    /**
+     * Holders of this permission may act on any step regardless of its approver role (never on their own documents).
+     */
+    private const string ADMIN_FALLBACK = 'users.manage';
+
+    /**
+     * Create the approval steps of a document: the first step waits, later steps are pending.
+     *
+     * @return list<ApprovalStep>
+     */
+    public function start(Approvable $document): array
+    {
+        return DB::transaction(function () use ($document): array {
+            $open = $this->documentQuery($document, anyRevision: true)
+                ->whereIn('status', [ApprovalStepStatus::Waiting, ApprovalStepStatus::Pending])
+                ->lockForUpdate()
+                ->exists();
+
+            if ($open) {
+                throw ValidationException::withMessages(['approval' => 'This document is already waiting for approval.']);
+            }
+
+            $companyId = Company::current()->id;
+            $steps = [];
+
+            foreach ($this->approverRoleIds($document) as $position => $roleId) {
+                $step = new ApprovalStep([
+                    'document_type' => $document->approvalDocumentType(),
+                    'document_id' => $document->approvalDocumentId(),
+                    'revision' => $document->approvalRevision(),
+                    'step' => $position + 1,
+                    'approver_role_id' => $roleId,
+                    'status' => $position === 0 ? ApprovalStepStatus::Waiting : ApprovalStepStatus::Pending,
+                ]);
+                $step->company_id = $companyId;
+                $step->save();
+                $steps[] = $step;
+            }
+
+            ActivityLogger::record('approval.started', $this->subject($document), "Sent {$document->approvalLabel()} for approval.", [
+                ...$this->context($document),
+                'amount' => $document->approvalAmount(),
+                'steps' => count($steps),
+            ]);
+
+            return $steps;
+        }, attempts: 3);
+    }
+
+    /**
+     * Approver role of each step, in order. One step with no role when the approval matrix
+     * is switched off or no rule covers the amount.
+     *
+     * @return list<int|null>
+     */
+    public function approverRoleIds(Approvable $document): array
+    {
+        if (! PurchasingSetting::current()->enabled(PurchasingFeature::ApprovalMatrix)) {
+            return [null];
+        }
+
+        $amount = BigDecimal::of($document->approvalAmount());
+        $departmentId = $document->approvalDepartmentId();
+
+        $matching = ApprovalRule::query()
+            ->where('company_id', Company::current()->id)
+            ->where('document_type', $document->approvalDocumentType())
+            ->where('status', RecordStatus::Active)
+            ->where(fn (Builder $query) => $query
+                ->whereNull('department_id')
+                ->when($departmentId !== null, fn (Builder $query) => $query->orWhere('department_id', $departmentId)))
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (ApprovalRule $rule): bool => $amount->isGreaterThanOrEqualTo($rule->min_amount)
+                && ($rule->max_amount === null || $amount->isLessThanOrEqualTo($rule->max_amount)));
+
+        // Department-specific rules win over "any department" rules.
+        $specific = $matching->filter(fn (ApprovalRule $rule): bool => $rule->department_id !== null);
+        $rules = $specific->isNotEmpty() ? $specific : $matching;
+
+        if ($rules->isEmpty()) {
+            return [null];
+        }
+
+        // One approver per step; the narrowest band (highest minimum) wins if bands overlap.
+        $byStep = [];
+
+        foreach ($rules->sort(fn (ApprovalRule $a, ApprovalRule $b): int => BigDecimal::of($b->min_amount)->compareTo($a->min_amount)) as $rule) {
+            $byStep[$rule->step] ??= $rule->approver_role_id;
+        }
+
+        ksort($byStep);
+
+        return array_values($byStep);
+    }
+
+    public function canAct(User $user, ApprovalStep $step, Approvable $document): bool
+    {
+        if ($step->status !== ApprovalStepStatus::Waiting) {
+            return false;
+        }
+
+        try {
+            $this->authorize($user, $step, $document);
+        } catch (AuthorizationException) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @throws AuthorizationException with the reason the user may not act on the step
+     */
+    public function authorize(User $user, ApprovalStep $step, Approvable $document): void
+    {
+        if (in_array($user->id, $document->approvalBlockedUserIds(), true)) {
+            throw new AuthorizationException(self::CREATOR_MESSAGE);
+        }
+
+        if (! $user->hasPermission($step->document_type->approvePermission())) {
+            throw new AuthorizationException('You do not have permission to approve this document.');
+        }
+
+        if ($step->approver_role_id !== null
+            && $step->approver_role_id !== $user->role_id
+            && ! $user->hasPermission(self::ADMIN_FALLBACK)) {
+            $roleName = $step->approverRole->name ?? 'different role';
+
+            throw new AuthorizationException("This step must be approved by a {$roleName}.");
+        }
+
+        $alreadyApproved = $this->roundQuery($step)
+            ->where('id', '!=', $step->id)
+            ->where('status', ApprovalStepStatus::Approved)
+            ->where('approver_id', $user->id)
+            ->exists();
+
+        if ($alreadyApproved) {
+            throw new AuthorizationException(self::SECOND_STEP_MESSAGE);
+        }
+    }
+
+    /**
+     * Approve the waiting step; the next pending step starts waiting. After the last step
+     * the document's onFullyApproved() runs in the same transaction.
+     */
+    public function approve(Approvable $document, User $user, ?string $comment = null, ?ApprovalStep $expected = null): ApprovalStep
+    {
+        $this->refuseIfStale($document);
+
+        return DB::transaction(function () use ($document, $user, $comment, $expected): ApprovalStep {
+            $step = $this->waitingStep($document, $expected);
+            $this->authorize($user, $step, $document);
+
+            $this->act($step, $user, ApprovalStepStatus::Approved, $comment);
+
+            $next = $this->roundQuery($step)
+                ->where('status', ApprovalStepStatus::Pending)
+                ->orderBy('step')
+                ->lockForUpdate()
+                ->first();
+
+            if ($next !== null) {
+                $next->status = ApprovalStepStatus::Waiting;
+                $next->save();
+            }
+
+            ActivityLogger::record('approval.approved', $this->subject($document), "Approved step {$step->step} of {$document->approvalLabel()}.", [
+                ...$this->context($document),
+                'step' => $step->step,
+                'comment' => $step->comment,
+                'fully_approved' => $next === null,
+            ]);
+
+            if ($next === null) {
+                $document->onFullyApproved($user);
+            }
+
+            return $step;
+        }, attempts: 3);
+    }
+
+    /**
+     * Reject the waiting step (a comment is required); remaining steps are skipped and
+     * the document's onRejected() runs in the same transaction.
+     */
+    public function reject(Approvable $document, User $user, string $comment, ?ApprovalStep $expected = null): ApprovalStep
+    {
+        $comment = trim($comment);
+
+        if ($comment === '') {
+            throw ValidationException::withMessages(['comment' => 'Give a reason for rejecting.']);
+        }
+
+        $this->refuseIfStale($document);
+
+        return DB::transaction(function () use ($document, $user, $comment, $expected): ApprovalStep {
+            $step = $this->waitingStep($document, $expected);
+            $this->authorize($user, $step, $document);
+
+            $this->act($step, $user, ApprovalStepStatus::Rejected, $comment);
+
+            $this->roundQuery($step)
+                ->where('status', ApprovalStepStatus::Pending)
+                ->update(['status' => ApprovalStepStatus::Skipped->value, 'updated_at' => now()]);
+
+            ActivityLogger::record('approval.rejected', $this->subject($document), "Rejected {$document->approvalLabel()} at step {$step->step}.", [
+                ...$this->context($document),
+                'step' => $step->step,
+                'comment' => $comment,
+            ]);
+
+            $document->onRejected($user, $comment);
+
+            return $step;
+        }, attempts: 3);
+    }
+
+    /**
+     * Steps of the document's latest approval round for its current revision, in step order.
+     *
+     * @return Collection<int, ApprovalStep>
+     */
+    public function steps(Approvable $document): Collection
+    {
+        $roundStart = $this->documentQuery($document)->where('step', 1)->max('id');
+
+        if ($roundStart === null) {
+            return new Collection;
+        }
+
+        return $this->documentQuery($document)
+            ->where('id', '>=', $roundStart)
+            ->with(['approverRole:id,name', 'approver:id,name'])
+            ->orderBy('step')
+            ->get();
+    }
+
+    /**
+     * A stale document (its subject changed outside the engine) is cancelled and its open steps skipped, in a
+     * transaction of its own so the cancellation survives the refusal.
+     *
+     * @throws ValidationException always when the document is stale
+     */
+    private function refuseIfStale(Approvable $document): void
+    {
+        if (! $document instanceof CanBecomeStale || ! $document->approvalIsStale()) {
+            return;
+        }
+
+        DB::transaction(function () use ($document): void {
+            $this->documentQuery($document, anyRevision: true)
+                ->whereIn('status', [ApprovalStepStatus::Waiting, ApprovalStepStatus::Pending])
+                ->update(['status' => ApprovalStepStatus::Skipped->value, 'updated_at' => now()]);
+
+            $document->onApprovalStale();
+        });
+
+        throw ValidationException::withMessages(['approval' => "{$document->approvalLabel()} no longer needs approval, so the request was cancelled."]);
+    }
+
+    private function waitingStep(Approvable $document, ?ApprovalStep $expected): ApprovalStep
+    {
+        $step = $this->documentQuery($document)
+            ->where('status', ApprovalStepStatus::Waiting)
+            ->orderBy('step')
+            ->lockForUpdate()
+            ->first();
+
+        if ($step === null || ($expected !== null && $expected->id !== $step->id)) {
+            throw ValidationException::withMessages(['approval' => 'This step is no longer waiting for approval.']);
+        }
+
+        return $step;
+    }
+
+    private function act(ApprovalStep $step, User $user, ApprovalStepStatus $status, ?string $comment): void
+    {
+        $comment = $comment === null ? null : trim($comment);
+
+        $step->status = $status;
+        $step->approver_id = $user->id;
+        $step->comment = $comment === '' ? null : $comment;
+        $step->acted_at = now();
+        $step->save();
+    }
+
+    /** @return Builder<ApprovalStep> */
+    private function documentQuery(Approvable $document, bool $anyRevision = false): Builder
+    {
+        return ApprovalStep::query()
+            ->where('company_id', Company::current()->id)
+            ->where('document_type', $document->approvalDocumentType())
+            ->where('document_id', $document->approvalDocumentId())
+            ->when(! $anyRevision, fn (Builder $query) => $query->where('revision', $document->approvalRevision()));
+    }
+
+    /**
+     * Steps of the same approval round as the given step. A document that is rejected and
+     * submitted again on the same revision starts a new round at a new step 1.
+     *
+     * @return Builder<ApprovalStep>
+     */
+    private function roundQuery(ApprovalStep $step): Builder
+    {
+        $base = fn (): Builder => ApprovalStep::query()
+            ->where('company_id', $step->company_id)
+            ->where('document_type', $step->document_type)
+            ->where('document_id', $step->document_id)
+            ->where('revision', $step->revision);
+
+        $roundStart = $base()->where('step', 1)->where('id', '<=', $step->id)->max('id');
+        $nextRound = $base()->where('step', 1)->where('id', '>', $step->id)->min('id');
+
+        return $base()
+            ->where('id', '>=', $roundStart ?? $step->id)
+            ->when($nextRound !== null, fn (Builder $query) => $query->where('id', '<', $nextRound));
+    }
+
+    private function subject(Approvable $document): ?Model
+    {
+        return $document instanceof Model ? $document : null;
+    }
+
+    /** @return array{document_type: string, document_id: int, revision: int} */
+    private function context(Approvable $document): array
+    {
+        return [
+            'document_type' => $document->approvalDocumentType()->value,
+            'document_id' => $document->approvalDocumentId(),
+            'revision' => $document->approvalRevision(),
+        ];
+    }
+}

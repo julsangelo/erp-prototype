@@ -40,17 +40,27 @@ function NavIcon({ icon }: { icon: NavItem['icon'] }) {
 function Sidebar() {
     const {
         url,
-        props: { inventory },
+        props: { inventory, purchasing, navBadges },
     } = usePage();
     const can = useCan();
     const hasFeature = useFeature();
     const visible = navItems.filter(
         (item) =>
-            can(item.permission) && (!item.feature || hasFeature(item.feature)),
+            [item.permission, ...(item.anyPermission ?? [])]
+                .flat()
+                .some((key) => can(key)) &&
+            (!item.feature || hasFeature(item.feature)) &&
+            (!item.anyFeature ||
+                item.anyFeature.some((key) => hasFeature(key))) &&
+            (!item.purchasingFeature ||
+                purchasing?.features[item.purchasingFeature]),
     );
 
     const [open, setOpen] = useState<Partial<Record<NavGroup, boolean>>>({});
-    const activeGroup = visible.find((item) => isActive(item, url))?.group;
+    const activeItem = visible
+        .filter((item) => isActive(item, url))
+        .sort((a, b) => b.href().length - a.href().length)[0];
+    const activeGroup = activeItem?.group;
     const isOpen = (group: NavGroup) => open[group] ?? group === activeGroup;
 
     return (
@@ -110,7 +120,7 @@ function Sidebar() {
                             </CollapsibleTrigger>
                             <CollapsibleContent className="grid gap-0.5">
                                 {items.map((item) => {
-                                    const active = isActive(item, url);
+                                    const active = item.key === activeItem?.key;
 
                                     return (
                                         <Button
@@ -135,6 +145,17 @@ function Sidebar() {
                                             >
                                                 <NavIcon icon={item.icon} />
                                                 {item.label}
+                                                {item.badge &&
+                                                    (navBadges?.[item.badge] ??
+                                                        0) > 0 && (
+                                                        <span className="ml-auto rounded-full bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground tabular-nums">
+                                                            {
+                                                                navBadges?.[
+                                                                    item.badge
+                                                                ]
+                                                            }
+                                                        </span>
+                                                    )}
                                             </Link>
                                         </Button>
                                     );

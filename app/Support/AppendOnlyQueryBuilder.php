@@ -14,9 +14,38 @@ use LogicException;
  */
 class AppendOnlyQueryBuilder extends Builder
 {
-    public function update(array $values): never
+    /** @var list<string> columns that may still change (e.g. a workflow status), never amounts or links */
+    private array $updatable = [];
+
+    /** @var array{0: string, 1: string}|null column and value a row must still have to be updated (final rows stay put) */
+    private ?array $updatableWhile = null;
+
+    /**
+     * @param  list<string>  $columns
+     * @param  array{0: string, 1: string}|null  $onlyWhile  e.g. ['status', 'pending']: rows past that state are never touched
+     */
+    public function allowUpdatesOf(array $columns, ?array $onlyWhile = null): static
     {
-        throw $this->refuse('changed');
+        $this->updatable = $columns;
+        $this->updatableWhile = $onlyWhile;
+
+        return $this;
+    }
+
+    public function update(array $values): int
+    {
+        // Eloquent qualifies the timestamp column ("table.updated_at").
+        $columns = array_map(fn (int|string $column): string => str_contains((string) $column, '.') ? substr((string) $column, strrpos((string) $column, '.') + 1) : (string) $column, array_keys($values));
+
+        if ($this->updatable === [] || array_diff($columns, $this->updatable) !== []) {
+            throw $this->refuse('changed');
+        }
+
+        if ($this->updatableWhile !== null) {
+            $this->where($this->updatableWhile[0], $this->updatableWhile[1]);
+        }
+
+        return parent::update($values);
     }
 
     /** @param  array<string, mixed>  $values */
