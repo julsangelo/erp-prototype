@@ -53,7 +53,7 @@ class SubcontractingTest extends TestCase
         $this->actingAs($this->buyer)->post(route('purchasing.suppliers.store'), $input)->assertSessionHasNoErrors();
         $supplier = Supplier::query()->where('code', 'SUBCO')->sole();
         $this->assertTrue($supplier->is_subcontractor);
-        $this->assertNull($supplier->subcontract_location_id);
+        $this->assertNotNull($supplier->subcontract_location_id);
 
         $this->actingAs($this->buyer)->put(route('purchasing.suppliers.update', $supplier), [...$input, 'is_subcontractor' => false])->assertSessionHasNoErrors();
         $this->assertFalse($supplier->refresh()->is_subcontractor);

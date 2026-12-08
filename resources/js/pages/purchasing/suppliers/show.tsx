@@ -44,6 +44,7 @@ type Supplier = {
     default_line_type_label: string;
     is_preferred: boolean;
     is_subcontractor: boolean;
+    subcontract_location: string | null;
     notes: string | null;
     status: string;
     status_label: string;
@@ -121,6 +122,9 @@ export default function SupplierShow({
                             supplier.is_subcontractor && (
                                 <StatusBadge tone="info">
                                     Subcontractor
+                                    {supplier.subcontract_location
+                                        ? ' · ' + supplier.subcontract_location
+                                        : ''}
                                 </StatusBadge>
                             )}
                         {supplier.status !== 'active' && (

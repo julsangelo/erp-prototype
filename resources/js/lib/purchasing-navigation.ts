@@ -11,6 +11,7 @@ import { index as requests } from '@/routes/purchasing/requests';
 import { index as returns } from '@/routes/purchasing/returns';
 import { index as rfqs } from '@/routes/purchasing/rfqs';
 import { edit as purchasingSettings } from '@/routes/purchasing/settings';
+import { index as subcontractors } from '@/routes/purchasing/subcontractors';
 import { index as suppliers } from '@/routes/purchasing/suppliers';
 
 export type PurchasingNavIcon =
@@ -25,7 +26,8 @@ export type PurchasingNavIcon =
     | 'rfqs'
     | 'agreements'
     | 'shipments'
-    | 'dropship';
+    | 'dropship'
+    | 'subcontractors';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -122,6 +124,15 @@ export const purchasingNavItems: NavItem[] = [
         purchasingFeature: 'dropship',
     },
     {
+        key: 'purchasing-subcontractors',
+        label: 'At subcontractors',
+        group: 'Purchasing',
+        href: () => subcontractors().url,
+        icon: 'subcontractors',
+        permission: 'purchasing.orders.view',
+        purchasingFeature: 'subcontracting',
+    },
+    {
         key: 'purchasing-approvals',
         label: 'Approvals',
         group: 'Purchasing',
@@ -170,4 +181,5 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
         'M15 4l3 3-3 3',
         'M18 7h-6',
     ],
+    subcontractors: ['M3 21V9l5-3v4l5-3v4l5-3v13Z', 'M7 17h2M11 17h2M15 17h2'],
 };

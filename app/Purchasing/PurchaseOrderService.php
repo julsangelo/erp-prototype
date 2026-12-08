@@ -180,6 +180,7 @@ class PurchaseOrderService
         $order->approved_at = now();
         $order->save();
         $this->callOffs->onApproved($order);
+        app(SubcontractService::class)->onApproved($order, $approver);
 
         $revision = new PurchaseOrderRevision([
             'revision' => $order->revision,
@@ -354,6 +355,7 @@ class PurchaseOrderService
             }
 
             $before = $order->status;
+            app(SubcontractService::class)->onCancelled($order, $user);
             $this->callOffs->onCancelled($order);
 
             ApprovalStep::query()
@@ -473,7 +475,9 @@ class PurchaseOrderService
         $order->pending_revision = null;
         $order->save();
         $order->unsetRelation('pendingRevision');
+        app(SubcontractService::class)->beforeAmendment($order, array_values(array_filter(array_column($snapshot['lines'], 'id'))), $approver);
         $this->syncLines($order, $snapshot['lines']);
+        app(SubcontractService::class)->afterAmendment($order, $approver);
         // A qty cut down to what is already received can complete the order.
         app(PurchaseOrderProgress::class)->refreshStatus($order);
         $this->conversion->refresh([...$requestIds, ...$this->conversion->requestIdsOfOrder($order->id)]);

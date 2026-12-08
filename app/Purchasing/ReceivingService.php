@@ -289,6 +289,7 @@ class ReceivingService
             }
 
             $before = $order->status;
+            app(SubcontractService::class)->onClosed($order, $user);
             $this->callOffs->onClosed($order);
             $order->status = PurchaseOrderStatus::Closed;
             $order->closed_at = now();

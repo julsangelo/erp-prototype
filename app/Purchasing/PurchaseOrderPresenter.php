@@ -142,6 +142,7 @@ class PurchaseOrderPresenter
             'billing' => $this->billing($order, $prices),
             'returns' => $this->vendorReturns->forOrder($order),
             'landedCosts' => app(LandedCostPresenter::class)->forOrder($order),
+            'subcontracting' => app(SubcontractPresenter::class)->forOrder($order),
             'can' => [...$this->abilities($order, $received), 'view_prices' => $prices],
         ];
     }

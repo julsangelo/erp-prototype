@@ -367,6 +367,7 @@ class SupplierInvoiceService
             $grniPeso = BigDecimal::zero();
             $rateDiffers = false;
             $orders = [];
+            $differences = [];
 
             foreach ($lines as $line) {
                 $orderLine = PurchaseOrderLine::query()->whereKey($line->purchase_order_line_id)->lockForUpdate()->firstOrFail();
@@ -375,6 +376,8 @@ class SupplierInvoiceService
                 $orderRate = $this->order($orderLine)->fx_rate;
                 $rateDiffers = $rateDiffers || ! BigDecimal::of($orderRate)->isEqualTo($invoice->fx_rate);
                 $grniPeso = $grniPeso->plus($this->peso($grniNet, $orderRate));
+                // Subcontract fee differences move on from PPV to the production order below.
+                $differences[] = ['line_id' => $line->id, 'order_line' => $orderLine, 'difference' => $this->peso($line->net_amount, $invoice->fx_rate)->minus($this->peso($grniNet, $orderRate))];
                 $line->variance_amount = (string) BigDecimal::of($line->net_amount)->minus($grniNet);
                 $line->save();
 
@@ -393,6 +396,7 @@ class SupplierInvoiceService
             $this->journal->record($invoice, $date, $settings->account('grni'), $ap, (string) $grniPeso, $memo);
             $this->journal->record($invoice, $date, $settings->account('input_vat'), $ap, (string) $vatPeso, $memo);
             $this->journal->record($invoice, $date, $settings->account('ppv'), $ap, (string) $ppvPeso, $memo.($rateDiffers ? ' · price and exchange variance (GRNI cleared at the PO rate)' : ' · price variance'));
+            app(SubcontractService::class)->invoicePosted($invoice, $differences, $user);
 
             $invoice->status = SupplierInvoiceStatus::Posted;
             $invoice->posted_by = $user->id;
@@ -458,6 +462,8 @@ class SupplierInvoiceService
             foreach ($invoice->journalEntries()->get() as $entry) {
                 $this->journal->record($invoice, $date, $entry->credit_account, $entry->debit_account, $entry->amount, "Void {$invoice->number}: {$reason}");
             }
+
+            app(SubcontractService::class)->invoiceVoided($invoice, $user);
 
             $orders = [];
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Purchasing;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchasing\SaveSupplierRequest;
 use App\Models\Company;
+use App\Models\Location;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
 use App\Models\User;
@@ -16,6 +17,7 @@ use App\Purchasing\Enums\RecordStatus;
 use App\Purchasing\Enums\VatStatus;
 use App\Purchasing\EwtCode;
 use App\Purchasing\PurchasableItemOptions;
+use App\Purchasing\SubcontractService;
 use App\Purchasing\SupplierPriceList;
 use App\Support\ActivityLogger;
 use Illuminate\Database\Eloquent\Builder;
@@ -109,7 +111,10 @@ class SupplierController extends Controller
         $supplier->status = RecordStatus::Active;
         $supplier->created_by = $actor instanceof User ? $actor->id : null;
         $supplier->updated_by = $supplier->created_by;
-        $this->save($supplier);
+        DB::transaction(function () use ($supplier): void {
+            $this->save($supplier);
+            $this->syncSubcontractLocation($supplier);
+        }, attempts: 3);
 
         ActivityLogger::record('supplier.created', $supplier, "Created supplier {$supplier->name}.", [
             'after' => $this->auditSnapshot($supplier->refresh()),
@@ -146,6 +151,9 @@ class SupplierController extends Controller
                 'default_ewt_label' => $supplier->default_ewt_atc === null ? null : (EwtCode::CODES[$supplier->default_ewt_atc][0] ?? null),
                 'service_ewt_label' => $supplier->service_ewt_atc === null ? null : (EwtCode::CODES[$supplier->service_ewt_atc][0] ?? null),
                 'created_at' => $supplier->created_at?->toDateString(),
+                'subcontract_location' => $settings->enabled(PurchasingFeature::Subcontracting) && $supplier->subcontract_location_id !== null
+                    ? Location::query()->whereKey($supplier->subcontract_location_id)->value('code')
+                    : null,
                 'tolerance' => [
                     'qty_pct' => (string) Decimal::trim($tolerance['qty_pct']),
                     'price_pct' => (string) Decimal::trim($tolerance['price_pct']),
@@ -184,9 +192,16 @@ class SupplierController extends Controller
             $supplier = Supplier::query()->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
             $before = $this->auditSnapshot($supplier);
 
+            $wasSubcontractor = $supplier->is_subcontractor;
             $supplier->fill($request->supplierAttributes());
             $supplier->updated_by = $actor instanceof User ? $actor->id : null;
+
+            if ($wasSubcontractor && ! $supplier->is_subcontractor) {
+                app(SubcontractService::class)->assertCanUnflag($supplier);
+            }
+
             $this->save($supplier);
+            $this->syncSubcontractLocation($supplier);
 
             $after = $this->auditSnapshot($supplier->refresh());
 
@@ -246,6 +261,14 @@ class SupplierController extends Controller
     private function ensureCompany(Supplier $supplier): void
     {
         abort_unless($supplier->company_id === Company::current()->id, 404);
+    }
+
+    /** A flagged subcontractor gets its subcontractor location (idempotent); nothing happens with the toggle off. */
+    private function syncSubcontractLocation(Supplier $supplier): void
+    {
+        if ($supplier->is_subcontractor && PurchasingSetting::current()->enabled(PurchasingFeature::Subcontracting)) {
+            app(SubcontractService::class)->ensureLocation($supplier);
+        }
     }
 
     private function save(Supplier $supplier): void
