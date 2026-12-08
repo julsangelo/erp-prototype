@@ -6,7 +6,14 @@ import {
     FieldError,
     numCell,
 } from '@/components/inventory/shared';
-import StatusBadge from '@/components/status-badge';
+import DropshipDeliveries from '@/components/purchasing/dropship-deliveries';
+import {
+    AcceptServiceButton,
+    CloseOrderButton,
+    ConfirmDeliveryButton,
+} from '@/components/purchasing/receiving-dialogs';
+import SubcontractPanel from '@/components/purchasing/subcontract-panel';
+import StatusBadge, { type StatusTone } from '@/components/status-badge';
 import {
     AlertDialog,
     AlertDialogCancel,
@@ -28,13 +35,46 @@ import {
     TableRow,
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
+import { documentStatusTones } from '@/lib/inventory-format';
+import { useCan } from '@/lib/permissions';
+import { landedCostTones } from '@/lib/landed-costs';
+import { returnTones } from '@/lib/vendor-returns';
 import { cn } from '@/lib/utils';
+import { show as documentShow } from '@/routes/inventory/documents';
 import { lineTypeTones, orderStatusTones } from '@/lib/purchase-orders';
+import { debitMemoTones, invoiceStatusTones } from '@/lib/supplier-invoices';
+import { show as debitMemoShow } from '@/routes/purchasing/debit-memos';
+import { show as landedCostShow } from '@/routes/purchasing/landed-costs';
+import {
+    create as createInvoice,
+    show as invoiceShow,
+} from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
+import { requestApproval as requestReceiptApproval } from '@/routes/purchasing/orders/receipts';
+import { create as dropshipCreate } from '@/routes/purchasing/orders/dropship';
+import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
+import {
+    create as returnCreate,
+    show as returnShow,
+} from '@/routes/purchasing/returns';
+import { show as agreementShow } from '@/routes/purchasing/agreements';
 import { show as requestShow } from '@/routes/purchasing/requests';
+import { show as rfqShow } from '@/routes/purchasing/rfqs';
 import { show as supplierShow } from '@/routes/purchasing/suppliers';
 import type { PurchaseOrderShowProps } from '@/types/purchase-orders';
 import { formatDate } from '../format';
+
+const overReceiptTones: Record<string, StatusTone> = {
+    for_approval: 'warning',
+    approved: 'success',
+    rejected: 'danger',
+};
+
+const overReceiptLabels: Record<string, string> = {
+    for_approval: 'awaiting approval',
+    approved: 'approved',
+    rejected: 'rejected',
+};
 
 const receiptNotes = [
     ['Stock', 'receipt posts a stock move and Dr Inventory / Cr GRNI.'],
@@ -43,7 +83,10 @@ const receiptNotes = [
         'receipt confirms delivery, Dr expense account / Cr GRNI, no stock.',
     ],
     ['Service', 'an acceptance (who, when, % done) replaces the receipt.'],
-    ['Asset', 'receipt creates a draft asset card in the asset register.'],
+    [
+        'Asset',
+        'confirming delivery posts Dr asset clearing / Cr GRNI; the asset register comes later.',
+    ],
 ] as const;
 
 export default function PurchaseOrderShow({
@@ -55,17 +98,26 @@ export default function PurchaseOrderShow({
     pendingAmendment,
     revisions,
     activity,
+    receiving,
+    billing,
+    returns,
+    landedCosts,
     can,
 }: PurchaseOrderShowProps) {
     const { purchasing } = usePage().props;
     const features = purchasing?.features;
     const [busy, setBusy] = useState(false);
+    const allowed = useCan();
     const errors = usePage().props.errors as Record<string, string | undefined>;
+    const symbol = order.currency === 'PHP' ? '₱' : order.currency + ' ';
     const hasStock = order.lines.some((line) => line.line_type === 'stock');
-    const hasService = order.lines.some((line) => line.line_type === 'service');
+    const receiveActions =
+        receiving.can.receive ||
+        receiving.can.confirm_delivery ||
+        receiving.can.accept_service ||
+        Boolean(receiving.dropship?.can_confirm);
     const nextRevision =
         Math.max(order.revision, ...revisions.map((row) => row.revision)) + 1;
-    const open = !['draft', 'for_approval', 'cancelled'].includes(order.status);
 
     function act(route: { url: string; method: 'post' }) {
         router.visit(route.url, {
@@ -114,6 +166,9 @@ export default function PurchaseOrderShow({
                         Print
                     </Button>
                     {can.cancel && <CancelButton orderId={order.id} />}
+                    {receiving.can.close && (
+                        <CloseOrderButton orderId={order.id} />
+                    )}
                     {can.update && (
                         <Button asChild variant="outline" size="sm">
                             <Link href={edit(order.id).url}>Edit</Link>
@@ -142,6 +197,29 @@ export default function PurchaseOrderShow({
                             disabled={busy}
                             onConfirm={() => act(send(order.id))}
                         />
+                    )}
+                    {allowed('purchasing.orders.create') &&
+                        ['sent', 'partially_received', 'received'].includes(
+                            order.status,
+                        ) && (
+                            <Button asChild variant="outline" size="sm">
+                                <Link
+                                    href={
+                                        createInvoice({
+                                            query: { orders: [order.id] },
+                                        }).url
+                                    }
+                                >
+                                    Record supplier invoice
+                                </Link>
+                            </Button>
+                        )}
+                    {returns.can_create && (
+                        <Button asChild variant="outline" size="sm">
+                            <Link href={returnCreate(order.id).url}>
+                                Return to vendor
+                            </Link>
+                        </Button>
                     )}
                     {can.amend && (
                         <Button asChild size="sm">
@@ -214,22 +292,45 @@ export default function PurchaseOrderShow({
 
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 px-4 py-3">
                 <p className="text-sm">{nextStep}</p>
-                {open && order.status !== 'approved' && (
+                {receiveActions && (
                     <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-muted-foreground">
-                            Receipts arrive in Phase 2
-                        </span>
-                        {hasService && (
-                            <Button size="sm" variant="outline" disabled>
-                                Accept service
+                        {receiving.can.accept_service && (
+                            <AcceptServiceButton
+                                orderId={order.id}
+                                lines={receiving.service_lines}
+                            />
+                        )}
+                        {receiving.can.confirm_delivery && (
+                            <ConfirmDeliveryButton
+                                orderId={order.id}
+                                lines={receiving.delivery_lines}
+                            />
+                        )}
+                        {receiving.can.receive && (
+                            <Button asChild size="sm">
+                                <Link href={receiveCreate(order.id).url}>
+                                    Receive goods
+                                </Link>
                             </Button>
                         )}
-                        <Button size="sm" disabled>
-                            Receive goods
-                        </Button>
+                        {receiving.dropship?.can_confirm && (
+                            <Button asChild size="sm">
+                                <Link href={dropshipCreate(order.id).url}>
+                                    Confirm delivery
+                                </Link>
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>
+
+            {receiving.dropship &&
+                receiving.dropship.confirmations.length > 0 && (
+                    <DropshipDeliveries
+                        confirmations={receiving.dropship.confirmations}
+                        viewPrices={can.view_prices}
+                    />
+                )}
 
             {rejection && (
                 <Notice tone="danger" title="Returned to draft">
@@ -248,6 +349,15 @@ export default function PurchaseOrderShow({
                     {order.cancelled_at
                         ? ' on ' + formatDate(order.cancelled_at)
                         : ''}
+                </Notice>
+            )}
+
+            {receiving.closed && (
+                <Notice tone="warning" title="Closed">
+                    {receiving.closed.reason ?? 'No reason given'}
+                    {receiving.closed.by ? ' · by ' + receiving.closed.by : ''}
+                    {' on ' + formatDate(receiving.closed.at)}. The remaining
+                    qty is no longer expected.
                 </Notice>
             )}
 
@@ -288,6 +398,37 @@ export default function PurchaseOrderShow({
                 aria-label="Document chain"
                 className="flex flex-wrap items-center gap-2 text-sm"
             >
+                {order.rfq && (
+                    <>
+                        <Link
+                            href={rfqShow(order.rfq.id).url}
+                            className="hover:underline"
+                        >
+                            <ChainItem
+                                label={order.rfq.number}
+                                value="Quotation request"
+                            />
+                        </Link>
+                        <span
+                            aria-hidden="true"
+                            className="text-muted-foreground"
+                        >
+                            →
+                        </span>
+                    </>
+                )}
+                {order.agreements.map((agreement) => (
+                    <Link
+                        key={agreement.id}
+                        href={agreementShow(agreement.id).url}
+                        className="hover:underline"
+                    >
+                        <ChainItem
+                            label={agreement.number}
+                            value="Blanket agreement"
+                        />
+                    </Link>
+                ))}
                 {order.requests.length === 0 ? (
                     <ChainItem label="Purchase request" value="—" />
                 ) : (
@@ -321,7 +462,57 @@ export default function PurchaseOrderShow({
                 <span aria-hidden="true" className="text-muted-foreground">
                     →
                 </span>
-                <ChainItem label="Goods receipt" value="Phase 2" />
+                {receiving.receipts.length === 0 &&
+                receiving.acceptances.length === 0 &&
+                receiving.deliveries.length === 0 ? (
+                    <ChainItem label="Goods receipt" value="Not yet" />
+                ) : (
+                    <>
+                        {receiving.receipts.map((receipt) => (
+                            <Link
+                                key={receipt.id}
+                                href={documentShow(receipt.id).url}
+                                className="hover:underline"
+                            >
+                                <ChainItem
+                                    label={receipt.number}
+                                    value={
+                                        receipt.line_count +
+                                        (receipt.line_count === 1
+                                            ? ' line · '
+                                            : ' lines · ') +
+                                        (receipt.reversed
+                                            ? 'reversed'
+                                            : receipt.status_label.toLowerCase()) +
+                                        (receipt.over_receipt === 'for_approval'
+                                            ? ' · over-receipt awaiting approval'
+                                            : '')
+                                    }
+                                />
+                            </Link>
+                        ))}
+                        {receiving.deliveries.length > 0 && (
+                            <ChainItem
+                                label="Deliveries"
+                                value={
+                                    receiving.deliveries.length +
+                                    ' confirmed, no stock move'
+                                }
+                            />
+                        )}
+                        {receiving.acceptances.length > 0 && (
+                            <ChainItem
+                                label="Service acceptance"
+                                value={
+                                    receiving.acceptances.length +
+                                    (receiving.acceptances.length === 1
+                                        ? ' acceptance'
+                                        : ' acceptances')
+                                }
+                            />
+                        )}
+                    </>
+                )}
                 <span aria-hidden="true" className="text-muted-foreground">
                     →
                 </span>
@@ -357,7 +548,9 @@ export default function PurchaseOrderShow({
                     </Row>
                 </InfoCard>
                 <InfoCard title="Delivery">
-                    <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    {!order.dropship && (
+                        <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    )}
                     <Row label="Expected">
                         {formatDate(order.expected_date)}
                     </Row>
@@ -377,22 +570,29 @@ export default function PurchaseOrderShow({
                         </p>
                     </InfoCard>
                 )}
-                {features?.dropship && (
-                    <PlaceholderCard
-                        title="Ship to customer"
-                        text="Supplier delivers straight to the sales order's address. Linking a sales order arrives with drop-ship."
-                    />
+                {features?.dropship && order.dropship && (
+                    <InfoCard title="Deliver to customer">
+                        <Row label="Customer">
+                            {order.dropship.customer_name ?? '—'}
+                        </Row>
+                        <Row label="Contact">
+                            {order.dropship.contact ?? '—'}
+                        </Row>
+                        <Row label="Phone">{order.dropship.phone ?? '—'}</Row>
+                        <Row label="Address">
+                            <span className="whitespace-pre-line">
+                                {order.dropship.address ?? '—'}
+                            </span>
+                        </Row>
+                        <Row label="Customer PO">
+                            {order.dropship.customer_ref ?? '—'}
+                        </Row>
+                    </InfoCard>
                 )}
                 {features?.blanket_agreements && (
                     <PlaceholderCard
                         title="Call-off"
                         text="Price and remaining qty come from the agreement. Blanket agreements arrive in a later phase."
-                    />
-                )}
-                {features?.subcontracting && (
-                    <PlaceholderCard
-                        title="Components to send"
-                        text="Transfer to the subcontractor's location before receipt. Subcontracting arrives in a later phase."
                     />
                 )}
             </div>
@@ -505,6 +705,281 @@ export default function PurchaseOrderShow({
                 </div>
             </section>
 
+            <SubcontractPanel orderId={order.id} />
+
+            {landedCosts.items.length > 0 && (
+                <section
+                    aria-labelledby="po-landed-costs"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2
+                        id="po-landed-costs"
+                        className="text-[15px] font-semibold"
+                    >
+                        Import shipments and landed costs
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {landedCosts.items.map((item) => (
+                            <li
+                                key={item.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={landedCostShow(item.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {item.number}
+                                </Link>
+                                <StatusBadge
+                                    tone={landedCostTones[item.status]}
+                                >
+                                    {item.status_label}
+                                </StatusBadge>
+                                <span className="text-muted-foreground">
+                                    {item.kind_label}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
+            {returns.items.length > 0 && (
+                <section
+                    aria-labelledby="po-returns"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2 id="po-returns" className="text-[15px] font-semibold">
+                        Returns to vendor
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {returns.items.map((item) => (
+                            <li
+                                key={item.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={returnShow(item.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {item.number}
+                                </Link>
+                                <StatusBadge tone={returnTones[item.status]}>
+                                    {item.status_label}
+                                </StatusBadge>
+                                <span className="text-muted-foreground">
+                                    {item.settlement_label}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
+            {(receiving.receipts.length > 0 ||
+                receiving.deliveries.length > 0 ||
+                receiving.acceptances.length > 0) && (
+                <section
+                    aria-labelledby="po-receipts"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2 id="po-receipts" className="text-[15px] font-semibold">
+                        Receipts
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {receiving.receipts.map((receipt) => (
+                            <li
+                                key={'gr-' + receipt.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={documentShow(receipt.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {receipt.number}
+                                </Link>
+                                <span className="text-muted-foreground">
+                                    {formatDate(receipt.posting_date)}
+                                </span>
+                                <StatusBadge
+                                    tone={
+                                        documentStatusTones[receipt.status] ??
+                                        'muted'
+                                    }
+                                >
+                                    {receipt.reversed
+                                        ? 'Reversed'
+                                        : receipt.status_label}
+                                </StatusBadge>
+                                {receipt.over_receipt &&
+                                    receipt.over_receipt !== 'cancelled' && (
+                                        <StatusBadge
+                                            tone={
+                                                overReceiptTones[
+                                                    receipt.over_receipt
+                                                ]
+                                            }
+                                        >
+                                            {'Over-receipt ' +
+                                                overReceiptLabels[
+                                                    receipt.over_receipt
+                                                ]}
+                                        </StatusBadge>
+                                    )}
+                                {receipt.can_request_approval && (
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busy}
+                                        onClick={() =>
+                                            act(
+                                                requestReceiptApproval({
+                                                    order: order.id,
+                                                    document: receipt.id,
+                                                }),
+                                            )
+                                        }
+                                    >
+                                        Request approval
+                                    </Button>
+                                )}
+                                <span className="text-muted-foreground">
+                                    {receipt.is_reversal
+                                        ? 'reversal'
+                                        : 'goods receipt'}{' '}
+                                    · {receipt.line_count}{' '}
+                                    {receipt.line_count === 1
+                                        ? 'line'
+                                        : 'lines'}
+                                </span>
+                            </li>
+                        ))}
+                        {receiving.deliveries.map((delivery) => (
+                            <li
+                                key={'dl-' + delivery.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <span className="font-medium">
+                                    Delivery confirmed
+                                </span>
+                                <span className="text-muted-foreground">
+                                    {formatDate(delivery.date)}
+                                </span>
+                                <span>
+                                    {delivery.qty} · {delivery.line}
+                                </span>
+                                {delivery.by && (
+                                    <span className="text-muted-foreground">
+                                        · {delivery.by}
+                                    </span>
+                                )}
+                                {delivery.note && (
+                                    <span className="text-muted-foreground">
+                                        “{delivery.note}”
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                        {receiving.acceptances.map((acceptance) => (
+                            <li
+                                key={'sa-' + acceptance.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <span className="font-medium">
+                                    Service accepted
+                                </span>
+                                <span className="text-muted-foreground">
+                                    {formatDate(acceptance.date)}
+                                </span>
+                                <span>
+                                    {acceptance.line} · +{acceptance.pct}% (
+                                    {acceptance.cumulative_pct}% in total)
+                                </span>
+                                {acceptance.by && (
+                                    <span className="text-muted-foreground">
+                                        · {acceptance.by}
+                                    </span>
+                                )}
+                                {acceptance.note && (
+                                    <span className="text-muted-foreground">
+                                        “{acceptance.note}”
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
+            {(billing.invoices.length > 0 ||
+                billing.debit_memos.length > 0) && (
+                <section
+                    aria-labelledby="po-invoices"
+                    className="grid gap-2 rounded-lg border border-border p-4"
+                >
+                    <h2 id="po-invoices" className="text-[15px] font-semibold">
+                        Supplier invoices and debit memos
+                    </h2>
+                    <ul className="grid gap-1.5 text-sm">
+                        {billing.invoices.map((invoice) => (
+                            <li
+                                key={'inv-' + invoice.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={invoiceShow(invoice.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {invoice.number}
+                                </Link>
+                                <span className="text-muted-foreground">
+                                    {invoice.supplier_invoice_no} ·{' '}
+                                    {formatDate(invoice.invoice_date)}
+                                </span>
+                                <StatusBadge
+                                    tone={invoiceStatusTones[invoice.status]}
+                                >
+                                    {invoice.status_label}
+                                </StatusBadge>
+                                {invoice.total !== null && (
+                                    <span className="tabular-nums">
+                                        {invoice.currency} {invoice.total}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                        {billing.debit_memos.map((memo) => (
+                            <li
+                                key={'dm-' + memo.id}
+                                className="flex flex-wrap items-center gap-2"
+                            >
+                                <Link
+                                    href={debitMemoShow(memo.id).url}
+                                    className="font-medium tabular-nums hover:underline"
+                                >
+                                    {memo.number}
+                                </Link>
+                                <span className="text-muted-foreground">
+                                    debit memo
+                                    {memo.invoice_number
+                                        ? ' for ' + memo.invoice_number
+                                        : ''}
+                                </span>
+                                <StatusBadge tone={debitMemoTones[memo.status]}>
+                                    {memo.status_label}
+                                </StatusBadge>
+                                {memo.total !== null && (
+                                    <span className="tabular-nums">
+                                        {memo.currency} {memo.total}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
             <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
                 <section
                     aria-labelledby="receipt-notes"
@@ -535,14 +1010,16 @@ export default function PurchaseOrderShow({
                         Totals
                     </h2>
                     <dl className="grid gap-1.5 text-sm">
-                        <Total label="Vatable sales">
+                        <Total label="Vatable sales" symbol={symbol}>
                             {order.totals.vatable}
                         </Total>
-                        <Total label="Zero-rated / exempt">
+                        <Total label="Zero-rated / exempt" symbol={symbol}>
                             {order.totals.zero_rated_exempt}
                         </Total>
-                        <Total label="VAT 12%">{order.totals.vat}</Total>
-                        <Total label="Total" strong>
+                        <Total label="VAT 12%" symbol={symbol}>
+                            {order.totals.vat}
+                        </Total>
+                        <Total label="Total" symbol={symbol} strong>
                             {order.totals.total}
                         </Total>
                         {order.totals.ewt_enabled && (
@@ -554,13 +1031,19 @@ export default function PurchaseOrderShow({
                                         : '')
                                 }
                                 minus
+                                symbol={symbol}
                             >
                                 {order.totals.ewt}
                             </Total>
                         )}
-                        <Total label="Net payable" strong>
+                        <Total label="Net payable" symbol={symbol} strong>
                             {order.totals.net_payable}
                         </Total>
+                        {order.totals.total_php !== null && (
+                            <Total label={'Total in pesos @ ' + order.fx_rate}>
+                                {order.totals.total_php}
+                            </Total>
+                        )}
                     </dl>
                     <p className="text-xs text-muted-foreground">
                         {order.totals.prices_include_vat
@@ -877,11 +1360,13 @@ function Total({
     label,
     strong,
     minus,
+    symbol = '₱',
     children,
 }: {
     label: string;
     strong?: boolean;
     minus?: boolean;
+    symbol?: string;
     /** Null when the user may not see prices: shown as a dash. */
     children: string | null;
 }) {
@@ -894,7 +1379,9 @@ function Total({
         >
             <dt className={strong ? '' : 'text-muted-foreground'}>{label}</dt>
             <dd className="whitespace-nowrap tabular-nums">
-                {children === null ? '—' : (minus ? '−₱' : '₱') + children}
+                {children === null
+                    ? '—'
+                    : (minus ? '−' : '') + symbol + children}
             </dd>
         </div>
     );

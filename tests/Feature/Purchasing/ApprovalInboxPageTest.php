@@ -30,6 +30,8 @@ class ApprovalInboxPageTest extends TestCase
                     ['value' => 'all', 'label' => 'All', 'count' => 0],
                     ['value' => 'purchase_request', 'label' => 'Purchase requests', 'count' => 0],
                     ['value' => 'purchase_order', 'label' => 'Purchase orders', 'count' => 0],
+                    ['value' => 'vendor_return', 'label' => 'Returns', 'count' => 0],
+                    ['value' => 'over_receipt', 'label' => 'Over-receipts', 'count' => 0],
                 ])
                 ->where('items', [])
                 ->where('selected', null));
@@ -54,6 +56,8 @@ class ApprovalInboxPageTest extends TestCase
                     ['value' => 'all', 'label' => 'All', 'count' => 2],
                     ['value' => 'purchase_request', 'label' => 'Purchase requests', 'count' => 1],
                     ['value' => 'purchase_order', 'label' => 'Purchase orders', 'count' => 1],
+                    ['value' => 'vendor_return', 'label' => 'Returns', 'count' => 0],
+                    ['value' => 'over_receipt', 'label' => 'Over-receipts', 'count' => 0],
                 ])
                 ->has('items', 2)
                 ->where('items.0.label', $order->approvalLabel())
@@ -108,7 +112,7 @@ class ApprovalInboxPageTest extends TestCase
 
         $this->actingAs($head)->post(route('purchasing.approvals.approve', $step))->assertForbidden();
         $this->actingAs(User::factory()->withRole('finance')->create())->post(route('purchasing.approvals.approve', $step))->assertForbidden();
-        $this->actingAs(User::factory()->withRole('buyer')->create())->get(route('purchasing.approvals.index'))->assertForbidden();
+        $this->actingAs(User::factory()->withRole('warehouse_clerk')->create())->get(route('purchasing.approvals.index'))->assertForbidden();
 
         $this->assertSame(ApprovalStepStatus::Waiting, $step->fresh()?->status);
     }

@@ -17,7 +17,11 @@ use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
+use ZipArchive;
 
 /**
  * Settings › Opening balances: Upload CSV → Validate → Review → Post.
@@ -53,6 +57,61 @@ class OpeningBalanceImportTest extends TestCase
             'warehouse_id' => $this->stock->warehouse_id,
             'counter_account' => '3900',
         ]);
+    }
+
+    /**
+     * Upload an .xlsx built from $rows (header first) on the first sheet; $prepare may touch the workbook first.
+     *
+     * @param  list<list<string|int|float|null>>  $rows
+     * @param  (callable(Spreadsheet): void)|null  $prepare
+     */
+    private function uploadXlsx(array $rows, ?callable $prepare = null, bool $saveResults = true): TestResponse
+    {
+        $book = new Spreadsheet;
+        $sheet = $book->getActiveSheet();
+
+        foreach ($rows as $r => $row) {
+            foreach ($row as $c => $value) {
+                if ($value !== null) {
+                    $sheet->setCellValue([$c + 1, $r + 1], $value);
+                }
+            }
+        }
+
+        if ($prepare !== null) {
+            $prepare($book);
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'ob-xlsx');
+        $this->assertIsString($path);
+        $writer = new Xlsx($book);
+        $writer->setPreCalculateFormulas($saveResults);
+        $writer->save($path);
+        $contents = (string) file_get_contents($path);
+        unlink($path);
+
+        return $this->actingAs($this->admin)->post(route('inventory.opening-balances.upload'), [
+            'file' => UploadedFile::fake()->createWithContent('opening-balances.xlsx', $contents),
+            'balance_date' => '2026-11-30',
+            'warehouse_id' => $this->stock->warehouse_id,
+            'counter_account' => '3900',
+        ]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function storedRows(OpeningBalanceImport $import): array
+    {
+        return $import->rows()->orderBy('row_no')->get(['row_no', 'sku', 'location_code', 'lot_no', 'expiry_date', 'qty', 'uom', 'unit_cost'])
+            ->map(fn ($row): array => [
+                'row_no' => $row->row_no,
+                'sku' => $row->sku,
+                'location_code' => $row->location_code,
+                'lot_no' => $row->lot_no,
+                'expiry_date' => $row->getRawOriginal('expiry_date'),
+                'qty' => $row->getRawOriginal('qty'),
+                'uom' => $row->uom,
+                'unit_cost' => $row->getRawOriginal('unit_cost'),
+            ])->all();
     }
 
     private function latestImport(): OpeningBalanceImport
@@ -233,5 +292,89 @@ class OpeningBalanceImportTest extends TestCase
         $issues = $this->latestImport()->rows()->get()->map(fn ($row) => $row->issues[0]['message'] ?? null)->all();
 
         $this->assertSame(['Location is not in the selected warehouse.', 'Location not found.'], $issues);
+    }
+
+    public function test_an_xlsx_file_reads_like_the_csv_and_posts_the_same_document(): void
+    {
+        $this->upload([
+            'rm-0001,main/rcv,,,1500,PCS,12.5',
+            'FG-1001,MAIN/STOCK,L-1,2027-06-30,24,,23',
+            'FG-1001,MAIN/STOCK,L-2,2026-10-31,10,,23',
+        ])->assertSessionHasNoErrors();
+        $csv = $this->latestImport();
+
+        $this->uploadXlsx([
+            [' SKU ', 'Location_Code', 'LOT_NO', 'Expiry_Date ', 'Qty', 'UoM', 'Unit_Cost', 'Notes'],
+            ['rm-0001', 'main/rcv', null, null, 1500, 'PCS', 12.5, 'ignored column'],
+            ['FG-1001', 'MAIN/STOCK', 'L-1', null, 24, null, 23],
+            ['FG-1001', 'MAIN/STOCK', 'L-2', '2026-10-31', 10, null, 23],
+        ], function (Spreadsheet $book): void {
+            // A real Excel date (serial number + date format) and a second sheet that must be ignored.
+            $sheet = $book->getActiveSheet();
+            $sheet->setCellValue('D3', ExcelDate::PHPToExcel('2027-06-30'));
+            $sheet->getStyle('D3')->getNumberFormat()->setFormatCode('yyyy-mm-dd');
+            $book->createSheet()->fromArray([['sku', 'location_code', 'qty'], ['RM-0001', 'MAIN/RCV', 999]]);
+        })->assertSessionHasNoErrors();
+        $xlsx = $this->latestImport();
+
+        $this->assertNotSame($csv->id, $xlsx->id);
+        $this->assertSame('opening-balances.xlsx', $xlsx->file_name);
+        $this->assertSame($this->storedRows($csv), $this->storedRows($xlsx));
+        $this->assertSame($csv->stats, $xlsx->stats);
+        $this->assertSame(0, $xlsx->stats['errors'] ?? null);
+
+        $this->post(route('inventory.opening-balances.post', $xlsx))->assertSessionHasNoErrors();
+        $document = StockDocument::query()->sole();
+        $this->assertSame(DocumentType::OpeningBalance, $document->doc_type);
+        $this->assertSame(DocumentStatus::ForApproval, $document->status);
+        $this->assertSame(3, $document->lines()->count());
+        $this->assertSame('1500.0000', $document->lines()->where('item_id', $this->plain->id)->value('qty_base'));
+        $this->assertSame(OpeningBalanceStatus::Posted, $xlsx->refresh()->status);
+    }
+
+    public function test_an_xlsx_with_a_bad_header_or_no_workbook_is_rejected(): void
+    {
+        $this->uploadXlsx([['item', 'quantity'], ['RM-0001', 5]])
+            ->assertSessionHasErrors(['file' => 'Missing column(s): sku, location_code, qty. Start from the template.']);
+        $this->uploadXlsx([[null], ['sku', 'location_code', 'qty'], ['RM-0001', 'MAIN/RCV', 5]])
+            ->assertSessionHasErrors(['file' => 'The file is empty. Start from the template.']);
+        $this->uploadXlsx([['sku', 'location_code', 'qty']])
+            ->assertSessionHasErrors(['file' => 'The file has no rows below the header.']);
+
+        $zip = tempnam(sys_get_temp_dir(), 'ob-zip');
+        $this->assertIsString($zip);
+        $archive = new ZipArchive;
+        $archive->open($zip, ZipArchive::OVERWRITE);
+        $archive->addFromString('hello.txt', 'not a workbook');
+        $archive->close();
+        $this->actingAs($this->admin)->post(route('inventory.opening-balances.upload'), [
+            'file' => UploadedFile::fake()->createWithContent('opening-balances.xlsx', (string) file_get_contents($zip)),
+            'balance_date' => '2026-11-30',
+            'warehouse_id' => $this->stock->warehouse_id,
+            'counter_account' => '3900',
+        ])->assertSessionHasErrors('file');
+        unlink($zip);
+
+        $this->assertSame(0, OpeningBalanceImport::query()->count());
+    }
+
+    public function test_xlsx_formulas_are_read_as_their_saved_result_and_never_evaluated(): void
+    {
+        $this->uploadXlsx([
+            ['sku', 'location_code', 'qty', 'unit_cost'],
+            ['RM-0001', 'MAIN/RCV', '=4*3', '=10/4'],
+            ['=UPPER("fg-1001")', 'MAIN/STOCK', 5, 23],
+        ])->assertSessionHasNoErrors();
+        $rows = $this->latestImport()->rows()->orderBy('row_no')->get();
+        $this->assertSame('12', $rows[0]->qty);
+        $this->assertSame('2.5', $rows[0]->unit_cost);
+        $this->assertSame('FG-1001', $rows[1]->sku);
+
+        // Without a saved result the formula is refused rather than evaluated on the server.
+        $this->uploadXlsx([
+            ['sku', 'location_code', 'qty'],
+            ['RM-0001', 'MAIN/RCV', '=4*3'],
+        ], saveResults: false)->assertSessionHasErrors(['file' => 'Cell C2 has a formula without a saved result. Open the file in Excel and save it, or paste the values.']);
+        $this->assertSame(1, OpeningBalanceImport::query()->count());
     }
 }

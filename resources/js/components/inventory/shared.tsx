@@ -301,3 +301,87 @@ export function PageNav({
         </div>
     );
 }
+
+export function Kpi({
+    label,
+    value,
+    note,
+    tone,
+}: {
+    label: string;
+    value: ReactNode;
+    note?: ReactNode;
+    tone?: 'danger' | 'success';
+}) {
+    return (
+        <div className="grid gap-1 rounded-md border border-border p-4">
+            <p className="text-xs text-muted-foreground">{label}</p>
+            <p
+                className={cn(
+                    'text-xl font-semibold tabular-nums',
+                    tone === 'danger' && 'text-destructive',
+                    tone === 'success' && 'text-green-700 dark:text-green-400',
+                )}
+            >
+                {value}
+            </p>
+            {note && <p className="text-xs text-muted-foreground">{note}</p>}
+        </div>
+    );
+}
+
+/** Query object without empty values, for Wayfinder `query` options. */
+export function cleanQuery(
+    values: Record<string, string | number | null | undefined>,
+): Record<string, string | number> {
+    return Object.fromEntries(
+        Object.entries(values).filter(
+            ([, value]) =>
+                value !== null && value !== undefined && value !== '',
+        ),
+    ) as Record<string, string | number>;
+}
+
+export const lotStatusTones: Record<
+    string,
+    'success' | 'warning' | 'danger' | 'muted'
+> = {
+    released: 'success',
+    available: 'success',
+    quarantine: 'warning',
+    blocked: 'danger',
+    rejected: 'danger',
+    expired: 'muted',
+};
+
+export type TaxpayerHeaderData = {
+    taxpayer: string;
+    tin: string;
+    branch: string;
+    address: string;
+    software: string;
+    printed_by: string;
+    printed_at: string;
+};
+
+export function TaxpayerHeader({ header }: { header: TaxpayerHeaderData }) {
+    const rows: [string, string][] = [
+        ['Taxpayer', header.taxpayer],
+        ['TIN', header.tin],
+        ['Branch', header.branch],
+        ['Address', header.address],
+        ['Software', header.software],
+        ['Printed by', header.printed_by + ' · ' + header.printed_at],
+    ];
+
+    return (
+        <dl className="grid gap-x-6 gap-y-1 rounded-md border border-border p-4 text-sm sm:grid-cols-[7rem_1fr_7rem_1fr]">
+            {rows.map(([label, value]) => (
+                <div key={label} className="contents">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd>{value}</dd>
+                </div>
+            ))}
+        </dl>
+    );
+}

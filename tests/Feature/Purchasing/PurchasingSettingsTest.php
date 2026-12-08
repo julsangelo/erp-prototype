@@ -271,6 +271,7 @@ class PurchasingSettingsTest extends TestCase
 
     public function test_the_approval_matrix_cannot_be_edited_while_it_is_switched_off(): void
     {
+        $this->withoutVite();
         $settings = PurchasingSetting::current();
         $settings->features = [...$settings->featureMap(), PurchasingFeature::ApprovalMatrix->value => false];
         $settings->save();

@@ -183,6 +183,10 @@ class LocationController extends Controller
         if ($location->is_system) {
             $this->fail('location', 'System locations are read-only.');
         }
+
+        if ($location->isSubcontractor()) {
+            $this->fail('location', 'Subcontractor locations are managed from the supplier in Purchasing.');
+        }
     }
 
     /**
@@ -196,7 +200,7 @@ class LocationController extends Controller
 
         $parent = Location::query()->find((int) $parentId);
 
-        if ($parent === null || $parent->is_system || $parent->warehouse_id !== $warehouse->id) {
+        if ($parent === null || $parent->is_system || $parent->isSubcontractor() || $parent->warehouse_id !== $warehouse->id) {
             $this->fail('parent_id', "Choose a location in {$warehouse->code}.");
         }
 

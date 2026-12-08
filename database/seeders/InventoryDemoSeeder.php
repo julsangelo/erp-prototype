@@ -4,13 +4,18 @@ namespace Database\Seeders;
 
 use App\Inventory\DocumentService;
 use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\Feature;
 use App\Inventory\Enums\ItemClass;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\RemovalStrategy;
+use App\Inventory\Enums\ReplenishBy;
 use App\Inventory\Enums\Tracking;
 use App\Inventory\InventoryBootstrapper;
 use App\Inventory\PostingService;
+use App\Manufacturing\BomService;
+use App\Manufacturing\ProductionOrderService;
 use App\Models\Company;
+use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
 use App\Models\ItemUomConversion;
@@ -20,11 +25,13 @@ use App\Models\Uom;
 use App\Models\UomCategory;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Models\WorkCenter;
 use Illuminate\Database\Seeder;
 
 /**
  * Demo food manufacturer (local and testing only): Main warehouse VAL with zones, units, categories with
- * GL accounts, ~10 items and two posted receipts.
+ * GL accounts, ~10 items, two posted receipts and a small manufacturing example (pandesal BOM, one
+ * released production order).
  */
 class InventoryDemoSeeder extends Seeder
 {
@@ -98,6 +105,74 @@ class InventoryDemoSeeder extends Seeder
             ]);
             $posting->post($document, $user, "demo-seed-receipt-{$index}");
         }
+
+        $this->manufacturing($company, $warehouse, $locations, $items, $user);
+    }
+
+    /**
+     * Pandesal line: work center, active BOM (100 pcs per batch), a released order for 500 pcs that reserves
+     * its raw materials, and a Make reorder rule so replenishment shows a production suggestion.
+     *
+     * @param  array<string, Location>  $locations
+     * @param  array<string, Item>  $items
+     */
+    private function manufacturing(Company $company, Warehouse $warehouse, array $locations, array $items, User $user): void
+    {
+        if (! InventorySetting::current()->enabled(Feature::Manufacturing)) {
+            return;
+        }
+
+        $center = WorkCenter::query()->create([
+            'company_id' => $company->id,
+            'code' => 'MIX-1',
+            'name' => 'Mixing and baking line 1',
+            'cost_per_hour' => '350',
+            'overhead_per_hour' => '150',
+            'capacity_hours_per_day' => '16',
+            'efficiency_pct' => '90',
+        ]);
+        $boms = app(BomService::class);
+        $line = fn (string $sku, string $qty, string $consumption = 'manual'): array => [
+            'component_item_id' => $items[$sku]->id,
+            'qty' => $qty,
+            'uom_id' => $items[$sku]->base_uom_id,
+            'scrap_pct' => '0',
+            'consumption' => $consumption,
+            'is_phantom' => false,
+        ];
+        $bom = $boms->create($user, [
+            'item_id' => $items['FG-PANDESAL']->id,
+            'output_qty' => '100',
+            'output_uom_id' => $items['FG-PANDESAL']->base_uom_id,
+            'lines' => [
+                $line('RM-FLOUR', '5'),
+                $line('RM-SUGAR', '0.5'),
+                $line('RM-YEAST', '0.05'),
+                $line('RM-SALT', '0.1', 'backflush'),
+            ],
+            'operations' => [['work_center_id' => $center->id, 'hours_per_batch' => '2']],
+        ]);
+        $boms->activate($bom, $user);
+
+        $orders = app(ProductionOrderService::class);
+        $orders->release($orders->create($user, [
+            'item_id' => $items['FG-PANDESAL']->id,
+            'planned_qty' => '500',
+            'planned_date' => now()->addDay()->toDateString(),
+            'source_location_id' => $locations['RM']->id,
+            'output_location_id' => $locations['FG']->id,
+            'notes' => 'Demo order: morning batch.',
+        ]), $user);
+
+        ReorderRule::query()->create([
+            'company_id' => $company->id,
+            'item_id' => $items['FG-PANDESAL']->id,
+            'warehouse_id' => $warehouse->id,
+            'min_qty' => '1000',
+            'max_qty' => '2000',
+            'multiple' => '100',
+            'replenish_by' => ReplenishBy::Production,
+        ]);
     }
 
     /** @return array<string, Location> keyed by the last code segment */

@@ -17,11 +17,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonInterface|null $expiry_date
  * @property string|null $supplier_lot_no
  * @property LotStatus $qc_status
+ * @property list<array{test: string, spec: string|null, result: string|null, status: string}>|null $qc_tests QC results; status pass|fail|pending.
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  * @property-read Item|null $item
  */
-#[Fillable(['company_id', 'item_id', 'lot_no', 'mfg_date', 'expiry_date', 'supplier_lot_no', 'qc_status'])]
+#[Fillable(['company_id', 'item_id', 'lot_no', 'mfg_date', 'expiry_date', 'supplier_lot_no', 'qc_status', 'qc_tests'])]
 class Lot extends Model
 {
     protected $attributes = [
@@ -31,6 +32,17 @@ class Lot extends Model
     public function isAvailable(): bool
     {
         return $this->qc_status === LotStatus::Released;
+    }
+
+    public function hasPendingTests(): bool
+    {
+        foreach ($this->qc_tests ?? [] as $test) {
+            if ($test['status'] === 'pending') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return BelongsTo<Item, $this> */
@@ -48,6 +60,7 @@ class Lot extends Model
             'mfg_date' => 'date',
             'expiry_date' => 'date',
             'qc_status' => LotStatus::class,
+            'qc_tests' => 'array',
         ];
     }
 }

@@ -21,7 +21,11 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import { qty } from '@/lib/inventory-format';
-import { useCan } from '@/lib/permissions';
+import { useCan, useFeature } from '@/lib/permissions';
+import {
+    index as families,
+    show as showFamily,
+} from '@/routes/inventory/families';
 import { create, index, show } from '@/routes/inventory/items';
 import type { ItemFilters, ItemRow, Paginator } from '@/types/inventory';
 
@@ -37,6 +41,7 @@ export default function ItemsIndex({
     pageSizes: number[];
 }) {
     const can = useCan();
+    const hasFeature = useFeature();
     const link = (query: Partial<ItemFilters>) =>
         index({ query: { ...filters, ...query } }).url;
 
@@ -63,11 +68,18 @@ export default function ItemsIndex({
                 title="Items"
                 subtitle="Everything you buy, make, store or sell."
                 actions={
-                    can('inventory.items.manage') && (
-                        <Button asChild size="sm">
-                            <Link href={create().url}>New item</Link>
-                        </Button>
-                    )
+                    <>
+                        {hasFeature('variants') && (
+                            <Button asChild variant="outline" size="sm">
+                                <Link href={families().url}>Families</Link>
+                            </Button>
+                        )}
+                        {can('inventory.items.manage') && (
+                            <Button asChild size="sm">
+                                <Link href={create().url}>New item</Link>
+                            </Button>
+                        )}
+                    </>
                 }
             />
 
@@ -139,6 +151,22 @@ export default function ItemsIndex({
                                         >
                                             {item.name}
                                         </Link>
+                                        {item.family && (
+                                            <span className="block text-xs font-normal text-muted-foreground">
+                                                <Link
+                                                    href={
+                                                        showFamily(
+                                                            item.family.id,
+                                                        ).url
+                                                    }
+                                                    className="hover:underline"
+                                                >
+                                                    {item.family.name}
+                                                </Link>
+                                                {item.variant_label &&
+                                                    ' · ' + item.variant_label}
+                                            </span>
+                                        )}
                                     </TableCell>
                                     <TableCell className="text-muted-foreground">
                                         {item.category ?? '—'}

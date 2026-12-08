@@ -2,7 +2,15 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\Inventory\ApprovalController;
+use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\Feature;
+use App\Inventory\QualityHoldService;
+use App\Inventory\ReplenishmentService;
+use App\Manufacturing\Enums\ProductionOrderStatus;
+use App\Models\Company;
 use App\Models\InventorySetting;
+use App\Models\ProductionOrder;
 use App\Models\PurchasingSetting;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -49,6 +57,7 @@ class HandleInertiaRequests extends Middleware
             'features' => fn () => $this->features($user),
             'inventory' => fn () => $this->inventory($user),
             'purchasing' => fn () => $this->purchasing($user),
+            'navBadges' => fn () => $this->badges($user),
         ];
     }
 
@@ -105,5 +114,43 @@ class HandleInertiaRequests extends Middleware
             'profile' => $settings->business_profile->value,
             'profile_label' => $settings->business_profile->label(),
         ];
+    }
+
+    /**
+     * Sidebar badge counts, only for signed-in users and only for what they can see.
+     *
+     * production = open production orders on the floor (released, in progress, or completed awaiting close).
+     *
+     * @return array{approvals: int, qc: int, replen: int, production: int}
+     */
+    private function badges(?User $user): array
+    {
+        $badges = ['approvals' => 0, 'qc' => 0, 'replen' => 0, 'production' => 0];
+
+        if ($user === null || ! $user->hasPermission('inventory.items.view')) {
+            return $badges;
+        }
+
+        $approver = $user->hasPermission('inventory.counts.approve')
+            || array_filter(ApprovalController::TYPES, fn (DocumentType $type): bool => $user->hasPermission($type->approvalPermission())) !== [];
+
+        if ($approver) {
+            $badges['approvals'] = ApprovalController::waitingDocuments($user)->count() + ApprovalController::waitingCounts($user)->count();
+        }
+
+        if (InventorySetting::current()->enabled(Feature::QualityHold)) {
+            $badges['qc'] = app(QualityHoldService::class)->heldLots()->count();
+        }
+
+        $badges['replen'] = app(ReplenishmentService::class)->countBelowMin();
+
+        if (InventorySetting::current()->enabled(Feature::Manufacturing) && $user->hasPermission('manufacturing.view')) {
+            $badges['production'] = ProductionOrder::query()
+                ->where('company_id', Company::current()->id)
+                ->whereIn('status', [ProductionOrderStatus::Released, ProductionOrderStatus::InProgress, ProductionOrderStatus::Completed])
+                ->count();
+        }
+
+        return $badges;
     }
 }

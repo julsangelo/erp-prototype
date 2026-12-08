@@ -291,7 +291,7 @@ class ApprovalEngineTest extends TestCase
         $entries = $inbox->for($head);
 
         $this->assertSame([$theirs->id, $request->id], array_map(fn ($entry) => $entry->document->approvalDocumentId(), $entries));
-        $this->assertSame(['purchase_request' => 1, 'purchase_order' => 1], $inbox->counts($entries));
+        $this->assertSame(['purchase_request' => 1, 'purchase_order' => 1, 'vendor_return' => 0, 'over_receipt' => 0], $inbox->counts($entries));
         $this->assertCount(3, $inbox->for($otherHead));
         $this->assertSame([$big->id], array_map(fn ($entry) => $entry->document->approvalDocumentId(), $inbox->for($ops)));
         $this->assertSame([], $inbox->for(User::factory()->withRole('buyer')->create()));

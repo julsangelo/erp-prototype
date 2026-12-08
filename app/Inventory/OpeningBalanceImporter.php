@@ -15,10 +15,17 @@ use App\Models\Uom;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
+use Generator;
 use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\Cell\Cell;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 /**
- * Reads an opening-balance CSV into import rows and checks every row.
+ * Reads an opening-balance CSV or .xlsx (first sheet) into import rows and checks every row.
  * Errors block posting; warnings (unusual cost, expiry before the balance date, blank cost) only need review.
  */
 class OpeningBalanceImporter
@@ -36,11 +43,87 @@ class OpeningBalanceImporter
     public function __construct(private readonly UomConverter $converter) {}
 
     /**
-     * Parse the CSV at $path into rows of $import.
+     * Parse the CSV or .xlsx file at $path into rows of $import. The upload's extension picks the parser and each
+     * parser checks the content (a text file named .xlsx and a binary file named .csv are both refused). Both
+     * formats go through the same header check and row building.
      *
      * @throws ValidationException when the file has no header, misses required columns, or has no or too many rows
      */
-    public function read(OpeningBalanceImport $import, string $path): void
+    public function read(OpeningBalanceImport $import, string $path, bool $xlsx = false): void
+    {
+        $this->store($import, $xlsx ? $this->xlsxRecords($path) : $this->csvRecords($path));
+    }
+
+    /**
+     * Header check and row building shared by CSV and .xlsx.
+     *
+     * @param  iterable<int, list<string|null>>  $records  line/row number => cell values, the header first
+     */
+    private function store(OpeningBalanceImport $import, iterable $records): void
+    {
+        $columns = null;
+        $rows = [];
+
+        foreach ($records as $line => $values) {
+            if ($columns === null) {
+                if ($this->blank($values)) {
+                    throw ValidationException::withMessages(['file' => 'The file is empty. Start from the template.']);
+                }
+
+                $columns = array_map(fn (?string $name): string => strtolower(trim((string) preg_replace('/^\xEF\xBB\xBF/', '', (string) $name))), $values);
+                $missing = array_diff(self::REQUIRED_COLUMNS, $columns);
+
+                if ($missing !== []) {
+                    throw ValidationException::withMessages(['file' => 'Missing column(s): '.implode(', ', $missing).'. Start from the template.']);
+                }
+
+                continue;
+            }
+
+            if ($this->blank($values)) {
+                continue;
+            }
+
+            if (count($rows) >= self::MAX_ROWS) {
+                throw ValidationException::withMessages(['file' => 'The file has more than '.self::MAX_ROWS.' rows. Split it into smaller files.']);
+            }
+
+            $row = ['row_no' => $line];
+
+            foreach (self::COLUMNS as $column) {
+                $index = array_search($column, $columns, true);
+                $value = $index === false ? null : trim((string) ($values[$index] ?? ''));
+                $row[$column] = $value === '' ? null : $value;
+            }
+
+            $rows[] = $row;
+        }
+
+        if ($columns === null) {
+            throw ValidationException::withMessages(['file' => 'The file is empty. Start from the template.']);
+        }
+
+        if ($rows === []) {
+            throw ValidationException::withMessages(['file' => 'The file has no rows below the header.']);
+        }
+
+        foreach (array_chunk($rows, 500) as $chunk) {
+            $import->rows()->createMany($chunk);
+        }
+    }
+
+    /** @param  list<string|null>  $values */
+    private function blank(array $values): bool
+    {
+        return implode('', array_map(fn (?string $value): string => trim((string) $value), $values)) === '';
+    }
+
+    /**
+     * CSV records as line number => values.
+     *
+     * @return Generator<int, list<string|null>>
+     */
+    private function csvRecords(string $path): Generator
     {
         $contents = file_get_contents($path);
 
@@ -56,56 +139,105 @@ class OpeningBalanceImporter
 
         fwrite($handle, $this->utf8($contents));
         rewind($handle);
+        $line = 0;
 
         try {
-            $header = fgetcsv($handle, escape: '');
-
-            if (! is_array($header) || $header === [null]) {
-                throw ValidationException::withMessages(['file' => 'The file is empty. Start from the template.']);
-            }
-
-            $columns = array_map(fn ($name): string => strtolower(trim((string) preg_replace('/^\xEF\xBB\xBF/', '', (string) $name))), $header);
-            $missing = array_diff(self::REQUIRED_COLUMNS, $columns);
-
-            if ($missing !== []) {
-                throw ValidationException::withMessages(['file' => 'Missing column(s): '.implode(', ', $missing).'. Start from the template.']);
-            }
-
-            $rows = [];
-            $line = 1;
-
             while (($values = fgetcsv($handle, escape: '')) !== false) {
                 $line++;
 
-                if ($values === [null] || implode('', array_map(fn ($value): string => trim((string) $value), $values)) === '') {
-                    continue;
-                }
-
-                if (count($rows) >= self::MAX_ROWS) {
-                    throw ValidationException::withMessages(['file' => 'The file has more than '.self::MAX_ROWS.' rows. Split it into smaller files.']);
-                }
-
-                $row = ['row_no' => $line];
-
-                foreach (self::COLUMNS as $column) {
-                    $index = array_search($column, $columns, true);
-                    $value = $index === false ? null : trim((string) ($values[$index] ?? ''));
-                    $row[$column] = $value === '' ? null : $value;
-                }
-
-                $rows[] = $row;
+                yield $line => array_map(fn (?string $value): ?string => $value, $values);
             }
         } finally {
             fclose($handle);
         }
+    }
 
-        if ($rows === []) {
-            throw ValidationException::withMessages(['file' => 'The file has no rows below the header.']);
+    /**
+     * Records of the FIRST worksheet of an .xlsx as row number => values. Formulas are never evaluated: a formula
+     * cell is read as the result Excel saved with the file, and refused when there is none. Numeric expiry dates
+     * (Excel date serials) become Y-m-d.
+     *
+     * @return Generator<int, list<string|null>>
+     */
+    private function xlsxRecords(string $path): Generator
+    {
+        $reader = new XlsxReader;
+        $reader->setReadDataOnly(true);
+        $reader->setReadEmptyCells(false);
+
+        try {
+            $sheets = $reader->listWorksheetInfo($path);
+
+            if ($sheets === []) {
+                throw ValidationException::withMessages(['file' => 'The workbook has no worksheet.']);
+            }
+
+            if ($sheets[0]['totalRows'] > self::MAX_ROWS * 2 + 1) {
+                throw ValidationException::withMessages(['file' => 'The file has more than '.self::MAX_ROWS.' rows. Split it into smaller files.']);
+            }
+
+            $reader->setLoadSheetsOnly([$sheets[0]['worksheetName']]);
+            $book = $reader->load($path);
+        } catch (SpreadsheetException) {
+            throw ValidationException::withMessages(['file' => 'The file is not a readable .xlsx workbook. Save it again from Excel or use the CSV template.']);
         }
 
-        foreach (array_chunk($rows, 500) as $chunk) {
-            $import->rows()->createMany($chunk);
+        $sheet = $book->getSheet(0);
+        $lastRow = $sheet->getHighestDataRow();
+        $lastColumn = min(Coordinate::columnIndexFromString($sheet->getHighestDataColumn()), 50);
+        $columns = [];
+
+        try {
+            for ($row = 1; $row <= $lastRow; $row++) {
+                $values = [];
+
+                for ($column = 1; $column <= $lastColumn; $column++) {
+                    $values[] = $sheet->cellExists([$column, $row])
+                        ? $this->xlsxValue($sheet->getCell([$column, $row]), $columns[$column - 1] ?? '')
+                        : null;
+                }
+
+                if ($row === 1) {
+                    $columns = array_map(fn (?string $name): string => strtolower(trim((string) $name)), $values);
+                }
+
+                yield $row => $values;
+            }
+        } finally {
+            $book->disconnectWorksheets();
         }
+    }
+
+    /** One .xlsx cell as the text the CSV path would have produced. */
+    private function xlsxValue(Cell $cell, string $column): ?string
+    {
+        $value = $cell->getValue();
+
+        if ($cell->isFormula()) {
+            $value = $cell->getOldCalculatedValue();
+
+            if ($value === null || $value === '') {
+                throw ValidationException::withMessages(['file' => "Cell {$cell->getCoordinate()} has a formula without a saved result. Open the file in Excel and save it, or paste the values."]);
+            }
+        }
+
+        if ($value instanceof RichText) {
+            return $value->getPlainText();
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'TRUE' : 'FALSE';
+        }
+
+        if (is_int($value) || is_float($value)) {
+            if ($column === 'expiry_date') {
+                return ExcelDate::excelToDateTimeObject($value)->format('Y-m-d');
+            }
+
+            return is_int($value) ? (string) $value : rtrim(rtrim(sprintf('%.10F', $value), '0'), '.');
+        }
+
+        return is_scalar($value) ? (string) $value : null;
     }
 
     /**

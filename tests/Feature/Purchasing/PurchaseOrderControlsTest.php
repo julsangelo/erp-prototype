@@ -215,7 +215,7 @@ class PurchaseOrderControlsTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('items.0.amount', '254800'));
     }
 
-    public function test_an_amendment_is_repriced_with_the_settings_in_force_when_it_is_approved(): void
+    public function test_an_amendment_keeps_the_vat_basis_the_order_was_priced_under(): void
     {
         $order = $this->sendOrder($this->submitted());
         $payload = $this->amendPayload($order);
@@ -223,7 +223,7 @@ class PurchaseOrderControlsTest extends TestCase
         $revision = $this->orders()->amend($order, $this->buyer, $payload, null);
         $this->assertSame('273840.0000', $revision->snapshot['totals']['total']);
 
-        // Prices switch to VAT-inclusive between the request and its approval.
+        // Prices switch to VAT-inclusive between the request and its approval: the order keeps its snapshot.
         $settings = PurchasingSetting::current();
         $settings->prices_include_vat = true;
         $settings->save();
@@ -232,12 +232,13 @@ class PurchaseOrderControlsTest extends TestCase
         $order->refresh();
 
         $this->assertSame(2, $order->revision);
-        $this->assertSame('244500.0000', $order->total);
-        $this->assertSame('218303.5714', $order->vatable_amount);
-        $this->assertSame('26196.4286', $order->vat_amount);
+        $this->assertFalse($order->prices_include_vat);
+        $this->assertSame('273840.0000', $order->total);
+        $this->assertSame('244500.0000', $order->vatable_amount);
+        $this->assertSame('29340.0000', $order->vat_amount);
         $this->assertSame('170000.0000', $order->lines[0]->amount);
-        $this->assertSame('18214.2857', $order->lines[0]->vat_amount);
-        $this->assertSame('244500.0000', $revision->refresh()->snapshot['totals']['total']);
+        $this->assertSame('20400.0000', $order->lines[0]->vat_amount);
+        $this->assertSame('273840.0000', $revision->refresh()->snapshot['totals']['total']);
     }
 
     public function test_an_amendment_drops_foreign_currency_when_multi_currency_is_switched_off_before_approval(): void

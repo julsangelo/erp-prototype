@@ -8,9 +8,13 @@ use App\Inventory\Enums\LocationType;
 use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\Exceptions\UomConversionException;
 use App\Inventory\UomConverter;
+use App\Manufacturing\BomService;
+use App\Manufacturing\Enums\BomStatus;
 use App\Models\ApprovalStep;
+use App\Models\Bom;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\DropshipConfirmation;
 use App\Models\Item;
 use App\Models\Location;
 use App\Models\PurchaseOrder;
@@ -19,8 +23,10 @@ use App\Models\PurchaseOrderRevision;
 use App\Models\PurchaseRequestLine;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\Uom;
 use App\Models\User;
+use App\Models\VendorReturn;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\LineType;
@@ -28,8 +34,10 @@ use App\Purchasing\Enums\PurchaseOrderStatus;
 use App\Purchasing\Enums\PurchaseRequestStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RevisionStatus;
+use App\Purchasing\Enums\SupplierInvoiceStatus;
 use App\Purchasing\Enums\VatStatus;
 use App\Purchasing\Enums\VatType;
+use App\Purchasing\Enums\VendorReturnStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -44,11 +52,11 @@ use Illuminate\Validation\ValidationException;
  *
  * Payload (create, update, amend):
  * {supplier_id, order_date, expected_date?, department_id?, ship_to_location_id?, currency?, fx_rate?,
- *  payment_terms_days?, notes?, lines: [{id?, request_line_id?, line_type, item_id?, description?, expense_account?, asset_class?,
+ *  payment_terms_days?, notes?, lines: [{id?, request_line_id?, line_type, item_id?, description?, expense_account?, asset_class?, bom_id?,
  *  deliver_to_location_id?, qty, uom_id?, uom_label?, unit_price, vat_type?, ewt_atc?, expected_date?}]}
  *
- * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
- * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null}
+ * @phpstan-type LineSnapshot array{id: int|null, request_line_id: int|null, agreement_line_id: int|null, line_no: int, line_type: string, item_id: int|null, description: string, expense_account: string|null, asset_class: string|null, bom_id: int|null, deliver_to_location_id: int|null, qty_ordered: string, uom_id: int|null, uom_label: string|null, unit_price: string, amount: string, vat_type: string, vat_amount: string, ewt_atc: string|null, ewt_rate: string|null, ewt_amount: string, expected_date: string|null}
+ * @phpstan-type Header array{supplier_id: int, order_date: string, expected_date: string|null, department_id: int|null, ship_to_location_id: int|null, currency: string, fx_rate: string, payment_terms_days: int, match_mode: string, notes: string|null, is_dropship?: bool, dropship_customer_name?: string|null, dropship_contact?: string|null, dropship_phone?: string|null, dropship_address?: string|null, dropship_customer_ref?: string|null}
  * @phpstan-type Totals array{subtotal: string, vatable_amount: string, zero_rated_amount: string, exempt_amount: string, vat_amount: string, total: string, ewt_amount: string, net_payable: string}
  * @phpstan-type Snapshot array{header: Header, lines: list<LineSnapshot>, totals: Totals}
  */
@@ -65,6 +73,7 @@ class PurchaseOrderService
         private readonly PurchasingNumberer $numberer,
         private readonly UomConverter $converter,
         private readonly PurchaseRequestConversion $conversion,
+        private readonly AgreementCallOffs $callOffs,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -171,6 +180,8 @@ class PurchaseOrderService
         $order->status = PurchaseOrderStatus::Approved;
         $order->approved_at = now();
         $order->save();
+        $this->callOffs->onApproved($order);
+        app(SubcontractService::class)->onApproved($order, $approver);
 
         $revision = new PurchaseOrderRevision([
             'revision' => $order->revision,
@@ -323,7 +334,30 @@ class PurchaseOrderService
                 throw new DocumentStateException("A {$order->status->label()} purchase order cannot be cancelled.");
             }
 
+            $lineIds = $order->lines()->select('id');
+            $invoice = SupplierInvoice::query()
+                ->where('status', '!=', SupplierInvoiceStatus::Voided->value)
+                ->whereHas('lines', fn ($query) => $query->whereIn('purchase_order_line_id', $lineIds))
+                ->orderBy('id')
+                ->first();
+
+            if ($invoice !== null) {
+                throw new DocumentStateException("Supplier invoice {$invoice->number} is recorded against {$order->number}; void it before cancelling the order.");
+            }
+
+            $return = VendorReturn::query()
+                ->where('purchase_order_id', $order->id)
+                ->where('status', '!=', VendorReturnStatus::Cancelled->value)
+                ->orderBy('id')
+                ->first();
+
+            if ($return !== null) {
+                throw new DocumentStateException("Return {$return->number} references {$order->number}; it cannot be cancelled.");
+            }
+
             $before = $order->status;
+            app(SubcontractService::class)->onCancelled($order, $user);
+            $this->callOffs->onCancelled($order);
 
             ApprovalStep::query()
                 ->where('company_id', $order->company_id)
@@ -370,12 +404,14 @@ class PurchaseOrderService
             $lines[] = [
                 'id' => $line->id,
                 'request_line_id' => $line->request_line_id,
+                'agreement_line_id' => $line->agreement_line_id,
                 'line_no' => $line->line_no,
                 'line_type' => $line->line_type->value,
                 'item_id' => $line->item_id,
                 'description' => $line->description,
                 'expense_account' => $line->expense_account,
                 'asset_class' => $line->asset_class,
+                'bom_id' => $line->bom_id,
                 'deliver_to_location_id' => $line->deliver_to_location_id,
                 'qty_ordered' => $line->qty_ordered,
                 'uom_id' => $line->uom_id,
@@ -403,6 +439,12 @@ class PurchaseOrderService
                 'payment_terms_days' => $order->payment_terms_days,
                 'match_mode' => $order->match_mode->value,
                 'notes' => $order->notes,
+                'is_dropship' => $order->is_dropship,
+                'dropship_customer_name' => $order->dropship_customer_name,
+                'dropship_contact' => $order->dropship_contact,
+                'dropship_phone' => $order->dropship_phone,
+                'dropship_address' => $order->dropship_address,
+                'dropship_customer_ref' => $order->dropship_customer_ref,
             ],
             'lines' => $lines,
             'totals' => [
@@ -427,13 +469,24 @@ class PurchaseOrderService
         $before = $order->total;
 
         $this->assertReceiptsKept($order, $snapshot['lines']);
+
+        // Deliveries recorded since the amendment was raised keep the order's kind of receiving.
+        if (($refusal = $this->dropshipFlipRefusal($order, (bool) ($snapshot['header']['is_dropship'] ?? false))) !== null) {
+            throw new DocumentStateException($refusal, 'is_dropship');
+        }
+
+        $this->callOffs->onAmended($order, $snapshot['lines']);
         $requestIds = $this->conversion->requestIdsOfOrder($order->id);
         $this->applyHeader($order, $snapshot);
         $order->revision = $revision->revision;
         $order->pending_revision = null;
         $order->save();
         $order->unsetRelation('pendingRevision');
+        app(SubcontractService::class)->beforeAmendment($order, $snapshot['lines'], $approver);
         $this->syncLines($order, $snapshot['lines']);
+        app(SubcontractService::class)->afterAmendment($order, $approver);
+        // A qty cut down to what is already received can complete the order.
+        app(PurchaseOrderProgress::class)->refreshStatus($order);
         $this->conversion->refresh([...$requestIds, ...$this->conversion->requestIdsOfOrder($order->id)]);
 
         $revision->status = RevisionStatus::Approved;
@@ -508,7 +561,18 @@ class PurchaseOrderService
             'payment_terms_days' => $header['payment_terms_days'],
             'match_mode' => $header['match_mode'],
             'notes' => $header['notes'],
+            'is_dropship' => $header['is_dropship'] ?? false,
+            'dropship_customer_name' => $header['dropship_customer_name'] ?? null,
+            'dropship_contact' => $header['dropship_contact'] ?? null,
+            'dropship_phone' => $header['dropship_phone'] ?? null,
+            'dropship_address' => $header['dropship_address'] ?? null,
+            'dropship_customer_ref' => $header['dropship_customer_ref'] ?? null,
         ]);
+
+        // The VAT basis is a snapshot taken while the order is a draft; it is frozen once the order is sent.
+        if (! $order->exists || $order->isDraft()) {
+            $order->prices_include_vat = PurchasingSetting::current()->prices_include_vat;
+        }
 
         foreach ($totals as $field => $value) {
             $order->{$field} = $value;
@@ -530,6 +594,7 @@ class PurchaseOrderService
             $line ??= new PurchaseOrderLine;
             $line->purchase_order_id = $order->id;
             $line->request_line_id = $values['request_line_id'] ?? null;
+            $line->agreement_line_id = $values['agreement_line_id'] ?? null;
             $line->fill([
                 'line_no' => $position + 1,
                 'line_type' => $values['line_type'],
@@ -537,6 +602,7 @@ class PurchaseOrderService
                 'description' => $values['description'],
                 'expense_account' => $values['expense_account'],
                 'asset_class' => $values['asset_class'],
+                'bom_id' => $values['bom_id'] ?? null,
                 'deliver_to_location_id' => $values['deliver_to_location_id'],
                 'qty_ordered' => $values['qty_ordered'],
                 'uom_id' => $values['uom_id'],
@@ -640,6 +706,13 @@ class PurchaseOrderService
             $lines[] = $this->line(is_array($raw) ? $raw : [], $position, $settings, $supplier, $existing, $amending, $errors, $order);
         }
 
+        $dropship = $this->dropship($data, $settings, $order, $lines, $errors);
+
+        if ($order !== null && $order->exists && ($refusal = $this->dropshipFlipRefusal($order, $dropship['is_dropship'])) !== null) {
+            $errors['is_dropship'] = $refusal;
+        }
+
+        $lines = $this->callOffs->check($lines, $supplier, $currency, is_string($orderDate) ? $orderDate : now()->toDateString(), $order, $amending, $errors);
         $linked = [];
 
         foreach ($lines as $position => $line) {
@@ -674,7 +747,9 @@ class PurchaseOrderService
             throw ValidationException::withMessages($errors);
         }
 
-        [$priced, $totals] = $this->price($lines, $settings);
+        // A draft is priced under today's setting; a sent order keeps the basis it was priced under.
+        $includesVat = $order !== null && $order->exists && ! $order->isDraft() ? $order->prices_include_vat : $settings->prices_include_vat;
+        [$priced, $totals] = $this->price($lines, $settings, $includesVat);
 
         return [
             'header' => [
@@ -688,6 +763,7 @@ class PurchaseOrderService
                 'payment_terms_days' => $terms,
                 'match_mode' => $matchMode,
                 'notes' => $notes,
+                ...$dropship,
             ],
             'lines' => $priced,
             'totals' => $totals,
@@ -695,14 +771,97 @@ class PurchaseOrderService
     }
 
     /**
-     * Line amounts and order totals under the given settings.
+     * The drop-ship header fields. Switched off in settings, the flag is refused (an order that is
+     * already drop-ship keeps its stored details while the payload leaves the flag out); ticked, it
+     * needs the customer name and address and stock lines only.
+     *
+     * @param  list<LineSnapshot>  $lines
+     * @param  array<string, mixed>  $data
+     * @param  array<string, string>  $errors
+     * @return array{is_dropship: bool, dropship_customer_name: string|null, dropship_contact: string|null, dropship_phone: string|null, dropship_address: string|null, dropship_customer_ref: string|null}
+     */
+    private function dropship(array $data, PurchasingSetting $settings, ?PurchaseOrder $order, array $lines, array &$errors): array
+    {
+        $none = ['is_dropship' => false, 'dropship_customer_name' => null, 'dropship_contact' => null, 'dropship_phone' => null, 'dropship_address' => null, 'dropship_customer_ref' => null];
+        $enabled = $settings->enabled(PurchasingFeature::Dropship);
+
+        if (! array_key_exists('is_dropship', $data) && $order !== null && $order->is_dropship) {
+            return [
+                'is_dropship' => true,
+                'dropship_customer_name' => $order->dropship_customer_name,
+                'dropship_contact' => $order->dropship_contact,
+                'dropship_phone' => $order->dropship_phone,
+                'dropship_address' => $order->dropship_address,
+                'dropship_customer_ref' => $order->dropship_customer_ref,
+            ];
+        }
+
+        if (! filter_var($data['is_dropship'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return $none;
+        }
+
+        if (! $enabled) {
+            $errors['is_dropship'] = 'Drop-ship is switched off in Purchasing settings.';
+
+            return $none;
+        }
+
+        $fields = [
+            'dropship_customer_name' => $this->stringOrNull($data['dropship_customer_name'] ?? null, 150),
+            'dropship_contact' => $this->stringOrNull($data['dropship_contact'] ?? null, 150),
+            'dropship_phone' => $this->stringOrNull($data['dropship_phone'] ?? null, 50),
+            'dropship_address' => $this->stringOrNull($data['dropship_address'] ?? null, 1000),
+            'dropship_customer_ref' => $this->stringOrNull($data['dropship_customer_ref'] ?? null, 100),
+        ];
+
+        if ($fields['dropship_customer_name'] === null) {
+            $errors['dropship_customer_name'] = 'Enter the customer name.';
+        }
+
+        if ($fields['dropship_address'] === null) {
+            $errors['dropship_address'] = 'Enter the delivery address.';
+        }
+
+        foreach ($lines as $position => $line) {
+            if ($line['line_type'] !== LineType::Stock->value) {
+                $errors["lines.{$position}.line_type"] = 'Drop-ship orders take stock lines only.';
+            }
+        }
+
+        return ['is_dropship' => true, ...$fields];
+    }
+
+    /**
+     * Why the order cannot switch between drop-ship and regular receiving, or null when it can (or does not
+     * switch): once goods were received or a delivery to the customer was confirmed (even a reversed one), goods
+     * receipts would become unreturnable or goods could be both received and delivered.
+     */
+    private function dropshipFlipRefusal(PurchaseOrder $order, bool $dropship): ?string
+    {
+        if ($dropship === $order->is_dropship) {
+            return null;
+        }
+
+        $received = PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->where('qty_received', '>', 0)->exists();
+
+        if (! $received && ! DropshipConfirmation::query()->where('purchase_order_id', $order->id)->exists()) {
+            return null;
+        }
+
+        return $order->is_dropship
+            ? "Deliveries to the customer were already confirmed on {$order->number}, so it stays a drop-ship order."
+            : "Goods were already received on {$order->number}, so it cannot become a drop-ship order.";
+    }
+
+    /**
+     * Line amounts and order totals under the given VAT basis and the settings' EWT switch.
      *
      * @param  list<LineSnapshot>  $lines
      * @return array{list<LineSnapshot>, Totals}
      */
-    private function price(array $lines, PurchasingSetting $settings): array
+    private function price(array $lines, PurchasingSetting $settings, bool $pricesIncludeVat): array
     {
-        $calculation = PurchaseOrderCalculator::forSettings($settings)->calculate(array_map(fn (array $line): array => [
+        $calculation = (new PurchaseOrderCalculator($pricesIncludeVat, $settings->ewt_enabled))->calculate(array_map(fn (array $line): array => [
             'qty' => $line['qty_ordered'],
             'unit_price' => $line['unit_price'],
             'vat_type' => $line['vat_type'],
@@ -747,12 +906,24 @@ class PurchaseOrderService
             }
         }
 
+        if (! $settings->enabled(PurchasingFeature::Subcontracting)) {
+            $live = $order->lines()->get()->keyBy('id');
+
+            foreach ($snapshot['lines'] as $position => $line) {
+                $existing = $line['id'] === null ? null : $live->get($line['id']);
+
+                if ($line['line_type'] === LineType::Subcontract->value && $existing?->line_type !== LineType::Subcontract) {
+                    throw new DocumentStateException('Line '.($position + 1).' adds a subcontract line, but subcontracting is switched off in Purchasing settings. Reject this amendment and raise a new one.');
+                }
+            }
+        }
+
         if (! $settings->enabled(PurchasingFeature::MultiCurrency)) {
             $snapshot['header']['currency'] = 'PHP';
             $snapshot['header']['fx_rate'] = '1';
         }
 
-        [$snapshot['lines'], $snapshot['totals']] = $this->price($snapshot['lines'], $settings);
+        [$snapshot['lines'], $snapshot['totals']] = $this->price($snapshot['lines'], $settings, $order->prices_include_vat);
 
         return $snapshot;
     }
@@ -818,6 +989,14 @@ class PurchaseOrderService
         } elseif ($type === LineType::Stock && ! $settings->enabled(PurchasingFeature::StockLines) && $live?->line_type !== LineType::Stock) {
             // Switching stock lines off stops new stock lines; lines that already are stock keep their type.
             $errors["{$key}.line_type"] = 'Stock lines are switched off in Purchasing settings. Use non-stock, service or asset.';
+        } elseif ($type === LineType::Subcontract) {
+            // Switching subcontracting off stops new subcontract lines; every subcontract line, kept ones too
+            // (the draft's supplier may have changed), needs a supplier flagged as a subcontractor.
+            if ($live?->line_type !== LineType::Subcontract && ! $settings->enabled(PurchasingFeature::Subcontracting)) {
+                $errors["{$key}.line_type"] = 'Subcontracting is switched off in Purchasing settings.';
+            } elseif (! $supplier->is_subcontractor) {
+                $errors["{$key}.line_type"] = 'Subcontract lines need a supplier flagged as a subcontractor.';
+            }
         }
 
         $requestLineId = $live !== null ? $live->request_line_id : $this->intOrNull($raw['request_line_id'] ?? null);
@@ -865,7 +1044,11 @@ class PurchaseOrderService
             $errors["{$key}.item_id"] = 'Stock lines need an item.';
         } elseif ($type === LineType::Stock && $item->type !== ItemType::Stockable) {
             $errors["{$key}.item_id"] = 'Only stockable items can be bought on a stock line. Use a non-stock line.';
+        } elseif ($type === LineType::Subcontract && ($item === null || $item->type !== ItemType::Stockable)) {
+            $errors["{$key}.item_id"] = 'Subcontract lines need the finished item, which must be stockable.';
         }
+
+        $bomId = $type === LineType::Subcontract ? $this->subcontractBom($raw, $item, $live, $key, $errors) : null;
 
         if ($item !== null) {
             $uomId ??= $item->base_uom_id;
@@ -918,7 +1101,7 @@ class PurchaseOrderService
         if (array_key_exists('ewt_atc', $raw)) {
             $atc = $this->stringOrNull($raw['ewt_atc'], 10);
         } else {
-            $atc = $type === LineType::Service ? $supplier->service_ewt_atc : $supplier->default_ewt_atc;
+            $atc = $type === LineType::Service || $type === LineType::Subcontract ? $supplier->service_ewt_atc : $supplier->default_ewt_atc;
         }
 
         if ($atc !== null && ! EwtCode::exists($atc)) {
@@ -936,17 +1119,29 @@ class PurchaseOrderService
             if ($qty !== null && $qty->isLessThan($received)) {
                 $errors["{$key}.qty"] = "The qty cannot go below the {$live->qty_received} already received.";
             }
+
+            // A new item, BOM or type replaces the line's subcontract order: only while it can still be cancelled.
+            $replaced = $type !== LineType::Subcontract || $live->item_id !== $item?->id || $live->bom_id !== $bomId;
+
+            if ($replaced && $live->line_type === LineType::Subcontract && $live->production_order_id !== null && ! isset($errors["{$key}.line_type"])
+                && ($refusal = app(SubcontractService::class)->replacementRefusal($live)) !== null) {
+                $errors["{$key}.item_id"] = $refusal;
+            }
         }
+
+        $agreementLineId = $live !== null && $amending ? $live->agreement_line_id : $this->intOrNull($raw['agreement_line_id'] ?? null);
 
         return [
             'id' => $live?->id,
             'request_line_id' => $requestLineId,
+            'agreement_line_id' => $agreementLineId,
             'line_no' => $position + 1,
             'line_type' => $type->value,
             'item_id' => $item?->id,
             'description' => (string) $description,
             'expense_account' => $type === LineType::Stock ? null : $expenseAccount,
             'asset_class' => $type === LineType::Asset ? $assetClass : null,
+            'bom_id' => $bomId,
             'deliver_to_location_id' => $deliverTo,
             'qty_ordered' => $qty === null ? '0' : (string) $qty->toScale(4, RoundingMode::HalfUp),
             'uom_id' => $uomId,
@@ -960,6 +1155,42 @@ class PurchaseOrderService
             'ewt_amount' => '0',
             'expected_date' => $this->dateOrNull($raw['expected_date'] ?? null),
         ];
+    }
+
+    /**
+     * The BOM of a subcontract line: the one chosen, else the item's active BOM. It must be the item's and
+     * active (a line that already uses an archived version keeps it).
+     *
+     * @param  array<string, mixed>  $raw
+     * @param  array<string, string>  $errors
+     */
+    private function subcontractBom(array $raw, ?Item $item, ?PurchaseOrderLine $live, string $key, array &$errors): ?int
+    {
+        if ($item === null) {
+            return null;
+        }
+
+        $bomId = $this->intOrNull($raw['bom_id'] ?? null);
+
+        if ($bomId === null) {
+            $bomId = BomService::activeFor($item->id)?->id;
+
+            if ($bomId === null) {
+                $errors["{$key}.bom_id"] = 'This item has no active BOM. Activate one in Manufacturing first.';
+            }
+
+            return $bomId;
+        }
+
+        $bom = Bom::query()->where('company_id', Company::current()->id)->find($bomId);
+
+        if ($bom === null || $bom->item_id !== $item->id) {
+            $errors["{$key}.bom_id"] = 'Choose a BOM of the finished item.';
+        } elseif ($bom->status !== BomStatus::Active && $live?->bom_id !== $bom->id) {
+            $errors["{$key}.bom_id"] = 'Choose an active BOM.';
+        }
+
+        return $bomId;
     }
 
     private function isInternalLocation(int $id): bool

@@ -3,7 +3,12 @@
 namespace Tests\Feature\Inventory;
 
 use App\Inventory\Enums\DocumentType;
+use App\Manufacturing\BomService;
+use App\Manufacturing\Enums\BomStatus;
+use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Models\Item;
+use App\Models\ProductionOrder;
+use App\Models\Reservation;
 use App\Models\StockDocument;
 use App\Models\User;
 use Database\Seeders\DatabaseSeeder;
@@ -28,6 +33,22 @@ class InventoryDemoSeederTest extends TestCase
 
         $this->seed(DatabaseSeeder::class);
         $this->assertSame(2, StockDocument::query()->where('doc_type', DocumentType::Receipt)->count());
+    }
+
+    public function test_the_demo_seeder_adds_a_small_manufacturing_example(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $fg = Item::query()->where('sku', 'FG-PANDESAL')->firstOrFail();
+        $this->assertSame(BomStatus::Active, BomService::activeFor($fg->id)?->status);
+        $order = ProductionOrder::query()->where('item_id', $fg->id)->sole();
+        $this->assertSame(ProductionOrderStatus::Released, $order->status);
+        $this->assertSame(4, $order->materials()->count());
+        $this->assertTrue(Reservation::query()->where('source_id', $order->id)->exists());
+        $this->assertDatabaseHas('reorder_rules', ['item_id' => $fg->id, 'replenish_by' => 'production']);
+
+        $this->seed(DatabaseSeeder::class);
+        $this->assertSame(1, ProductionOrder::query()->count());
     }
 
     public function test_the_demo_admin_lands_on_the_inventory_overview(): void

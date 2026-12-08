@@ -2,6 +2,7 @@
 
 namespace App\Purchasing;
 
+use App\Models\PurchaseOrder;
 use App\Models\PurchasingSetting;
 use App\Purchasing\Enums\VatType;
 use Brick\Math\BigDecimal;
@@ -28,6 +29,12 @@ final readonly class PurchaseOrderCalculator
     public static function forSettings(PurchasingSetting $settings): self
     {
         return new self($settings->prices_include_vat, $settings->ewt_enabled);
+    }
+
+    /** The order's own VAT basis (its snapshot), with today's EWT switch. */
+    public static function forOrder(PurchaseOrder $order, PurchasingSetting $settings): self
+    {
+        return new self($order->prices_include_vat, $settings->ewt_enabled);
     }
 
     /**

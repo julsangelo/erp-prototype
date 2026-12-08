@@ -37,6 +37,8 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $price_tolerance_amount
  * @property LineType $default_line_type
  * @property bool $is_preferred
+ * @property bool $is_subcontractor
+ * @property int|null $subcontract_location_id
  * @property string|null $notes
  * @property RecordStatus $status
  * @property int|null $created_by
@@ -48,7 +50,7 @@ use Illuminate\Database\Eloquent\Model;
     'code', 'name', 'trade_name', 'tin', 'vat_status', 'address', 'city', 'contact_person', 'email',
     'phone', 'default_ewt_atc', 'default_ewt_rate', 'service_ewt_atc', 'service_ewt_rate',
     'payment_terms_days', 'currency', 'match_mode', 'qty_tolerance_pct', 'price_tolerance_pct',
-    'price_tolerance_amount', 'default_line_type', 'is_preferred', 'notes',
+    'price_tolerance_amount', 'default_line_type', 'is_preferred', 'is_subcontractor', 'notes',
 ])]
 class Supplier extends Model
 {
@@ -65,6 +67,7 @@ class Supplier extends Model
         'currency' => 'PHP',
         'payment_terms_days' => 30,
         'is_preferred' => false,
+        'is_subcontractor' => false,
     ];
 
     /**
@@ -108,6 +111,8 @@ class Supplier extends Model
             'price_tolerance_amount' => 'decimal:4',
             'default_line_type' => LineType::class,
             'is_preferred' => 'boolean',
+            'is_subcontractor' => 'boolean',
+            'subcontract_location_id' => 'integer',
             'status' => RecordStatus::class,
             'created_by' => 'integer',
             'updated_by' => 'integer',

@@ -15,7 +15,12 @@ class DocumentNumberer
      */
     public function next(DocumentType $type, int $companyId, int $year): string
     {
-        $prefix = $type->prefix();
+        return $this->nextForPrefix($type->prefix(), $companyId, $year);
+    }
+
+    /** Same sequence rules for records that are not stock documents (stock counts: CC-2026-0001). */
+    public function nextForPrefix(string $prefix, int $companyId, int $year): string
+    {
         $now = now();
 
         DB::table('document_sequences')->insertOrIgnore([

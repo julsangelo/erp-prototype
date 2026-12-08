@@ -3,6 +3,7 @@
 namespace App\Inventory;
 
 use App\Inventory\Enums\AccountRole;
+use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\Feature;
@@ -20,6 +21,8 @@ use App\Inventory\Exceptions\PostingDateException;
 use App\Inventory\Exceptions\StockRuleException;
 use App\Inventory\Posting\Leg;
 use App\Inventory\Posting\LineRules;
+use App\Inventory\Valuation\VarianceAccounts;
+use App\Manufacturing\Enums\ReservationStatus;
 use App\Models\CostLayer;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
@@ -29,6 +32,7 @@ use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
 use App\Models\PostingRequest;
+use App\Models\Reservation;
 use App\Models\Serial;
 use App\Models\StockBalance;
 use App\Models\StockDocument;
@@ -117,6 +121,8 @@ class PostingService
                 PostingAction::Approve => $this->postDocument($locked, $user, $settings, true),
                 PostingAction::Receive => $this->receiveDocument($locked, $user, $settings),
                 PostingAction::Reverse => $this->reverseDocument($locked, $user, $settings),
+                PostingAction::Revalue => throw new DocumentStateException('Revaluations are posted by ReceiptRevaluationService.'),
+                PostingAction::Subcontract, PostingAction::ExternalCost => throw new DocumentStateException('Subcontract steps are posted by ProductionOrderService.'),
             };
 
             PostingRequest::query()->create([
@@ -351,6 +357,12 @@ class PostingService
      */
     private function applyLegs(StockDocument $document, array $legs, User $user, InventorySetting $settings, CarbonInterface $postedAt): void
     {
+        if ($document->doc_type === DocumentType::Dropship) {
+            $this->applyDropshipLegs($document, $legs, $user, $postedAt);
+
+            return;
+        }
+
         foreach ($legs as $leg) {
             if (! $leg->isReversal && $leg->to->holdsStock() && $leg->to->status !== RecordStatus::Active) {
                 throw new StockRuleException("{$leg->to->code} is deactivated. Choose an active location.", "lines.{$this->lineIndex($leg->line)}.to_location_id");
@@ -361,6 +373,7 @@ class PostingService
 
         $valuations = $this->lockValuations($document->company_id, $legs);
         $balances = $this->lockBalances($document->company_id, $legs);
+        $this->consumeReservations($document, $legs, $balances);
         $lots = Lot::query()->whereIn('id', array_filter(array_map(fn (Leg $leg): ?int => $leg->lotId, $legs)))->get()->keyBy('id');
         $reasonAccount = $document->reasonCode?->gl_account;
         $originalJournals = $this->originalJournals($legs);
@@ -419,6 +432,7 @@ class PostingService
 
             $this->costLayers($document, $leg, $move, $unitCost);
             $this->journal($document, $leg, $move, $totalCost, $reasonAccount, $originalJournals, $postedAt);
+            $this->purchasePriceVariance($document, $leg, $move, $totalCost, $postedAt);
             $this->residualJournal($document, $leg, $move, $residual, $postedAt);
         }
 
@@ -439,6 +453,168 @@ class PostingService
 
         Item::query()->whereIn('id', $itemIds)->whereNull('costing_locked_at')->update(['costing_locked_at' => $now]);
         Item::query()->whereIn('id', $itemIds)->whereNull('base_uom_locked_at')->update(['base_uom_locked_at' => $now]);
+    }
+
+    /**
+     * Drop-ship: one move per line between the Supplier and Customer virtual locations at the line's unit cost × line
+     * qty (the PO price). No stock balance, item valuation, cost layer or serial changes. Lot items record the lot on
+     * the move (the lot row is created on first use, released; no quant). Journal per move: delivery (Supplier →
+     * Customer) Dr Drop-ship clearing / Cr GRNI, return (Customer → Supplier) Dr GRNI / Cr Drop-ship clearing. A
+     * reversal mirrors the original move and its journal entries.
+     *
+     * @param  list<Leg>  $legs
+     */
+    private function applyDropshipLegs(StockDocument $document, array $legs, User $user, CarbonInterface $postedAt): void
+    {
+        $originalJournals = $this->originalJournals($legs);
+
+        foreach ($legs as $leg) {
+            if ($leg->from->holdsStock() || $leg->to->holdsStock()) {
+                throw new StockRuleException('Drop-ship lines move between the supplier and the customer only.', "lines.{$this->lineIndex($leg->line)}.item_id");
+            }
+
+            $this->resolveDropshipLot($leg);
+            [$unitCost, $totalCost] = $leg->costFrom !== null
+                ? [BigDecimal::of($leg->costFrom->unit_cost), BigDecimal::of($leg->costFrom->total_cost)]
+                : $this->dropshipCost($leg);
+
+            $move = StockMove::query()->create([
+                'company_id' => $document->company_id,
+                'item_id' => $leg->item->id,
+                'lot_id' => $leg->lotId,
+                'serial_id' => null,
+                'from_location_id' => $leg->from->id,
+                'to_location_id' => $leg->to->id,
+                'qty_base' => (string) $leg->qty->toScale(4),
+                'unit_cost' => (string) $unitCost->toScale(6, RoundingMode::HalfUp),
+                'total_cost' => (string) $totalCost->toScale(4, RoundingMode::HalfUp),
+                'posted_at' => $postedAt->toDateString(),
+                'document_id' => $document->id,
+                'document_line_id' => $leg->line->id,
+                'reversal_of_id' => $leg->isReversal ? $leg->costFrom?->id : null,
+                'created_by' => $user->id,
+            ]);
+
+            if ($leg->isReversal) {
+                foreach ($originalJournals[(int) $leg->costFrom?->id] ?? [] as $entry) {
+                    $this->writeJournal($document, $move, $entry->credit_account, $entry->debit_account, $entry->amount, $postedAt, "Reversal of {$entry->memo}");
+                }
+
+                continue;
+            }
+
+            if ($totalCost->isZero()) {
+                continue;
+            }
+
+            $clearing = $this->accounts->code($leg->item, AccountRole::DropshipClearing);
+            $grni = $this->accounts->code($leg->item, AccountRole::Grni);
+            [$debit, $credit] = $leg->from->type === LocationType::Supplier ? [$clearing, $grni] : [$grni, $clearing];
+            $this->writeJournal($document, $move, $debit, $credit, (string) $totalCost->toScale(4, RoundingMode::HalfUp), $postedAt, "{$document->number} {$leg->item->sku}");
+        }
+
+        $itemIds = array_values(array_unique(array_map(fn (Leg $leg): int => $leg->item->id, $legs)));
+        Item::query()->whereIn('id', $itemIds)->whereNull('base_uom_locked_at')->update(['base_uom_locked_at' => now()]);
+    }
+
+    /** @return array{0: BigDecimal, 1: BigDecimal} unit cost per base unit (6 dp) and total (4 dp) of a drop-ship line */
+    private function dropshipCost(Leg $leg): array
+    {
+        $field = "lines.{$this->lineIndex($leg->line)}.unit_cost";
+        $lineCost = BigDecimal::of($leg->line->unit_cost ?? throw new StockRuleException("Enter the unit cost of {$leg->item->sku}.", $field));
+
+        if ($lineCost->isNegative()) {
+            throw new StockRuleException('The unit cost cannot be negative.', $field);
+        }
+
+        $total = BigDecimal::of($leg->line->qty)->multipliedBy($lineCost)->toScale(4, RoundingMode::HalfUp);
+
+        return [$leg->qty->isZero() ? BigDecimal::zero() : $total->dividedBy($leg->qty, 6, RoundingMode::HalfUp), $total];
+    }
+
+    /** Drop-ship lot: the chosen lot, else the lot number (lot row created released on first use, no expiry needed). */
+    private function resolveDropshipLot(Leg $leg): void
+    {
+        $item = $leg->item;
+
+        if (! $item->isLotTracked()) {
+            $leg->lotId = null;
+
+            return;
+        }
+
+        if ($leg->lotId !== null || $leg->costFrom !== null) {
+            return;
+        }
+
+        $line = $leg->line;
+        $lotNo = trim((string) $line->lot_no);
+
+        if ($lotNo === '') {
+            throw new StockRuleException("Enter a lot number for {$item->sku}.", "lines.{$this->lineIndex($line)}.lot_no");
+        }
+
+        $lot = Lot::query()->firstOrCreate(
+            ['item_id' => $item->id, 'lot_no' => $lotNo],
+            ['company_id' => $item->company_id, 'expiry_date' => $line->expiry_date?->toDateString(), 'qc_status' => LotStatus::Released],
+        );
+        $leg->lotId = $lot->id;
+
+        if ($line->lot_id !== $lot->id) {
+            $line->lot_id = $lot->id;
+            $line->save();
+        }
+    }
+
+    /**
+     * Phase 3 (reservations): outbound moves of a document whose source holds open reservations (a production
+     * order) consume those reservations first, so the reserved stock becomes available to that document only.
+     * Runs on the LOCKED balance rows, before the availability check.
+     *
+     * @param  list<Leg>  $legs
+     * @param  array<string, StockBalance>  $balances
+     */
+    private function consumeReservations(StockDocument $document, array $legs, array $balances): void
+    {
+        if ($document->source_type === null || $document->source_id === null || $document->reversal_of_id !== null) {
+            return;
+        }
+
+        foreach ($legs as $leg) {
+            if ($leg->isReversal || ! $leg->from->holdsStock()) {
+                continue;
+            }
+
+            $balance = $balances[$this->balanceKey($leg->item->id, $leg->from->id, $leg->lotId)];
+            $remaining = $leg->qty;
+            $reservations = Reservation::query()
+                ->where('source_type', $document->source_type)
+                ->where('source_id', $document->source_id)
+                ->where('item_id', $leg->item->id)
+                ->where('location_id', $leg->from->id)
+                ->where('lot_key', $leg->lotId ?? 0)
+                ->where('status', ReservationStatus::Open)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($reservations as $reservation) {
+                if ($remaining->isNegativeOrZero()) {
+                    break;
+                }
+
+                $open = BigDecimal::of($reservation->qty);
+                $take = $open->isLessThan($remaining) ? $open : $remaining;
+                $left = $open->minus($take);
+                $reservation->qty = (string) $left->toScale(4);
+                $reservation->status = $left->isZero() ? ReservationStatus::Consumed : ReservationStatus::Open;
+                $reservation->save();
+
+                $reserved = BigDecimal::of($balance->qty_reserved)->minus($take);
+                $balance->qty_reserved = (string) ($reserved->isNegative() ? BigDecimal::zero() : $reserved)->toScale(4);
+                $remaining = $remaining->minus($take);
+            }
+        }
     }
 
     /** Inbound lot items get their lot here (created on first receipt); outbound lines keep the chosen lot. */
@@ -629,6 +805,10 @@ class PostingService
     {
         if ($leg->costFrom !== null) {
             return [BigDecimal::of($leg->costFrom->unit_cost), BigDecimal::of($leg->costFrom->total_cost)];
+        }
+
+        if ($leg->isInbound() && $leg->item->costing_method === CostingMethod::Standard) {
+            return $this->standardCostOf($leg);
         }
 
         if ($leg->isInbound() && $document->doc_type->unitCostIsOptional() && $leg->line->unit_cost === null) {
@@ -940,7 +1120,7 @@ class PostingService
 
         $inventory = $this->accounts->code($item, AccountRole::Inventory);
         $grni = $this->accounts->code($item, AccountRole::Grni);
-        $ppv = $this->accounts->code($item, AccountRole::Ppv);
+        $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
         $matched = $returnCost->isLessThan($value) ? $returnCost : $value;
         $variance = $returnCost->minus($value);
 
@@ -1019,8 +1199,10 @@ class PostingService
 
         $document->loadMissing(['lines.fromLocation', 'lines.toLocation']);
 
+        // Transfers to or from a subcontractor location (subcontract send / return) post in one step.
         return $document->lines->contains(
-            fn (StockDocumentLine $line): bool => $line->fromLocation?->warehouse_id !== $line->toLocation?->warehouse_id,
+            fn (StockDocumentLine $line): bool => $line->fromLocation?->warehouse_id !== $line->toLocation?->warehouse_id
+                && $line->fromLocation?->isSubcontractor() !== true && $line->toLocation?->isSubcontractor() !== true,
         );
     }
 
@@ -1041,6 +1223,52 @@ class PostingService
     private function lineIndex(StockDocumentLine $line): int
     {
         return max(0, $line->line_no - 1);
+    }
+
+    // ------------------------------------------------------------------ Phase 4A – standard costing
+
+    /**
+     * Standard cost items: every inbound value move (receipt, adjustment gain, opening balance, production output)
+     * enters at the item's standard cost, so the average stays at standard and outbound moves leave at standard.
+     *
+     * @return array{0: BigDecimal, 1: BigDecimal} unit cost (6 dp) and total cost (4 dp)
+     */
+    private function standardCostOf(Leg $leg): array
+    {
+        $standard = BigDecimal::of($leg->item->standard_cost ?? '0')->toScale(6, RoundingMode::HalfUp);
+
+        if (! $standard->isPositive()) {
+            throw new StockRuleException("Set the standard cost of {$leg->item->sku} before posting it.", "lines.{$this->lineIndex($leg->line)}.item_id");
+        }
+
+        return [$standard, $leg->qty->multipliedBy($standard)->toScale(4, RoundingMode::HalfUp)];
+    }
+
+    /**
+     * Receipt of a standard cost item: inventory was debited at standard (Dr Inventory / Cr GRNI). The difference
+     * to the supplier price goes to purchase price variance: Dr PPV / Cr GRNI when the price is above standard,
+     * Dr GRNI / Cr PPV when below. Linked to the move, so a reversal mirrors it.
+     */
+    private function purchasePriceVariance(StockDocument $document, Leg $leg, StockMove $move, BigDecimal $standardTotal, CarbonInterface $postedAt): void
+    {
+        $item = $leg->item;
+
+        if ($leg->isReversal || $document->doc_type !== DocumentType::Receipt || ! $leg->isInbound()
+            || $item->costing_method !== CostingMethod::Standard || $leg->line->unit_cost === null) {
+            return;
+        }
+
+        $actual = BigDecimal::of($leg->line->qty)->multipliedBy($leg->line->unit_cost)->toScale(4, RoundingMode::HalfUp);
+        $variance = $actual->minus($standardTotal);
+
+        if ($variance->isZero()) {
+            return;
+        }
+
+        $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
+        $grni = $this->accounts->code($item, AccountRole::Grni);
+        [$debit, $credit] = $variance->isPositive() ? [$ppv, $grni] : [$grni, $ppv];
+        $this->writeJournal($document, $move, $debit, $credit, (string) $variance->abs()->toScale(4), $postedAt, "PPV {$document->number} {$item->sku}");
     }
 
     private function stateMessage(StockDocument $document, string $action): string

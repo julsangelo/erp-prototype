@@ -6,9 +6,14 @@ use App\Approvals\ApprovalService;
 use App\Inventory\Enums\ItemType;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Format;
+use App\Manufacturing\Enums\BomStatus;
 use App\Models\ActivityLog;
 use App\Models\ApprovalStep;
+use App\Models\BlanketAgreement;
+use App\Models\BlanketAgreementLine;
+use App\Models\Bom;
 use App\Models\Company;
+use App\Models\DebitMemo;
 use App\Models\Department;
 use App\Models\Item;
 use App\Models\Location;
@@ -18,7 +23,10 @@ use App\Models\PurchaseOrderRevision;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestLine;
 use App\Models\PurchasingSetting;
+use App\Models\Rfq;
+use App\Models\RfqQuote;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\Uom;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ApprovalStepStatus;
@@ -28,6 +36,7 @@ use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RevisionStatus;
 use App\Purchasing\Enums\VatType;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 
@@ -49,12 +58,16 @@ class PurchaseOrderPresenter
         PurchaseOrderStatus::Closed,
     ];
 
-    public function __construct(private readonly ApprovalService $approvals) {}
+    public function __construct(
+        private readonly ApprovalService $approvals,
+        private readonly ReceivingPresenter $receiving,
+        private readonly VendorReturnPresenter $vendorReturns,
+    ) {}
 
     /** @return array<string, mixed> */
     public function show(PurchaseOrder $order): array
     {
-        $order->loadMissing(['supplier', 'department', 'shipTo', 'buyer:id,name', 'creator:id,name', 'canceller:id,name', 'lines.item:id,sku,name', 'lines.uom:id,symbol', 'lines.deliverTo']);
+        $order->loadMissing(['supplier', 'department', 'shipTo', 'buyer:id,name', 'creator:id,name', 'canceller:id,name', 'closer:id,name', 'lines.item:id,sku,name', 'lines.uom:id,symbol', 'lines.deliverTo', 'lines.bom:id,code,version']);
         $settings = PurchasingSetting::current();
         $supplier = $order->supplier;
         $tolerance = $supplier?->effectiveTolerance($settings);
@@ -68,7 +81,7 @@ class PurchaseOrderPresenter
                 'number' => $order->number,
                 'revision' => $order->revision,
                 'status' => $order->status->value,
-                'status_label' => $order->status->label(),
+                'status_label' => $order->status->labelFor($order->is_dropship),
                 'order_date' => $order->order_date->toDateString(),
                 'expected_date' => $order->expected_date?->toDateString(),
                 'department' => $order->department?->name,
@@ -80,6 +93,7 @@ class PurchaseOrderPresenter
                 'payment_terms_days' => $order->payment_terms_days,
                 'match_mode_label' => $order->match_mode->shortLabel(),
                 'notes' => $order->notes,
+                'dropship' => $this->dropship($order, $settings),
                 'void_reason' => $order->void_reason,
                 'cancelled_by' => $order->canceller?->name,
                 'submitted_at' => $order->submitted_at?->toIso8601String(),
@@ -105,14 +119,17 @@ class PurchaseOrderPresenter
                     'zero_rated_exempt' => $this->money(BigDecimal::of($order->zero_rated_amount)->plus($order->exempt_amount), $prices),
                     'vat' => $this->money($order->vat_amount, $prices),
                     'total' => $this->money($order->total, $prices),
+                    'total_php' => $order->currency === 'PHP' ? null : $this->money(BigDecimal::of($order->total)->multipliedBy($order->fx_rate)->toScale(4, RoundingMode::HalfUp), $prices),
                     'ewt' => $this->money($order->ewt_amount, $prices),
                     'net_payable' => $this->money($order->net_payable, $prices),
                     'ewt_note' => $this->ewtNote($order),
-                    'prices_include_vat' => $settings->prices_include_vat,
+                    'prices_include_vat' => $order->prices_include_vat,
                     'ewt_enabled' => $settings->ewt_enabled,
                 ],
                 'has_receipts' => $received,
                 'requests' => $this->requests($order),
+                'rfq' => $this->rfq($order),
+                'agreements' => $this->agreements($order),
             ],
             'steps' => $this->stepBar($order),
             'nextStep' => $this->nextStep($order, $steps),
@@ -121,6 +138,11 @@ class PurchaseOrderPresenter
             'pendingAmendment' => $this->pendingAmendment($order, $prices),
             'revisions' => $this->revisions($order, $prices),
             'activity' => $this->activity($order),
+            'receiving' => $this->receiving->forOrder($order),
+            'billing' => $this->billing($order, $prices),
+            'returns' => $this->vendorReturns->forOrder($order),
+            'landedCosts' => app(LandedCostPresenter::class)->forOrder($order),
+            'subcontracting' => app(SubcontractPresenter::class)->forOrder($order),
             'can' => [...$this->abilities($order, $received), 'view_prices' => $prices],
         ];
     }
@@ -164,6 +186,78 @@ class PurchaseOrderPresenter
             ->all());
     }
 
+    /**
+     * The quotation request this order was awarded from, for the document chain.
+     *
+     * @return array{id: int, number: string}|null
+     */
+    private function rfq(PurchaseOrder $order): ?array
+    {
+        $rfq = $order->rfq_quote_id === null ? null : Rfq::query()->whereKey(RfqQuote::query()->whereKey($order->rfq_quote_id)->value('rfq_id'))->first(['id', 'number']);
+
+        return $rfq === null ? null : ['id' => $rfq->id, 'number' => $rfq->number];
+    }
+
+    /**
+     * Blanket agreements the order's lines are called off from.
+     *
+     * @return list<array{id: int, number: string}>
+     */
+    private function agreements(PurchaseOrder $order): array
+    {
+        return array_values(BlanketAgreement::query()
+            ->whereIn('id', BlanketAgreementLine::query()
+                ->whereIn('id', PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->whereNotNull('agreement_line_id')->select('agreement_line_id'))
+                ->select('agreement_id'))
+            ->orderBy('number')
+            ->get(['id', 'number'])
+            ->map(fn (BlanketAgreement $agreement): array => ['id' => $agreement->id, 'number' => $agreement->number])
+            ->all());
+    }
+
+    /**
+     * The "Deliver to customer" block of a drop-ship order; null for other orders and everywhere
+     * while the drop-ship feature is switched off.
+     *
+     * @return array{customer_name: string|null, contact: string|null, phone: string|null, address: string|null, customer_ref: string|null}|null
+     */
+    private function dropship(PurchaseOrder $order, PurchasingSetting $settings): ?array
+    {
+        if (! $order->is_dropship || ! $settings->enabled(PurchasingFeature::Dropship)) {
+            return null;
+        }
+
+        return [
+            'customer_name' => $order->dropship_customer_name,
+            'contact' => $order->dropship_contact,
+            'phone' => $order->dropship_phone,
+            'address' => $order->dropship_address,
+            'customer_ref' => $order->dropship_customer_ref,
+        ];
+    }
+
+    /**
+     * Form values for the drop-ship fields; absent while the feature is switched off, so the form
+     * neither shows nor sends them.
+     *
+     * @return array<string, mixed>
+     */
+    private function dropshipFormValues(PurchaseOrder $order): array
+    {
+        if (! PurchasingSetting::current()->enabled(PurchasingFeature::Dropship)) {
+            return [];
+        }
+
+        return [
+            'is_dropship' => $order->is_dropship,
+            'dropship_customer_name' => $order->dropship_customer_name,
+            'dropship_contact' => $order->dropship_contact,
+            'dropship_phone' => $order->dropship_phone,
+            'dropship_address' => $order->dropship_address,
+            'dropship_customer_ref' => $order->dropship_customer_ref,
+        ];
+    }
+
     /** @return array<string, mixed> */
     private function formValues(PurchaseOrder $order): array
     {
@@ -186,14 +280,17 @@ class PurchaseOrderPresenter
             'fx_rate' => Format::raw($order->fx_rate),
             'payment_terms_days' => $order->payment_terms_days,
             'notes' => $order->notes,
+            ...$this->dropshipFormValues($order),
             'lines' => $order->lines->map(fn (PurchaseOrderLine $line): array => [
                 'id' => $line->id,
                 'request_line_id' => $line->request_line_id,
+                'agreement_line_id' => $line->agreement_line_id,
                 'line_type' => $line->line_type->value,
                 'item_id' => $line->item_id,
                 'description' => $line->description,
                 'expense_account' => $line->expense_account,
                 'asset_class' => $line->asset_class,
+                'bom_id' => $line->bom_id,
                 'deliver_to_location_id' => $line->deliver_to_location_id,
                 'qty' => Format::raw($line->qty_ordered),
                 'uom_id' => $line->uom_id,
@@ -207,11 +304,36 @@ class PurchaseOrderPresenter
         ];
     }
 
+    /**
+     * Active BOMs (plus any version a line of this order already uses) for the subcontract line's BOM select.
+     *
+     * @return list<array{id: int, item_id: int, label: string, active: bool}>
+     */
+    private function bomOptions(?PurchaseOrder $order): array
+    {
+        $used = $order === null ? [] : PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->whereNotNull('bom_id')->pluck('bom_id')->all();
+
+        return array_values(Bom::query()
+            ->where('company_id', Company::current()->id)
+            ->where(fn ($query) => $query->where('status', BomStatus::Active)->orWhereIn('id', $used))
+            ->orderBy('code')
+            ->orderBy('version')
+            ->get()
+            ->map(fn (Bom $bom): array => [
+                'id' => $bom->id,
+                'item_id' => $bom->item_id,
+                'label' => $bom->code.' v'.$bom->version,
+                'active' => $bom->status === BomStatus::Active,
+            ])
+            ->all());
+    }
+
     /** @return array<string, mixed> */
     private function options(PurchasingSetting $settings, ?PurchaseOrder $order): array
     {
         $companyId = Company::current()->id;
         $stockLines = $settings->enabled(PurchasingFeature::StockLines);
+        $subcontracting = $settings->enabled(PurchasingFeature::Subcontracting);
         $uoms = Uom::query()->where('company_id', $companyId)->where('status', 'active')->orderBy('symbol')->get();
         $items = Item::query()
             ->with(['baseUom', 'conversions'])
@@ -237,6 +359,7 @@ class PurchaseOrderPresenter
                     'default_ewt_atc' => $supplier->default_ewt_atc,
                     'service_ewt_atc' => $supplier->service_ewt_atc,
                     'default_line_type' => $supplier->default_line_type === LineType::Stock && ! $stockLines ? LineType::NonStock->value : $supplier->default_line_type->value,
+                    'is_subcontractor' => $subcontracting && $supplier->is_subcontractor,
                 ])->values()->all(),
             'items' => $items->map(fn (Item $item): array => [
                 'id' => $item->id,
@@ -249,6 +372,7 @@ class PurchaseOrderPresenter
                     ->map(fn (Uom $uom): array => ['id' => $uom->id, 'symbol' => $uom->symbol])
                     ->values()->all(),
             ])->values()->all(),
+            'boms' => $subcontracting ? $this->bomOptions($order) : [],
             'locations' => Location::query()
                 ->where('company_id', $companyId)
                 ->where('type', LocationType::Internal)
@@ -266,11 +390,49 @@ class PurchaseOrderPresenter
                 ->values()->all(),
             'lineTypes' => array_values(array_map(
                 fn (LineType $type): array => ['value' => $type->value, 'label' => $type->label()],
-                array_filter(LineType::cases(), fn (LineType $type): bool => $stockLines || $type !== LineType::Stock),
+                array_filter(LineType::cases(), fn (LineType $type): bool => in_array($type, LineType::enabledUnder($settings), true)),
             )),
             'vatTypes' => array_map(fn (VatType $type): array => ['value' => $type->value, 'label' => $type->label()], VatType::cases()),
             'ewtCodes' => array_map(fn (array $code): array => [...$code, 'rate' => (string) Format::raw($code['rate'])], EwtCode::all()),
             'currencies' => ['PHP', 'USD', 'EUR', 'JPY', 'CNY', 'SGD', 'AUD'],
+            'agreements' => app(BlanketAgreementPresenter::class)->callOffOptions(),
+        ];
+    }
+
+    /**
+     * Supplier invoices that bill this order's lines and the debit memos raised from them, for the document
+     * chain next to the receipts. Amounts are null without purchasing.prices.view.
+     *
+     * @return array{invoices: list<array<string, mixed>>, debit_memos: list<array<string, mixed>>}
+     */
+    private function billing(PurchaseOrder $order, bool $prices): array
+    {
+        $invoices = SupplierInvoice::query()
+            ->whereHas('lines', fn (Builder $query) => $query->whereIn('purchase_order_line_id', PurchaseOrderLine::query()->where('purchase_order_id', $order->id)->select('id')))
+            ->orderBy('id')
+            ->get();
+        $memos = $invoices->isEmpty() ? collect() : DebitMemo::query()->whereIn('supplier_invoice_id', $invoices->modelKeys())->orderBy('id')->get();
+
+        return [
+            'invoices' => array_values($invoices->map(fn (SupplierInvoice $invoice): array => [
+                'id' => $invoice->id,
+                'number' => $invoice->number,
+                'supplier_invoice_no' => $invoice->supplier_invoice_no,
+                'invoice_date' => $invoice->invoice_date->toDateString(),
+                'status' => $invoice->status->value,
+                'status_label' => $invoice->status->label(),
+                'total' => $this->money($invoice->total, $prices),
+                'currency' => $invoice->currency,
+            ])->all()),
+            'debit_memos' => array_values($memos->map(fn (DebitMemo $memo): array => [
+                'id' => $memo->id,
+                'number' => $memo->number,
+                'invoice_number' => $invoices->firstWhere('id', $memo->supplier_invoice_id)?->number,
+                'status' => $memo->status->value,
+                'status_label' => $memo->status->label(),
+                'total' => $this->money($memo->total, $prices),
+                'currency' => $memo->currency,
+            ])->all()),
         ];
     }
 
@@ -298,6 +460,7 @@ class PurchaseOrderPresenter
             'detail' => match ($line->line_type) {
                 LineType::Asset => $line->asset_class === null ? null : 'asset class '.$line->asset_class,
                 LineType::Stock => null,
+                LineType::Subcontract => $line->bom === null ? null : 'BOM '.$line->bom->code.' v'.$line->bom->version,
                 default => $line->expense_account,
             },
             'deliver_to' => $line->deliverTo === null ? null : $this->locationLabel($line->deliverTo),
@@ -326,6 +489,12 @@ class PurchaseOrderPresenter
                 LineType::NonStock => 'Received, no stock move',
                 default => 'Received',
             };
+        }
+
+        if ($received->isPositive() && $line->line_type === LineType::Service) {
+            $pct = $received->multipliedBy(100)->dividedBy($line->qty_ordered, 2, RoundingMode::HalfUp)->strippedOfTrailingZeros();
+
+            return "{$pct}% accepted";
         }
 
         if ($received->isPositive()) {
@@ -382,7 +551,7 @@ class PurchaseOrderPresenter
         foreach (self::STEPS as $position => $status) {
             $bar[] = [
                 'status' => $status->value,
-                'label' => $status->label(),
+                'label' => $status->labelFor($order->is_dropship),
                 'state' => $current === false ? 'upcoming' : ($position < $current ? 'done' : ($position === $current ? 'current' : 'upcoming')),
             ];
         }
@@ -412,11 +581,13 @@ class PurchaseOrderPresenter
             PurchaseOrderStatus::Approved => 'Next step: send the purchase order to the supplier.',
             PurchaseOrderStatus::Sent => $order->pending_revision !== null
                 ? "Amendment Rev {$order->pending_revision} is waiting for approval by {$approver}. The order stays as sent until it is approved."
-                : 'Next step: receive the goods or accept the service when they arrive.',
-            PurchaseOrderStatus::PartiallyReceived => 'Next step: receive the remaining qty.',
+                : ($order->is_dropship ? "Next step: confirm delivery once the supplier's DR shows the customer received the goods." : 'Next step: receive the goods or accept the service when they arrive.'),
+            PurchaseOrderStatus::PartiallyReceived => $order->is_dropship
+                ? 'Next step: confirm the remaining deliveries, or close the order if no more will come.'
+                : 'Next step: receive the remaining qty, or close the order if no more will come.',
             PurchaseOrderStatus::Received => 'Next step: match the supplier invoice.',
             PurchaseOrderStatus::Billed => 'Billed. Close the order once payment is settled.',
-            PurchaseOrderStatus::Closed => 'Closed. No further action.',
+            PurchaseOrderStatus::Closed => 'Closed'.($order->close_reason === null ? '. No further action.' : ': '.$order->close_reason),
             PurchaseOrderStatus::Cancelled => 'Cancelled'.($order->void_reason === null ? '.' : ': '.$order->void_reason),
         };
     }
