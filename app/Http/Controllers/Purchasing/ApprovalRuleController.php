@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchasing\UpdateApprovalRulesRequest;
 use App\Models\ApprovalRule;
 use App\Models\Company;
+use App\Models\Department;
 use App\Models\PurchasingSetting;
 use App\Models\User;
 use App\Purchasing\Enums\PurchasingFeature;
@@ -42,10 +43,28 @@ class ApprovalRuleController extends Controller
                 ->where('status', RecordStatus::Active)
                 ->lockForUpdate();
             $before = $this->snapshot($type->value);
+            $bands = $request->bands();
+            foreach ($bands as $index => $band) {
+                if ($band['department_id'] === null) {
+                    continue;
+                }
+
+                $department = Department::query()->where('company_id', $companyId)
+                    ->whereKey($band['department_id'])->lockForUpdate()->first();
+                if ($department?->status === RecordStatus::Active) {
+                    continue;
+                }
+
+                $existingBand = (clone $current)->where('department_id', $band['department_id'])
+                    ->where('min_amount', $band['min_amount'])->where('max_amount', $band['max_amount'])->first();
+                if ($department === null || $existingBand === null) {
+                    throw ValidationException::withMessages(["bands.{$index}.department_id" => 'Choose an active department.']);
+                }
+            }
 
             $current->update(['status' => RecordStatus::Archived->value, 'updated_at' => now()]);
 
-            foreach ($request->bands() as $band) {
+            foreach ($bands as $band) {
                 foreach ($band['approver_role_ids'] as $position => $roleId) {
                     $rule = new ApprovalRule([
                         'document_type' => $type,
