@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\InventoryPages;
 use App\Inventory\Enums\Feature;
 use App\Inventory\Enums\ItemClass;
+use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\LotStatus;
 use App\Inventory\Format;
 use App\Inventory\StockFigures;
@@ -149,7 +150,7 @@ class StockController extends Controller
                 ->whereHas('location', fn (Builder $location) => $location->where('is_quarantine', true))
                 ->orWhereHas('lot', fn (Builder $lot) => $lot->where('qc_status', '!=', LotStatus::Released))))
             ->when($filters['status'] === 'available', fn (Builder $query) => $query
-                ->whereHas('location', fn (Builder $location) => $location->where('is_quarantine', false))
+                ->whereHas('location', fn (Builder $location) => $location->where('is_quarantine', false)->where('type', '!=', LocationType::Subcontractor))
                 ->whereDoesntHave('lot', fn (Builder $lot) => $lot->where('qc_status', '!=', LotStatus::Released)));
     }
 
@@ -166,6 +167,7 @@ class StockController extends Controller
         $sum = $this->figures->sum($balances);
         $status = match (true) {
             $view === 'lot' && $first !== null => $this->figures->status($first),
+            $first !== null && collect($balances)->every(fn (StockBalance $balance): bool => $balance->location?->isSubcontractor() === true) => 'at_subcontractor',
             $sum['available']->isEqualTo($sum['on_hand']->minus($sum['reserved'])) => 'available',
             $sum['available']->isZero() => 'on_hold',
             default => 'partly_on_hold',

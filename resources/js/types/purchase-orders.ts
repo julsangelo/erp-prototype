@@ -1,3 +1,4 @@
+import type { DropshipOrderPart } from '@/types/dropship';
 import type { Paginator } from '@/types/inventory';
 import type {
     DebitMemoStatus,
@@ -17,7 +18,12 @@ export type PurchaseOrderStatus =
     | 'closed'
     | 'cancelled';
 
-export type LineTypeKey = 'stock' | 'non_stock' | 'service' | 'asset';
+export type LineTypeKey =
+    | 'stock'
+    | 'non_stock'
+    | 'service'
+    | 'asset'
+    | 'subcontract';
 
 export type Option = { value: string; label: string };
 
@@ -36,6 +42,7 @@ export type PurchaseOrderRow = {
     status: PurchaseOrderStatus;
     status_label: string;
     pending_amendment: boolean;
+    is_dropship: boolean;
 };
 
 export type PurchaseOrderIndexProps = {
@@ -113,6 +120,13 @@ export type PurchaseOrderShowProps = {
         payment_terms_days: number;
         match_mode_label: string;
         notes: string | null;
+        dropship: {
+            customer_name: string | null;
+            contact: string | null;
+            phone: string | null;
+            address: string | null;
+            customer_ref: string | null;
+        } | null;
         void_reason: string | null;
         cancelled_by: string | null;
         submitted_at: string | null;
@@ -223,6 +237,7 @@ export type PurchaseOrderFormLine = {
     description: string | null;
     expense_account: string | null;
     asset_class: string | null;
+    bom_id?: number | null;
     deliver_to_location_id: number | null;
     qty: string | null;
     uom_id: number | null;
@@ -252,6 +267,12 @@ export type PurchaseOrderFormProps = {
         fx_rate: string | null;
         payment_terms_days: number;
         notes: string | null;
+        is_dropship?: boolean;
+        dropship_customer_name?: string | null;
+        dropship_contact?: string | null;
+        dropship_phone?: string | null;
+        dropship_address?: string | null;
+        dropship_customer_ref?: string | null;
         lines: PurchaseOrderFormLine[];
     } | null;
     defaults: { order_date: string };
@@ -266,6 +287,7 @@ export type PurchaseOrderFormProps = {
             default_ewt_atc: string | null;
             service_ewt_atc: string | null;
             default_line_type: LineTypeKey;
+            is_subcontractor?: boolean;
         }[];
         items: {
             id: number;
@@ -274,6 +296,12 @@ export type PurchaseOrderFormProps = {
             stockable: boolean;
             default_uom_id: number;
             uoms: { id: number; symbol: string }[];
+        }[];
+        boms?: {
+            id: number;
+            item_id: number;
+            label: string;
+            active: boolean;
         }[];
         locations: { id: number; label: string }[];
         departments: { id: number; code: string; name: string }[];
@@ -364,6 +392,8 @@ export type PurchaseOrderReceiving = {
         unit: string;
     }[];
     service_lines: { id: number; label: string; accepted_pct: string }[];
+    /** Drop-ship deliveries; null for other orders and while drop-ship is off. */
+    dropship: DropshipOrderPart | null;
     can: {
         receive: boolean;
         confirm_delivery: boolean;

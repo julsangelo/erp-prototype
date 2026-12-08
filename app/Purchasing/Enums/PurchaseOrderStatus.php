@@ -28,4 +28,14 @@ enum PurchaseOrderStatus: string
             self::Cancelled => 'Cancelled',
         };
     }
+
+    /** Drop-ship orders share the statuses but are delivered to the customer, not received. */
+    public function labelFor(bool $dropship): string
+    {
+        return match (true) {
+            $dropship && $this === self::PartiallyReceived => 'Partially delivered',
+            $dropship && $this === self::Received => 'Delivered',
+            default => $this->label(),
+        };
+    }
 }

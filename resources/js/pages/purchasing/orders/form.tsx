@@ -41,6 +41,7 @@ type LineForm = {
     description: string;
     expense_account: string;
     asset_class: string;
+    bom_id: string;
     deliver_to_location_id: string;
     qty: string;
     uom_id: string;
@@ -61,6 +62,12 @@ type OrderForm = {
     fx_rate: string;
     payment_terms_days: string;
     notes: string;
+    is_dropship: boolean;
+    dropship_customer_name: string;
+    dropship_contact: string;
+    dropship_phone: string;
+    dropship_address: string;
+    dropship_customer_ref: string;
     change_note: string;
     lines: LineForm[];
 };
@@ -86,6 +93,7 @@ export default function PurchaseOrderFormPage({
     const { purchasing } = usePage().props;
     const multiCurrency = purchasing?.features.multi_currency ?? false;
     const stockLines = purchasing?.features.stock_lines ?? false;
+    const dropship = purchasing?.features.dropship ?? false;
     const amending = mode === 'amend';
     const supplierById = new Map(
         options.suppliers.map((supplier) => [String(supplier.id), supplier]),
@@ -101,7 +109,7 @@ export default function PurchaseOrderFormPage({
         const supplier = supplierById.get(supplierId);
 
         return (
-            (type === 'service'
+            (type === 'service' || type === 'subcontract'
                 ? supplier?.service_ewt_atc
                 : supplier?.default_ewt_atc) ?? ''
         );
@@ -122,6 +130,7 @@ export default function PurchaseOrderFormPage({
             description: '',
             expense_account: '',
             asset_class: '',
+            bom_id: '',
             deliver_to_location_id: '',
             qty: '',
             uom_id: '',
@@ -150,6 +159,12 @@ export default function PurchaseOrderFormPage({
                       ?.payment_terms_days,
               ),
         notes: order?.notes ?? '',
+        is_dropship: order?.is_dropship ?? false,
+        dropship_customer_name: order?.dropship_customer_name ?? '',
+        dropship_contact: order?.dropship_contact ?? '',
+        dropship_phone: order?.dropship_phone ?? '',
+        dropship_address: order?.dropship_address ?? '',
+        dropship_customer_ref: order?.dropship_customer_ref ?? '',
         change_note: '',
         lines: order?.lines.length
             ? order.lines.map((line) => ({
@@ -163,6 +178,7 @@ export default function PurchaseOrderFormPage({
                   description: line.description ?? '',
                   expense_account: line.expense_account ?? '',
                   asset_class: line.asset_class ?? '',
+                  bom_id: toId(line.bom_id ?? null),
                   deliver_to_location_id: toId(line.deliver_to_location_id),
                   qty: line.qty ?? '',
                   uom_id: toId(line.uom_id),
@@ -191,7 +207,23 @@ export default function PurchaseOrderFormPage({
     const data = form.data;
     const errors = form.errors as Record<string, string | undefined>;
     const pageErrors = usePage().props.errors as Record<string, string>;
-    const lineTypeOptions = options.lineTypes;
+    const lineTypeOptions =
+        dropship && data.is_dropship
+            ? options.lineTypes.filter((option) => option.value === 'stock')
+            : options.lineTypes;
+
+    /** Subcontract is offered only for a subcontractor supplier (or a line that already is one). */
+    function lineTypeChoices(line: LineForm) {
+        const subcontractor =
+            supplierById.get(data.supplier_id)?.is_subcontractor === true;
+
+        return lineTypeOptions.filter(
+            (option) =>
+                option.value !== 'subcontract' ||
+                subcontractor ||
+                line.line_type === 'subcontract',
+        );
+    }
     const locationOptions = [
         { value: NONE, label: '—' },
         ...options.locations.map((location) => ({
@@ -306,10 +338,15 @@ export default function PurchaseOrderFormPage({
         setLine(position, {
             line_type: type,
             item_id:
-                type === 'stock' && item && !item.stockable ? '' : line.item_id,
+                (type === 'stock' || type === 'subcontract') &&
+                item &&
+                !item.stockable
+                    ? ''
+                    : line.item_id,
+            bom_id: type === 'subcontract' ? line.bom_id : '',
             ewt_atc:
                 line.id === null
-                    ? ((type === 'service'
+                    ? ((type === 'service' || type === 'subcontract'
                           ? supplier?.service_ewt_atc
                           : supplier?.default_ewt_atc) ?? '')
                     : line.ewt_atc,
@@ -352,6 +389,7 @@ export default function PurchaseOrderFormPage({
         setLine(position, {
             item_id: value === NONE ? '' : value,
             uom_id: item ? String(item.default_uom_id) : '',
+            bom_id: '',
             description:
                 item && data.lines[position].description === ''
                     ? item.name
@@ -391,6 +429,27 @@ export default function PurchaseOrderFormPage({
                 ? Number(values.payment_terms_days)
                 : null,
             notes: values.notes || null,
+            // Switched off in settings: the drop-ship fields are neither shown nor sent.
+            ...(dropship
+                ? {
+                      is_dropship: values.is_dropship,
+                      dropship_customer_name: values.is_dropship
+                          ? values.dropship_customer_name || null
+                          : null,
+                      dropship_contact: values.is_dropship
+                          ? values.dropship_contact || null
+                          : null,
+                      dropship_phone: values.is_dropship
+                          ? values.dropship_phone || null
+                          : null,
+                      dropship_address: values.is_dropship
+                          ? values.dropship_address || null
+                          : null,
+                      dropship_customer_ref: values.is_dropship
+                          ? values.dropship_customer_ref || null
+                          : null,
+                  }
+                : {}),
             change_note: amending ? values.change_note || null : null,
             lines: values.lines.map((line) => ({
                 id: line.id,
@@ -414,6 +473,10 @@ export default function PurchaseOrderFormPage({
                 asset_class:
                     line.line_type === 'asset'
                         ? line.asset_class || null
+                        : null,
+                bom_id:
+                    line.line_type === 'subcontract' && line.bom_id
+                        ? Number(line.bom_id)
                         : null,
                 deliver_to_location_id: line.deliver_to_location_id
                     ? Number(line.deliver_to_location_id)
@@ -560,24 +623,26 @@ export default function PurchaseOrderFormPage({
                                 className={fieldStyle}
                             />
                         </Field>
-                        <Field
-                            id="ship_to_location_id"
-                            label="Ship to"
-                            error={errors.ship_to_location_id}
-                        >
-                            <SelectBox
+                        {!(dropship && data.is_dropship) && (
+                            <Field
                                 id="ship_to_location_id"
-                                className="h-10"
-                                value={data.ship_to_location_id || NONE}
-                                options={locationOptions}
-                                onChange={(value) =>
-                                    set(
-                                        'ship_to_location_id',
-                                        value === NONE ? '' : value,
-                                    )
-                                }
-                            />
-                        </Field>
+                                label="Ship to"
+                                error={errors.ship_to_location_id}
+                            >
+                                <SelectBox
+                                    id="ship_to_location_id"
+                                    className="h-10"
+                                    value={data.ship_to_location_id || NONE}
+                                    options={locationOptions}
+                                    onChange={(value) =>
+                                        set(
+                                            'ship_to_location_id',
+                                            value === NONE ? '' : value,
+                                        )
+                                    }
+                                />
+                            </Field>
+                        )}
                         <Field
                             id="department_id"
                             label="Department"
@@ -675,6 +740,136 @@ export default function PurchaseOrderFormPage({
                             </>
                         )}
                     </div>
+                    {dropship && (
+                        <div className="grid gap-3">
+                            <label className="flex items-center gap-2 text-sm font-medium">
+                                <input
+                                    type="checkbox"
+                                    id="is_dropship"
+                                    checked={data.is_dropship}
+                                    onChange={(event) =>
+                                        set('is_dropship', event.target.checked)
+                                    }
+                                    className="size-4 accent-primary"
+                                />
+                                Drop-ship: the supplier delivers straight to the
+                                customer
+                            </label>
+                            {errors.is_dropship && (
+                                <p
+                                    role="alert"
+                                    className="text-xs text-destructive"
+                                >
+                                    {errors.is_dropship}
+                                </p>
+                            )}
+                            {data.is_dropship && (
+                                <fieldset className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2">
+                                    <legend className="px-1 text-[13px] font-semibold">
+                                        Deliver to customer
+                                    </legend>
+                                    <Field
+                                        id="dropship_customer_name"
+                                        label="Customer name"
+                                        error={errors.dropship_customer_name}
+                                    >
+                                        <Input
+                                            id="dropship_customer_name"
+                                            value={data.dropship_customer_name}
+                                            maxLength={150}
+                                            onChange={(event) =>
+                                                set(
+                                                    'dropship_customer_name',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            aria-invalid={Boolean(
+                                                errors.dropship_customer_name,
+                                            )}
+                                            className={fieldStyle}
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="dropship_contact"
+                                        label="Contact person"
+                                        error={errors.dropship_contact}
+                                    >
+                                        <Input
+                                            id="dropship_contact"
+                                            value={data.dropship_contact}
+                                            maxLength={150}
+                                            onChange={(event) =>
+                                                set(
+                                                    'dropship_contact',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            className={fieldStyle}
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="dropship_phone"
+                                        label="Phone"
+                                        error={errors.dropship_phone}
+                                    >
+                                        <Input
+                                            id="dropship_phone"
+                                            value={data.dropship_phone}
+                                            maxLength={50}
+                                            onChange={(event) =>
+                                                set(
+                                                    'dropship_phone',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            className={fieldStyle}
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="dropship_customer_ref"
+                                        label="Customer's PO number"
+                                        error={errors.dropship_customer_ref}
+                                    >
+                                        <Input
+                                            id="dropship_customer_ref"
+                                            value={data.dropship_customer_ref}
+                                            maxLength={100}
+                                            onChange={(event) =>
+                                                set(
+                                                    'dropship_customer_ref',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            className={fieldStyle}
+                                        />
+                                    </Field>
+                                    <Field
+                                        id="dropship_address"
+                                        label="Delivery address"
+                                        error={errors.dropship_address}
+                                        className="sm:col-span-2"
+                                    >
+                                        <textarea
+                                            id="dropship_address"
+                                            value={data.dropship_address}
+                                            onChange={(event) =>
+                                                set(
+                                                    'dropship_address',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            rows={2}
+                                            maxLength={1000}
+                                            aria-invalid={Boolean(
+                                                errors.dropship_address,
+                                            )}
+                                            className="rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-muted/50"
+                                        />
+                                    </Field>
+                                </fieldset>
+                            )}
+                        </div>
+                    )}
                     <Field
                         id="notes"
                         label="Notes to supplier"
@@ -726,7 +921,8 @@ export default function PurchaseOrderFormPage({
                         const itemOptions = options.items
                             .filter(
                                 (option) =>
-                                    line.line_type !== 'stock' ||
+                                    (line.line_type !== 'stock' &&
+                                        line.line_type !== 'subcontract') ||
                                     option.stockable,
                             )
                             .map((option) => ({
@@ -735,6 +931,7 @@ export default function PurchaseOrderFormPage({
                             }));
                         const showItem =
                             line.line_type === 'stock' ||
+                            line.line_type === 'subcontract' ||
                             (stockLines && options.items.length > 0) ||
                             line.item_id !== '';
 
@@ -795,18 +992,31 @@ export default function PurchaseOrderFormPage({
                                             disabled={received}
                                             invalid={Boolean(err('line_type'))}
                                             options={
-                                                lineTypeOptions.some(
+                                                lineTypeChoices(line).some(
                                                     (option) =>
                                                         option.value ===
                                                         line.line_type,
                                                 )
-                                                    ? lineTypeOptions
+                                                    ? lineTypeChoices(line)
                                                     : [
                                                           {
                                                               value: line.line_type,
-                                                              label: 'Stock (switched off)',
+                                                              label:
+                                                                  options.lineTypes.find(
+                                                                      (
+                                                                          option,
+                                                                      ) =>
+                                                                          option.value ===
+                                                                          line.line_type,
+                                                                  )?.label ??
+                                                                  (line.line_type ===
+                                                                  'subcontract'
+                                                                      ? 'Subcontract (switched off)'
+                                                                      : 'Stock (switched off)'),
                                                           },
-                                                          ...lineTypeOptions,
+                                                          ...lineTypeChoices(
+                                                              line,
+                                                          ),
                                                       ]
                                             }
                                             onChange={(value) =>
@@ -821,7 +1031,8 @@ export default function PurchaseOrderFormPage({
                                         <Field
                                             id={id('item_id')}
                                             label={
-                                                line.line_type === 'stock'
+                                                line.line_type === 'stock' ||
+                                                line.line_type === 'subcontract'
                                                     ? 'Item'
                                                     : 'Item (optional)'
                                             }
@@ -841,7 +1052,9 @@ export default function PurchaseOrderFormPage({
                                                         value: NONE,
                                                         label:
                                                             line.line_type ===
-                                                            'stock'
+                                                                'stock' ||
+                                                            line.line_type ===
+                                                                'subcontract'
                                                                 ? 'Choose an item'
                                                                 : 'No item',
                                                     },
@@ -902,6 +1115,53 @@ export default function PurchaseOrderFormPage({
                                                     err('expense_account'),
                                                 )}
                                                 className={fieldStyle}
+                                            />
+                                        </Field>
+                                    )}
+                                    {line.line_type === 'subcontract' && (
+                                        <Field
+                                            id={id('bom_id')}
+                                            label="BOM"
+                                            error={err('bom_id')}
+                                            className="lg:col-span-2"
+                                        >
+                                            <SelectBox
+                                                id={id('bom_id')}
+                                                className="h-10"
+                                                value={line.bom_id || NONE}
+                                                disabled={received}
+                                                invalid={Boolean(err('bom_id'))}
+                                                options={[
+                                                    {
+                                                        value: NONE,
+                                                        label: 'Active BOM of the item',
+                                                    },
+                                                    ...(options.boms ?? [])
+                                                        .filter(
+                                                            (bom) =>
+                                                                String(
+                                                                    bom.item_id,
+                                                                ) ===
+                                                                line.item_id,
+                                                        )
+                                                        .map((bom) => ({
+                                                            value: String(
+                                                                bom.id,
+                                                            ),
+                                                            label: bom.active
+                                                                ? bom.label
+                                                                : bom.label +
+                                                                  ' (not active)',
+                                                        })),
+                                                ]}
+                                                onChange={(value) =>
+                                                    setLine(position, {
+                                                        bom_id:
+                                                            value === NONE
+                                                                ? ''
+                                                                : value,
+                                                    })
+                                                }
                                             />
                                         </Field>
                                     )}
@@ -1016,7 +1276,11 @@ export default function PurchaseOrderFormPage({
                                     </Field>
                                     <Field
                                         id={id('unit_price')}
-                                        label="Unit price"
+                                        label={
+                                            line.line_type === 'subcontract'
+                                                ? 'Fee per unit'
+                                                : 'Unit price'
+                                        }
                                         error={err('unit_price')}
                                     >
                                         <Input

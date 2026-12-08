@@ -6,11 +6,13 @@ import {
     FieldError,
     numCell,
 } from '@/components/inventory/shared';
+import DropshipDeliveries from '@/components/purchasing/dropship-deliveries';
 import {
     AcceptServiceButton,
     CloseOrderButton,
     ConfirmDeliveryButton,
 } from '@/components/purchasing/receiving-dialogs';
+import SubcontractPanel from '@/components/purchasing/subcontract-panel';
 import StatusBadge, { type StatusTone } from '@/components/status-badge';
 import {
     AlertDialog,
@@ -49,6 +51,7 @@ import {
 } from '@/routes/purchasing/invoices';
 import { cancel, edit, index, send, submit } from '@/routes/purchasing/orders';
 import { requestApproval as requestReceiptApproval } from '@/routes/purchasing/orders/receipts';
+import { create as dropshipCreate } from '@/routes/purchasing/orders/dropship';
 import { create as receiveCreate } from '@/routes/purchasing/orders/receive';
 import {
     create as returnCreate,
@@ -111,7 +114,8 @@ export default function PurchaseOrderShow({
     const receiveActions =
         receiving.can.receive ||
         receiving.can.confirm_delivery ||
-        receiving.can.accept_service;
+        receiving.can.accept_service ||
+        Boolean(receiving.dropship?.can_confirm);
     const nextRevision =
         Math.max(order.revision, ...revisions.map((row) => row.revision)) + 1;
 
@@ -309,9 +313,24 @@ export default function PurchaseOrderShow({
                                 </Link>
                             </Button>
                         )}
+                        {receiving.dropship?.can_confirm && (
+                            <Button asChild size="sm">
+                                <Link href={dropshipCreate(order.id).url}>
+                                    Confirm delivery
+                                </Link>
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>
+
+            {receiving.dropship &&
+                receiving.dropship.confirmations.length > 0 && (
+                    <DropshipDeliveries
+                        confirmations={receiving.dropship.confirmations}
+                        viewPrices={can.view_prices}
+                    />
+                )}
 
             {rejection && (
                 <Notice tone="danger" title="Returned to draft">
@@ -529,7 +548,9 @@ export default function PurchaseOrderShow({
                     </Row>
                 </InfoCard>
                 <InfoCard title="Delivery">
-                    <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    {!order.dropship && (
+                        <Row label="Ship to">{order.ship_to ?? '—'}</Row>
+                    )}
                     <Row label="Expected">
                         {formatDate(order.expected_date)}
                     </Row>
@@ -549,22 +570,29 @@ export default function PurchaseOrderShow({
                         </p>
                     </InfoCard>
                 )}
-                {features?.dropship && (
-                    <PlaceholderCard
-                        title="Ship to customer"
-                        text="Supplier delivers straight to the sales order's address. Linking a sales order arrives with drop-ship."
-                    />
+                {features?.dropship && order.dropship && (
+                    <InfoCard title="Deliver to customer">
+                        <Row label="Customer">
+                            {order.dropship.customer_name ?? '—'}
+                        </Row>
+                        <Row label="Contact">
+                            {order.dropship.contact ?? '—'}
+                        </Row>
+                        <Row label="Phone">{order.dropship.phone ?? '—'}</Row>
+                        <Row label="Address">
+                            <span className="whitespace-pre-line">
+                                {order.dropship.address ?? '—'}
+                            </span>
+                        </Row>
+                        <Row label="Customer PO">
+                            {order.dropship.customer_ref ?? '—'}
+                        </Row>
+                    </InfoCard>
                 )}
                 {features?.blanket_agreements && (
                     <PlaceholderCard
                         title="Call-off"
                         text="Price and remaining qty come from the agreement. Blanket agreements arrive in a later phase."
-                    />
-                )}
-                {features?.subcontracting && (
-                    <PlaceholderCard
-                        title="Components to send"
-                        text="Transfer to the subcontractor's location before receipt. Subcontracting arrives in a later phase."
                     />
                 )}
             </div>
@@ -676,6 +704,8 @@ export default function PurchaseOrderShow({
                     </Table>
                 </div>
             </section>
+
+            <SubcontractPanel orderId={order.id} />
 
             {landedCosts.items.length > 0 && (
                 <section

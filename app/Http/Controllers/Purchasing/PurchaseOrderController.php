@@ -67,8 +67,8 @@ class PurchaseOrderController extends Controller
             $tabs[] = ['value' => $status->value, 'label' => $status->label(), 'count' => (int) ($counts[$status->value] ?? 0)];
         }
 
-        $stockLines = PurchasingSetting::current()->enabled(PurchasingFeature::StockLines);
         $showPrices = $this->showPrices();
+        $dropshipOn = PurchasingSetting::current()->enabled(PurchasingFeature::Dropship);
 
         return Inertia::render('purchasing/orders/index', [
             'filters' => $filters,
@@ -85,9 +85,9 @@ class PurchaseOrderController extends Controller
                 ->values()->all(),
             'lineTypes' => array_values(array_map(
                 fn (LineType $type): array => ['value' => $type->value, 'label' => $type->label()],
-                array_filter(LineType::cases(), fn (LineType $type): bool => $stockLines || $type !== LineType::Stock),
+                array_filter(LineType::cases(), fn (LineType $type): bool => in_array($type, LineType::enabledUnder(PurchasingSetting::current()), true)),
             )),
-            'orders' => $orders->through(fn (PurchaseOrder $order): array => $this->listRow($order, $showPrices)),
+            'orders' => $orders->through(fn (PurchaseOrder $order): array => $this->listRow($order, $showPrices, $dropshipOn)),
         ]);
     }
 
@@ -345,9 +345,9 @@ class PurchaseOrderController extends Controller
     /**
      * The total is null without purchasing.prices.view; the received % stays (it reveals no amount).
      *
-     * @return array{id: int, number: string, revision: int, supplier: string, order_date: string, expected_date: string|null, line_types: string, currency: string, total: string|null, received: string|null, status: string, status_label: string, pending_amendment: bool}
+     * @return array{id: int, number: string, revision: int, supplier: string, order_date: string, expected_date: string|null, line_types: string, currency: string, total: string|null, received: string|null, status: string, status_label: string, pending_amendment: bool, is_dropship: bool}
      */
-    private function listRow(PurchaseOrder $order, bool $showPrices): array
+    private function listRow(PurchaseOrder $order, bool $showPrices, bool $dropship = false): array
     {
         $types = [];
         $ordered = BigDecimal::zero();
@@ -378,8 +378,9 @@ class PurchaseOrderController extends Controller
                 ? null
                 : $received->multipliedBy(100)->dividedBy($ordered, 0, RoundingMode::Down).'%',
             'status' => $order->status->value,
-            'status_label' => $order->status->label(),
+            'status_label' => $order->status->labelFor($order->is_dropship),
             'pending_amendment' => $order->pending_revision !== null,
+            'is_dropship' => $order->is_dropship && $dropship,
         ];
     }
 

@@ -11,9 +11,11 @@ use App\Inventory\Format;
 use App\Manufacturing\Enums\BomStatus;
 use App\Manufacturing\Enums\Consumption;
 use App\Manufacturing\Enums\ProductionOrderStatus;
+use App\Manufacturing\ManufacturingException;
 use App\Manufacturing\ProductionOrderService;
 use App\Models\Bom;
 use App\Models\Company;
+use App\Models\Item;
 use App\Models\Location;
 use App\Models\ProductionOrder;
 use App\Models\ProductionOrderMaterial;
@@ -145,7 +147,8 @@ class ProductionOrderController extends Controller
         Gate::authorize('manufacturing.view');
         $this->assertCompany($order);
 
-        $order->load(['item.baseUom', 'bom', 'parent', 'children.item.baseUom', 'materials.item.baseUom', 'materials.childOrder', 'operations.workCenter', 'outputs.lot', 'outputs.document', 'outputs.poster', 'sourceLocation', 'outputLocation', 'creator']);
+        $order->load(['item.baseUom', 'bom', 'parent', 'children.item.baseUom', 'materials.item.baseUom', 'materials.childOrder', 'operations.workCenter', 'outputs.lot', 'outputs.document', 'outputs.poster', 'sourceLocation', 'outputLocation', 'consumeLocation', 'creator']);
+        $subcontract = $order->isSubcontract();
         $costs = $this->canSeeCosts();
         $uom = $order->item->baseUom->symbol ?? '';
         $precision = $order->item->baseUom->rounding_precision ?? 4;
@@ -158,6 +161,9 @@ class ProductionOrderController extends Controller
                 'number' => $order->number,
                 'status' => $order->status->value,
                 'status_label' => $order->status->label(),
+                'order_type' => $order->order_type->value,
+                'order_type_label' => $order->order_type->label(),
+                'subcontract' => $subcontract ? $this->subcontractDetails($order) : null,
                 'item' => ['id' => $order->item_id, 'sku' => $order->item->sku ?? '', 'name' => $order->item->name ?? '', 'lot_tracked' => $order->item?->isLotTracked() ?? false, 'has_expiry' => (bool) ($order->item->has_expiry ?? false)],
                 'uom' => $uom,
                 'planned_qty' => Format::qty($order->planned_qty, $precision),
@@ -179,7 +185,7 @@ class ProductionOrderController extends Controller
                 'notes' => $order->notes,
                 'variance' => $costs && $order->status === ProductionOrderStatus::Closed ? Format::money($order->variance) : null,
             ],
-            'materials' => $order->materials->map(function (ProductionOrderMaterial $material) use ($units): array {
+            'materials' => $order->materials->map(function (ProductionOrderMaterial $material) use ($units, $subcontract): array {
                 $item = $material->item;
                 $p = max(0, (int) ($item->baseUom->rounding_precision ?? 4));
                 $symbol = $item->baseUom->symbol ?? '';
@@ -203,7 +209,8 @@ class ProductionOrderController extends Controller
                     'returned' => Format::qty($material->returned_qty, $p),
                     'returnable' => Format::raw(BigDecimal::of($material->issued_qty)->minus($material->returned_qty)),
                     'to_issue' => Format::raw($short->plus($material->reserved_qty)->isPositive() ? $short->plus($material->reserved_qty) : BigDecimal::zero()),
-                    'open_to_return' => $openToReturn->isPositive() ? Format::qty($openToReturn, $p) : null,
+                    // Subcontract receipts consume what was used; components left at the subcontractor are listed separately.
+                    'open_to_return' => ! $subcontract && $openToReturn->isPositive() ? Format::qty($openToReturn, $p) : null,
                     'status_label' => $this->materialStatus($material, $short, $p),
                     'status_tone' => $short->isPositive() && $consumed->isZero() ? 'danger' : ($consumed->isPositive() ? 'muted' : 'success'),
                     'child_order' => $material->childOrder === null ? null : ['id' => $material->childOrder->id, 'number' => $material->childOrder->number, 'status_label' => $material->childOrder->status->label()],
@@ -242,10 +249,35 @@ class ProductionOrderController extends Controller
             'options' => $this->options(),
             'defaults' => ['item_id' => null, 'planned_date' => null, 'location_id' => null],
             'can' => [
-                'manage' => Gate::allows('manufacturing.orders.manage'),
+                // Subcontract orders are driven from Purchasing: only Close stays here.
+                'manage' => ! $subcontract && Gate::allows('manufacturing.orders.manage'),
                 'complete' => Gate::allows('manufacturing.orders.complete'),
             ],
         ]);
+    }
+
+    /** @return array{consume_location: string, purchase_order_line_id: int|null, at_subcontractor: list<array{sku: string, item: string, qty: string, uom: string}>} */
+    private function subcontractDetails(ProductionOrder $order): array
+    {
+        $at = $this->orders->componentsAtSubcontractor($order);
+        $items = Item::query()->with('baseUom')->whereIn('id', array_keys($at))->get()->keyBy('id');
+        $rows = [];
+
+        foreach ($at as $itemId => $qty) {
+            $item = $items->get($itemId);
+            $rows[] = [
+                'sku' => $item->sku ?? '',
+                'item' => $item->name ?? '',
+                'qty' => Format::qty($qty, $item->baseUom->rounding_precision ?? 4),
+                'uom' => $item->baseUom->symbol ?? '',
+            ];
+        }
+
+        return [
+            'consume_location' => $this->locationLabel($order->consumeLocation),
+            'purchase_order_line_id' => $order->purchase_order_line_id,
+            'at_subcontractor' => $rows,
+        ];
     }
 
     public function release(Request $request, ProductionOrder $order): RedirectResponse
@@ -325,6 +357,11 @@ class ProductionOrderController extends Controller
     {
         Gate::authorize($permission);
         $this->assertCompany($order);
+
+        if ($order->isSubcontract() && $permission !== 'manufacturing.orders.complete') {
+            throw new ManufacturingException("{$order->number} is a subcontract order; it is managed from its purchase order.", 'order');
+        }
+
         $action($this->actor($request));
         Inertia::flash('message', "{$order->number}: {$message}");
 
@@ -377,6 +414,8 @@ class ProductionOrderController extends Controller
             $shortage !== null => [$shortage, 'danger'],
             $qcHold && $order->status !== ProductionOrderStatus::Closed => ['Output in QC hold', 'warning'],
             $order->status === ProductionOrderStatus::Draft => [$order->parent_id !== null ? 'Child order' : 'Not released', 'muted'],
+            $order->isSubcontract() && $order->status === ProductionOrderStatus::Released => ['Components reserved', 'muted'],
+            $order->isSubcontract() && $order->status === ProductionOrderStatus::InProgress => ['At subcontractor · received '.Format::qty($produced, $precision), 'muted'],
             $order->status === ProductionOrderStatus::Released => ['Materials reserved', 'muted'],
             $order->status === ProductionOrderStatus::InProgress => ['Issued '.$manual->filter(fn ($m): bool => BigDecimal::of($m->issued_qty)->isPositive())->count().' of '.$manual->count().' · output '.Format::qty($produced, $precision), 'muted'],
             $order->status === ProductionOrderStatus::Closed && $costs => ['Variance '.Format::money($order->variance), 'muted'],
@@ -392,6 +431,8 @@ class ProductionOrderController extends Controller
             'planned_date' => $order->planned_date->toDateString(),
             'status' => $order->status->value,
             'status_label' => $order->status->label(),
+            'order_type' => $order->order_type->value,
+            'order_type_label' => $order->order_type->label(),
             'note' => $note,
             'note_tone' => $tone,
             'short' => $shortage !== null,
@@ -417,7 +458,7 @@ class ProductionOrderController extends Controller
 
     private function wipValue(ProductionOrder $order): BigDecimal
     {
-        $value = BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost)
+        $value = BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost)->plus($order->external_cost)
             ->minus($order->output_value)->minus($order->abnormal_scrap_value);
 
         return $value->isNegative() ? BigDecimal::zero() : $value;
@@ -434,20 +475,24 @@ class ProductionOrderController extends Controller
         $materials = $plannedPart('materials');
         $labour = $plannedPart('labour');
         $overhead = $plannedPart('overhead');
+        // Subcontract fee: planned = fee per unit × planned qty, actual = fees charged to the order.
+        $external = BigDecimal::of((string) ($order->bom_snapshot['external_unit_cost'] ?? '0'))->multipliedBy($planned);
 
         return [
             'planned' => [
                 'materials' => Format::money($materials),
                 'labour' => Format::money($labour),
                 'overhead' => Format::money($overhead),
-                'total' => Format::money($materials->plus($labour)->plus($overhead)),
+                'external' => Format::money($external),
+                'total' => Format::money($materials->plus($labour)->plus($overhead)->plus($external)),
                 'unit_cost' => Format::cost((string) ($order->bom_snapshot['planned_unit_cost'] ?? '0')),
             ],
             'actual' => [
                 'materials' => Format::money($order->material_cost),
                 'labour' => Format::money($order->labour_cost),
                 'overhead' => Format::money($order->overhead_cost),
-                'total' => Format::money(BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost)),
+                'external' => Format::money($order->external_cost),
+                'total' => Format::money(BigDecimal::of($order->material_cost)->plus($order->labour_cost)->plus($order->overhead_cost)->plus($order->external_cost)),
                 'output' => Format::money($order->output_value),
                 'wip' => Format::money($this->wipValue($order)),
             ],

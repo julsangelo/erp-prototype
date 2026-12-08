@@ -1,6 +1,7 @@
 import type { NavItem } from '@/lib/navigation';
 import { index as approvals } from '@/routes/purchasing/approvals';
 import { index as debitMemos } from '@/routes/purchasing/debit-memos';
+import { index as dropshipDeliveries } from '@/routes/purchasing/dropship';
 import { index as exceptions } from '@/routes/purchasing/exceptions';
 import { index as invoices } from '@/routes/purchasing/invoices';
 import { index as landedCosts } from '@/routes/purchasing/landed-costs';
@@ -10,6 +11,7 @@ import { index as requests } from '@/routes/purchasing/requests';
 import { index as returns } from '@/routes/purchasing/returns';
 import { index as rfqs } from '@/routes/purchasing/rfqs';
 import { edit as purchasingSettings } from '@/routes/purchasing/settings';
+import { index as subcontractors } from '@/routes/purchasing/subcontractors';
 import { index as suppliers } from '@/routes/purchasing/suppliers';
 
 export type PurchasingNavIcon =
@@ -23,7 +25,9 @@ export type PurchasingNavIcon =
     | 'returns'
     | 'rfqs'
     | 'agreements'
-    | 'shipments';
+    | 'shipments'
+    | 'dropship'
+    | 'subcontractors';
 
 export const purchasingNavItems: NavItem[] = [
     {
@@ -111,6 +115,24 @@ export const purchasingNavItems: NavItem[] = [
         purchasingFeature: 'imports_landed_cost',
     },
     {
+        key: 'purchasing-dropship',
+        label: 'Drop-ship not yet billed',
+        group: 'Purchasing',
+        href: () => dropshipDeliveries().url,
+        icon: 'dropship',
+        permission: 'purchasing.orders.view',
+        purchasingFeature: 'dropship',
+    },
+    {
+        key: 'purchasing-subcontractors',
+        label: 'At subcontractors',
+        group: 'Purchasing',
+        href: () => subcontractors().url,
+        icon: 'subcontractors',
+        permission: 'purchasing.orders.view',
+        purchasingFeature: 'subcontracting',
+    },
+    {
         key: 'purchasing-approvals',
         label: 'Approvals',
         group: 'Purchasing',
@@ -153,4 +175,11 @@ export const purchasingNavIconPaths: Record<PurchasingNavIcon, string[]> = {
         'M6 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
         'M16 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
     ],
+    dropship: [
+        'M3 7h10v8H3Z',
+        'M13 10h4l3 3v2h-7',
+        'M15 4l3 3-3 3',
+        'M18 7h-6',
+    ],
+    subcontractors: ['M3 21V9l5-3v4l5-3v4l5-3v13Z', 'M7 17h2M11 17h2M15 17h2'],
 };

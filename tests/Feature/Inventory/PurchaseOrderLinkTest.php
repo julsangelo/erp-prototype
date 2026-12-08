@@ -9,11 +9,10 @@ use App\Inventory\PostingService;
 use App\Models\Item;
 use App\Models\StockDocument;
 use App\Models\StockDocumentLine;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Tests\Concerns\PurchaseOrderLinkColumn;
 use Tests\TestCase;
 
 /**
@@ -21,17 +20,12 @@ use Tests\TestCase;
  */
 class PurchaseOrderLinkTest extends TestCase
 {
-    use InventoryTestHelpers, LazilyRefreshDatabase;
+    use InventoryTestHelpers, LazilyRefreshDatabase, PurchaseOrderLinkColumn;
 
     protected function setUp(): void
     {
         parent::setUp();
-
-        if (! Schema::hasColumn('stock_document_lines', 'purchase_order_line_id')) {
-            Schema::table('stock_document_lines', function (Blueprint $table): void {
-                $table->unsignedBigInteger('purchase_order_line_id')->nullable();
-            });
-        }
+        $this->ensurePurchaseOrderLinkColumn();
 
         $this->setUpInventory();
     }

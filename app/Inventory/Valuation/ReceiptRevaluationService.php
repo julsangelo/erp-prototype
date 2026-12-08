@@ -492,7 +492,7 @@ class ReceiptRevaluationService
      */
     private function consumptionWeights(int $itemId, int $afterMoveId): array
     {
-        $holding = [LocationType::Internal->value, LocationType::Transit->value];
+        $holding = LocationType::holdingValues();
         $types = array_keys(self::DESTINATIONS);
         $base = fn () => DB::table('stock_moves as m')
             ->join('locations as lf', 'lf.id', '=', 'm.from_location_id')

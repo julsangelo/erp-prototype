@@ -127,9 +127,17 @@ export type OrderListRow = {
     planned_date: string;
     status: string;
     status_label: string;
+    order_type: 'in_house' | 'subcontract';
+    order_type_label: string;
     note: string;
     note_tone: StatusTone;
     short: boolean;
+};
+
+export type OrderSubcontract = {
+    consume_location: string;
+    purchase_order_line_id: number | null;
+    at_subcontractor: { sku: string; item: string; qty: string; uom: string }[];
 };
 
 export type OrderDetail = {
@@ -137,6 +145,9 @@ export type OrderDetail = {
     number: string;
     status: string;
     status_label: string;
+    order_type: 'in_house' | 'subcontract';
+    order_type_label: string;
+    subcontract: OrderSubcontract | null;
     item: {
         id: number;
         sku: string;
@@ -210,6 +221,7 @@ export type OrderCost = {
         materials: string;
         labour: string;
         overhead: string;
+        external: string;
         total: string;
         unit_cost: string;
     };
@@ -217,6 +229,7 @@ export type OrderCost = {
         materials: string;
         labour: string;
         overhead: string;
+        external: string;
         total: string;
         output: string;
         wip: string;

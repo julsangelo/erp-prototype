@@ -5,6 +5,7 @@ use App\Http\Controllers\Purchasing\ApprovalRuleController;
 use App\Http\Controllers\Purchasing\BlanketAgreementController;
 use App\Http\Controllers\Purchasing\DebitMemoController;
 use App\Http\Controllers\Purchasing\DepartmentController;
+use App\Http\Controllers\Purchasing\DropshipController;
 use App\Http\Controllers\Purchasing\LandedCostController;
 use App\Http\Controllers\Purchasing\MatchingExceptionController;
 use App\Http\Controllers\Purchasing\PurchaseOrderController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\Purchasing\PurchaseRequestController;
 use App\Http\Controllers\Purchasing\PurchasingSettingsController;
 use App\Http\Controllers\Purchasing\ReceivingController;
 use App\Http\Controllers\Purchasing\RfqController;
+use App\Http\Controllers\Purchasing\SubcontractController;
 use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierInvoiceController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
@@ -117,3 +119,16 @@ Route::resource('purchasing/landed-costs', LandedCostController::class)
     ->except('destroy')
     ->names('purchasing.landed-costs')
     ->parameters(['landed-costs' => 'landedCost']);
+
+Route::get('purchasing/orders/{order}/dropship-deliveries/create', [DropshipController::class, 'create'])->name('purchasing.orders.dropship.create');
+Route::post('purchasing/orders/{order}/dropship-deliveries', [DropshipController::class, 'store'])->name('purchasing.orders.dropship.store');
+Route::get('purchasing/dropship-deliveries', [DropshipController::class, 'index'])->name('purchasing.dropship.index');
+Route::get('purchasing/dropship-deliveries/export', [DropshipController::class, 'export'])->name('purchasing.dropship.export');
+Route::get('purchasing/dropship-deliveries/{dropshipConfirmation}/photo', [DropshipController::class, 'photo'])->name('purchasing.dropship.photo');
+Route::post('purchasing/dropship-deliveries/{dropshipConfirmation}/billed', [DropshipController::class, 'markBilled'])->name('purchasing.dropship.billed');
+// Subcontracting (refused with the toggle off).
+Route::get('purchasing/subcontractors', [SubcontractController::class, 'index'])->name('purchasing.subcontractors.index');
+Route::post('purchasing/orders/{order}/subcontract/send', [SubcontractController::class, 'sendComponents'])->name('purchasing.orders.subcontract.send-components');
+Route::post('purchasing/orders/{order}/subcontract/return', [SubcontractController::class, 'returnComponents'])->name('purchasing.orders.subcontract.return-components');
+Route::post('purchasing/orders/{order}/subcontract/write-off', [SubcontractController::class, 'writeOff'])->name('purchasing.orders.subcontract.write-off');
+Route::post('purchasing/orders/{order}/subcontract/receive', [SubcontractController::class, 'receive'])->name('purchasing.orders.subcontract.receive');

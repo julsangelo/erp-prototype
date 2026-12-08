@@ -51,6 +51,7 @@ export type VendorReturnCreateProps = {
         status_label: string;
     };
     lines: ReturnableLine[];
+    dropship?: boolean;
     locations: { id: number; label: string }[];
     reasonCodes: { id: number; label: string }[];
     settlements: {

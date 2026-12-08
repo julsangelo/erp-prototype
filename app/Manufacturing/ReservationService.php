@@ -25,10 +25,11 @@ class ReservationService
     /**
      * Reserve up to $qty base units of the item at the location (exact location; released lots, earliest
      * expiry first). Returns the quantity actually reserved (min of requested and available).
+     * Quarantine, transit and subcontractor locations are never reserved from.
      */
     public function reserve(Model $source, int $itemId, Location $location, BigDecimal $qty): BigDecimal
     {
-        if ($qty->isNegativeOrZero() || $location->is_quarantine) {
+        if ($qty->isNegativeOrZero() || $location->is_quarantine || ! $location->type->isPickable()) {
             return BigDecimal::zero();
         }
 
@@ -84,6 +85,66 @@ class ReservationService
                 $reservation->source()->associate($source);
                 $reservation->save();
 
+                $remaining = $remaining->minus($take);
+            }
+
+            return $qty->minus($remaining)->toScale(4, RoundingMode::HalfUp);
+        });
+    }
+
+    /**
+     * Release up to $qty of the source's open reservations of one item (newest first), e.g. when a subcontract order's
+     * quantity goes down or components were sent. Returns the quantity released.
+     */
+    public function reduce(Model $source, int $itemId, BigDecimal $qty): BigDecimal
+    {
+        if ($qty->isNegativeOrZero()) {
+            return BigDecimal::zero();
+        }
+
+        return DB::transaction(function () use ($source, $itemId, $qty): BigDecimal {
+            $reservations = Reservation::query()
+                ->where('source_type', $source->getMorphClass())
+                ->where('source_id', $source->getKey())
+                ->where('item_id', $itemId)
+                ->where('status', ReservationStatus::Open)
+                ->orderBy('item_id')
+                ->orderBy('location_id')
+                ->orderBy('lot_key')
+                ->lockForUpdate()
+                ->get()
+                ->sortByDesc('id');
+            $remaining = $qty;
+
+            foreach ($reservations as $reservation) {
+                if ($remaining->isNegativeOrZero()) {
+                    break;
+                }
+
+                $open = BigDecimal::of($reservation->qty);
+                $take = $open->isLessThan($remaining) ? $open : $remaining;
+                $balance = StockBalance::query()
+                    ->where('item_id', $reservation->item_id)
+                    ->where('location_id', $reservation->location_id)
+                    ->where('lot_key', $reservation->lot_key)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($balance !== null) {
+                    $left = BigDecimal::of($balance->qty_reserved)->minus($take);
+                    $balance->qty_reserved = (string) ($left->isNegative() ? BigDecimal::zero() : $left)->toScale(4);
+                    $balance->save();
+                }
+
+                $rest = $open->minus($take);
+                $reservation->qty = (string) $rest->toScale(4);
+                $reservation->status = $rest->isZero() ? ReservationStatus::Released : ReservationStatus::Open;
+
+                if ($rest->isZero()) {
+                    $reservation->qty = (string) $open->toScale(4);
+                }
+
+                $reservation->save();
                 $remaining = $remaining->minus($take);
             }
 

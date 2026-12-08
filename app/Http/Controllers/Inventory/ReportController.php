@@ -242,7 +242,7 @@ class ReportController extends Controller
     }
 
     /**
-     * @param  array{item: Item, reference?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}  $row
+     * @param  array{item: Item, reference?: string, note?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}  $row
      * @return array<string, string|null>
      */
     private function birRow(array $row, bool $costs): array
@@ -251,7 +251,7 @@ class ReportController extends Controller
 
         return [
             'code' => $row['reference'] ?? $row['item']->sku,
-            'description' => isset($row['reference']) ? "{$row['item']->sku} · {$row['item']->name}" : $row['item']->name,
+            'description' => (isset($row['reference']) ? "{$row['item']->sku} · {$row['item']->name}" : $row['item']->name).(isset($row['note']) ? " ({$row['note']})" : ''),
             'uom' => $row['item']->baseUom->symbol ?? '',
             'opening' => Format::qty($row['opening'], $precision),
             'in' => Format::qty($row['in'], $precision),

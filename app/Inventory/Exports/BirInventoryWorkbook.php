@@ -30,7 +30,7 @@ class BirInventoryWorkbook
 
     /**
      * @param  array<string, string>  $labels  tab key => sheet name
-     * @param  array<string, list<array{item: Item, reference?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>>  $tabs
+     * @param  array<string, list<array{item: Item, reference?: string, note?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>>  $tabs
      * @param  array{taxpayer: string, tin: string, branch: string, address: string, software: string, printed_by: string, printed_at: string}  $header
      */
     public function build(array $labels, array $tabs, array $header, int $year, bool $costs): Spreadsheet
@@ -57,7 +57,7 @@ class BirInventoryWorkbook
     }
 
     /**
-     * @param  list<array{item: Item, reference?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>  $rows
+     * @param  list<array{item: Item, reference?: string, note?: string, opening: BigDecimal, in: BigDecimal, out: BigDecimal, closing: BigDecimal, unit_cost: BigDecimal, total: BigDecimal}>  $rows
      * @param  array{taxpayer: string, tin: string, branch: string, address: string, software: string, printed_by: string, printed_at: string}  $header
      */
     private function fill(Worksheet $sheet, string $label, array $rows, array $header, int $year, bool $costs): void
@@ -92,7 +92,7 @@ class BirInventoryWorkbook
         foreach ($rows as $row) {
             $line++;
             $this->text($sheet, 1, $line, $row['reference'] ?? $row['item']->sku);
-            $this->text($sheet, 2, $line, isset($row['reference']) ? "{$row['item']->sku} · {$row['item']->name}" : $row['item']->name);
+            $this->text($sheet, 2, $line, (isset($row['reference']) ? "{$row['item']->sku} · {$row['item']->name}" : $row['item']->name).(isset($row['note']) ? " ({$row['note']})" : ''));
             $this->text($sheet, 3, $line, $row['item']->baseUom->symbol ?? '');
             $this->number($sheet, 4, $line, $row['opening']);
             $this->number($sheet, 5, $line, $row['in']);

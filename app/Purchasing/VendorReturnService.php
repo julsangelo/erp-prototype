@@ -6,6 +6,7 @@ use App\Approvals\ApprovalService;
 use App\Inventory\DocumentService;
 use App\Inventory\Enums\DocumentStatus;
 use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\LocationType;
 use App\Inventory\Exceptions\DocumentStateException;
 use App\Inventory\PostingService;
 use App\Inventory\UomConverter;
@@ -91,7 +92,9 @@ class VendorReturnService
         $lines = StockDocumentLine::query()
             ->whereIn('purchase_order_line_id', $orderLines->keys()->all())
             ->whereHas('document', fn ($query) => $query
-                ->where('doc_type', DocumentType::Receipt)
+                ->where('doc_type', $this->sourceType($order))
+                // Drop-ship: the deliveries (Supplier → Customer), not earlier customer returns.
+                ->when($order->is_dropship, fn ($query) => $query->where('from_location_id', Location::system(LocationType::Supplier)->id))
                 ->where('status', DocumentStatus::Posted)
                 ->whereNull('reversal_of_id')
                 ->whereNull('reversed_by_id'))
@@ -188,7 +191,10 @@ class VendorReturnService
                 }
 
                 $taken[$row['line']->id] = $qty->plus($taken[$row['line']->id] ?? '0');
-                $location = $this->location($input['from_location_id'] ?? null, $row['line'], $companyId, $index);
+                // A drop-ship customer return comes back from the customer, never from our stock.
+                $location = $order->is_dropship
+                    ? Location::system(LocationType::Customer)->id
+                    : $this->location($input['from_location_id'] ?? null, $row['line'], $companyId, $index);
 
                 $line = new VendorReturnLine;
                 $line->vendor_return_id = $return->id;
@@ -280,22 +286,40 @@ class VendorReturnService
             $this->assertReturnable($order, $return->settlement);
 
             $lines = $return->lines()->get();
-            $this->assertStillReturnable($return, $lines);
-            $document = $this->documents->createDraft($user, DocumentType::VendorReturn, [
-                'posting_date' => now()->toDateString(),
-                'reference' => $return->number,
-                'partner_name' => $order->supplier?->name,
-                'notes' => $return->reason,
-                'lines' => array_values($lines->map(fn (VendorReturnLine $line): array => [
-                    'item_id' => $line->item_id,
-                    'qty' => $line->qty,
-                    'uom_id' => $line->uom_id,
-                    'from_location_id' => $line->from_location_id,
-                    'lot_id' => $line->lot_id,
-                    'unit_cost' => $line->unit_cost,
-                    'purchase_order_line_id' => $line->purchase_order_line_id,
-                ])->all()),
-            ], $return);
+            $this->assertStillReturnable($return, $lines, $this->sourceType($order));
+            // Drop-ship: the customer sends the goods back to the supplier (DS return, Customer → Supplier,
+            // Dr GRNI / Cr drop-ship clearing); otherwise our stock goes back (RV, Dr GRNI / Cr inventory).
+            $document = $order->is_dropship
+                ? $this->documents->createDraft($user, DocumentType::Dropship, [
+                    'posting_date' => now()->toDateString(),
+                    'direction' => 'return',
+                    'reference' => $return->number,
+                    'partner_name' => $order->dropship_customer_name,
+                    'notes' => $return->reason,
+                    'lines' => array_values($lines->map(fn (VendorReturnLine $line): array => [
+                        'item_id' => $line->item_id,
+                        'qty' => $line->qty,
+                        'uom_id' => $line->uom_id,
+                        'lot_id' => $line->lot_id,
+                        'unit_cost' => $line->unit_cost,
+                        'purchase_order_line_id' => $line->purchase_order_line_id,
+                    ])->all()),
+                ], $return)
+                : $this->documents->createDraft($user, DocumentType::VendorReturn, [
+                    'posting_date' => now()->toDateString(),
+                    'reference' => $return->number,
+                    'partner_name' => $order->supplier?->name,
+                    'notes' => $return->reason,
+                    'lines' => array_values($lines->map(fn (VendorReturnLine $line): array => [
+                        'item_id' => $line->item_id,
+                        'qty' => $line->qty,
+                        'uom_id' => $line->uom_id,
+                        'from_location_id' => $line->from_location_id,
+                        'lot_id' => $line->lot_id,
+                        'unit_cost' => $line->unit_cost,
+                        'purchase_order_line_id' => $line->purchase_order_line_id,
+                    ])->all()),
+                ], $return);
             $document = $this->posting->post($document->refresh(), $user, 'vendor-return-ship-'.$return->id);
 
             $claim = $this->applyToOrder($return, $lines, $order);
@@ -643,7 +667,7 @@ class VendorReturnService
      *
      * @param  Collection<int, VendorReturnLine>  $lines
      */
-    private function assertStillReturnable(VendorReturn $return, Collection $lines): void
+    private function assertStillReturnable(VendorReturn $return, Collection $lines, DocumentType $sourceType): void
     {
         $ids = array_values($lines->pluck('stock_document_line_id')->unique()->all());
         $receipts = StockDocumentLine::query()->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->with('document')->get()->keyBy('id');
@@ -653,7 +677,7 @@ class VendorReturnService
             $receipt = $receipts->get($line->stock_document_line_id);
             $document = $receipt?->document;
 
-            if ($receipt === null || $document === null || $document->doc_type !== DocumentType::Receipt || $document->status !== DocumentStatus::Posted || $document->reversal_of_id !== null || $document->reversed_by_id !== null) {
+            if ($receipt === null || $document === null || $document->doc_type !== $sourceType || $document->status !== DocumentStatus::Posted || $document->reversal_of_id !== null || $document->reversed_by_id !== null) {
                 throw new DocumentStateException("{$return->number}: the goods receipt of line ".($index + 1).' is no longer posted (it was reversed), so it cannot be returned. Cancel this return.', 'document');
             }
 
@@ -661,6 +685,12 @@ class VendorReturnService
                 throw new DocumentStateException("{$return->number}: line ".($index + 1)." returns more than {$document->number} received. Cancel this return.", 'document');
             }
         }
+    }
+
+    /** Documents a return is taken from: goods receipts, or drop-ship deliveries on a drop-ship order. */
+    private function sourceType(PurchaseOrder $order): DocumentType
+    {
+        return $order->is_dropship ? DocumentType::Dropship : DocumentType::Receipt;
     }
 
     /** Qty on supplier invoices of the PO line that are not posted or voided yet (draft, matched, exception, on hold). */

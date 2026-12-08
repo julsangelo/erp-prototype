@@ -36,6 +36,7 @@ const stockStatusLabels: Record<string, string> = {
     blocked: 'Blocked',
     rejected: 'Rejected',
     expired: 'Expired',
+    at_subcontractor: 'At subcontractor',
 };
 
 export default function StockIndex({

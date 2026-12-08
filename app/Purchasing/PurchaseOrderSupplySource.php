@@ -67,7 +67,8 @@ class PurchaseOrderSupplySource implements SupplySource
             ->with(['order', 'uom', 'item.baseUom'])
             ->where('line_type', LineType::Stock)
             ->whereColumn('qty_received', '<', 'qty_ordered')
-            ->whereHas('order', fn ($query) => $query->whereIn('status', self::OPEN_ORDER_STATUSES))
+            // Drop-ship goods go straight to the customer and never become our stock.
+            ->whereHas('order', fn ($query) => $query->whereIn('status', self::OPEN_ORDER_STATUSES)->where('is_dropship', false))
             ->orderBy('id')
             ->get();
 

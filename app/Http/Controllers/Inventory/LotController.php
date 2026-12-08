@@ -45,7 +45,7 @@ class LotController extends Controller
         $companyId = Company::current()->id;
         $onHand = DB::table('stock_balances')
             ->join('locations', 'locations.id', '=', 'stock_balances.location_id')
-            ->whereIn('locations.type', [LocationType::Internal->value, LocationType::Transit->value])
+            ->whereIn('locations.type', LocationType::holdingValues())
             ->groupBy('stock_balances.lot_id')
             ->selectRaw('stock_balances.lot_id, SUM(stock_balances.qty_on_hand) as qty');
 
