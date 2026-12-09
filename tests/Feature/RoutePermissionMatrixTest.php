@@ -15,6 +15,7 @@ use App\Manufacturing\ProductionOrderService;
 use App\Models\Bom;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\EmploymentClassification;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
@@ -25,6 +26,8 @@ use App\Models\JournalExportBatch;
 use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
+use App\Models\PayrollGroup;
+use App\Models\PayrollPeriod;
 use App\Models\Permission;
 use App\Models\ProductionOrder;
 use App\Models\ReasonCode;
@@ -139,6 +142,15 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.positions.store' => ['post', 'hr.positions.manage'],
             'hr.positions.update' => ['patch', 'hr.positions.manage'],
             'hr.positions.deactivate' => ['patch', 'hr.positions.manage'],
+            'hr.employment-classifications.index' => ['get', 'hr.settings.manage'],
+            'hr.employment-classifications.store' => ['post', 'hr.settings.manage'],
+            'hr.employment-classifications.update' => ['patch', 'hr.settings.manage'],
+            'hr.payroll-groups.index' => ['get', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.store' => ['post', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.show' => ['get', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.update' => ['patch', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.periods.store' => ['post', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.periods.update' => ['patch', 'hr.payroll.settings.manage'],
             'activity.index' => ['get', ['inventory.audit.view', 'hr.audit.view', 'hr.payroll.audit.view']],
             'activity.export' => ['get', ['inventory.audit.view', 'hr.audit.view', 'hr.payroll.audit.view']],
             'inventory.warehouses.index' => ['get', 'inventory.settings.manage'],
@@ -351,6 +363,25 @@ class RoutePermissionMatrixTest extends TestCase
         return $dataName;
     }
 
+    private function payrollPeriodUrl(string $name): string
+    {
+        $period = PayrollPeriod::factory()->create();
+
+        return route($name, [$period->payroll_group_id, $period->id]);
+    }
+
+    /** @return array<string, string> */
+    private function payrollGroupPayload(): array
+    {
+        return [
+            'name' => 'Matrix payroll group',
+            'currency' => 'PHP',
+            'timezone' => 'Asia/Manila',
+            'pay_basis' => 'monthly',
+            'frequency' => 'semi_monthly',
+        ];
+    }
+
     private function url(string $name, ?User $actor = null): string
     {
         if (str_starts_with($name, 'inventory.families.')) {
@@ -388,6 +419,9 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.worksites.update', 'hr.worksites.deactivate' => route($name, Worksite::factory()->create()),
             'hr.departments.update', 'hr.departments.deactivate' => route($name, Department::factory()->create()),
             'hr.positions.update', 'hr.positions.deactivate' => route($name, JobPosition::factory()->create()),
+            'hr.employment-classifications.update' => route($name, EmploymentClassification::factory()->create()),
+            'hr.payroll-groups.show', 'hr.payroll-groups.update', 'hr.payroll-groups.periods.store' => route($name, PayrollGroup::factory()->create()),
+            'hr.payroll-groups.periods.update' => $this->payrollPeriodUrl($name),
             'inventory.warehouses.update' => route($name, $this->inventoryFixtures()['location']->warehouse_id),
             'inventory.locations.update' => route($name, $this->inventoryFixtures()['location']),
             'inventory.locations.deactivate' => route($name, $this->spareLocation()),
@@ -427,6 +461,13 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.departments.store', 'hr.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'hr.positions.store' => ['code' => 'MATRIX', 'title' => 'Matrix position', 'department_id' => Department::factory()->create()->id],
             'hr.positions.update' => ['title' => 'Matrix position', 'department_id' => Department::factory()->create()->id],
+            'hr.employment-classifications.store' => ['code' => 'MATRIX', 'name' => 'Matrix classification', 'is_active' => true],
+            'hr.employment-classifications.update' => ['name' => 'Matrix classification', 'is_active' => false],
+            'hr.payroll-groups.store' => ['code' => 'MATRIX', ...$this->payrollGroupPayload()],
+            'hr.payroll-groups.update' => $this->payrollGroupPayload(),
+            'hr.payroll-groups.periods.store', 'hr.payroll-groups.periods.update' => [
+                'cutoff_start' => '2027-01-01', 'cutoff_end' => '2027-01-15', 'pay_date' => '2027-01-20',
+            ],
             'inventory.items.store' => ['sku' => 'MATRIX-1', 'name' => 'Matrix item', 'type' => 'stockable', 'item_class' => 'raw_material', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'costing_method' => 'moving_average', 'status' => 'active'],
             'inventory.items.update' => ['sku' => 'MATRIX-2', 'name' => 'Renamed item'],
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],

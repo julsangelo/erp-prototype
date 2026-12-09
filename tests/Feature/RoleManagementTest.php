@@ -36,7 +36,11 @@ class RoleManagementTest extends TestCase
             ->where('roles.0.users_count', 1)
             ->has('permissionGroups', 6)
             ->where('permissionGroups.5.label', 'Human Resources')
-            ->where('permissionGroups.5.permissions', fn ($permissions): bool => collect($permissions)->pluck('key')->contains('hr.payroll.audit.view'))
+            ->where('permissionGroups.5.permissions', function ($permissions): bool {
+                $keys = collect($permissions)->pluck('key');
+
+                return $keys->contains('hr.payroll.audit.view') && $keys->contains('hr.payroll.settings.manage');
+            })
             ->where('permissionGroups.0.group', 'administration')
             ->where('permissionGroups.0.label', 'Administration')
             ->where('permissionGroups.3.label', 'Purchasing and accounting')
