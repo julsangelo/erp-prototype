@@ -9,6 +9,7 @@ use App\Accounting\ChartBootstrapper;
 use App\Accounting\ChartResolver;
 use App\Accounting\Enums\AccountStatus;
 use App\Accounting\Enums\MappingScope;
+use App\Accounting\LegacyReview;
 use App\Accounting\RoleDefinition;
 use App\Http\Controllers\Controller;
 use App\Inventory\Enums\RecordStatus;
@@ -81,8 +82,27 @@ class AccountMappingController extends Controller
                 'name' => $warehouse->name,
                 'account' => $account($byKey->get("inventory|warehouse|{$warehouse->id}")),
             ])->all() : [],
+            // Legacy values the chart could not take (LegacyReview), until mapped or dismissed.
+            'reviewItems' => array_map(fn (array $item): array => ['key' => $item['key'], 'role' => $item['role'], 'scope' => $item['scope'], 'message' => $item['message']], LegacyReview::open($companyId)),
             'can' => ['manage' => Gate::allows('accounting.accounts.manage')],
         ]);
+    }
+
+    /** Keep the current mapping for a legacy review item and take it off the list. */
+    public function dismissReview(Request $request): RedirectResponse
+    {
+        Gate::authorize('accounting.accounts.manage');
+        $data = $request->validate(['key' => ['required', 'string', 'max:200']]);
+        $companyId = $this->chart->companyId();
+
+        if (! LegacyReview::dismiss($companyId, (string) $data['key'])) {
+            $this->fail('review', 'That review item is already settled.');
+        }
+
+        ActivityLogger::record('accounting.mapping.review_dismissed', null, 'Kept the current mapping for a legacy account value.', ['key' => $data['key']]);
+        Inertia::flash('message', 'Review item dismissed. The current mapping stays.');
+
+        return to_route('accounting.mapping.index');
     }
 
     /** Saves the changed rows: each {role, scope_type, scope_id, gl_account_id (null unmaps)}. */

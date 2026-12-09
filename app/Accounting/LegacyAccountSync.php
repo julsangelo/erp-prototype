@@ -32,7 +32,7 @@ class LegacyAccountSync
                 continue;
             }
 
-            $this->apply($category->company_id, $role->key, MappingScope::ItemCategory, $category->id, $category->getAttribute($column));
+            $this->apply($category->company_id, $role->key, MappingScope::ItemCategory, $category->id, $category->getAttribute($column), 'Item category '.$category->name);
         }
     }
 
@@ -48,7 +48,7 @@ class LegacyAccountSync
             ->where('scope_id', $reason->id)
             ->delete();
 
-        $this->apply($reason->company_id, ChartBootstrapper::reasonRole($reason->affects->value), MappingScope::ReasonCode, $reason->id, $reason->gl_account);
+        $this->apply($reason->company_id, ChartBootstrapper::reasonRole($reason->affects->value), MappingScope::ReasonCode, $reason->id, $reason->gl_account, 'Reason code '.$reason->code);
     }
 
     /**
@@ -77,11 +77,11 @@ class LegacyAccountSync
                 continue;
             }
 
-            $this->apply($settings->company_id, $role->key, MappingScope::Company, 0, $after ?? $role->defaultCode);
+            $this->apply($settings->company_id, $role->key, MappingScope::Company, 0, $after ?? $role->defaultCode, $settings instanceof InventorySetting ? 'Inventory settings' : 'Purchasing settings');
         }
     }
 
-    private function apply(int $companyId, string $role, MappingScope $scope, int $scopeId, mixed $code): void
+    private function apply(int $companyId, string $role, MappingScope $scope, int $scopeId, mixed $code, string $source): void
     {
         $code = is_scalar($code) ? trim((string) $code) : '';
 
@@ -97,7 +97,16 @@ class LegacyAccountSync
 
         if ($account !== null) {
             $this->mapper->set($companyId, $role, $scope, $scopeId, $account, check: false, mirror: false);
+
+            return;
         }
+
+        // Not a chart code: the override is dropped (parents or the company default apply) and listed for review.
+        if ($scope !== MappingScope::Company) {
+            $this->mapper->set($companyId, $role, $scope, $scopeId, null, check: false, mirror: false);
+        }
+
+        LegacyReview::record($companyId, LegacyReview::INVALID_CODE, $scope, $scopeId, $role, $code, $source);
     }
 
     /** @return array<string, string> */

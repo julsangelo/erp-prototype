@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property bool $per_warehouse_accounts
  * @property string|null $chart_profile Profile the chart was last seeded from.
  * @property CarbonInterface|null $chart_seeded_at
+ * @property array<int, mixed>|null $legacy_review Open legacy review items (LegacyReview).
  * @property int|null $updated_by
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
@@ -49,6 +50,7 @@ class AccountingSetting extends Model
             'books_closed_until' => 'date',
             'per_warehouse_accounts' => 'boolean',
             'chart_seeded_at' => 'datetime',
+            'legacy_review' => 'array',
             'updated_by' => 'integer',
         ];
     }

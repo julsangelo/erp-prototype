@@ -8,15 +8,20 @@ use Illuminate\Contracts\Validation\ValidationRule;
 
 /**
  * A code picked from the chart of accounts for a role: it must be in the company's chart, not a header, not archived
- * and of a type the role accepts ("<role> needs a postable <type> account.").
+ * and of a type the role accepts ("<role> needs a postable <type> account."). $unchanged is the value already saved:
+ * resubmitting it unchanged is not validated again, so an edit of another field never trips over an old code.
  */
 final readonly class ChartAccountRule implements ValidationRule
 {
-    public function __construct(private string $role) {}
+    public function __construct(private string $role, private ?string $unchanged = null) {}
 
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         if ($value === null || $value === '') {
+            return;
+        }
+
+        if ($this->unchanged !== null && is_scalar($value) && trim((string) $value) === trim($this->unchanged)) {
             return;
         }
 

@@ -25,6 +25,9 @@ use Illuminate\Support\Facades\DB;
 class ChartBootstrapper
 {
     /** Roles that had a hard-coded code before the chart existed; existing companies keep that code. */
+    /** Labels of settingsJson() entries, in the same order. */
+    private const array SETTINGS_SOURCES = ['Inventory settings', 'Purchasing settings'];
+
     private const array LEGACY_ROLES = [
         'inventory', 'cogs', 'grni', 'adjustment', 'loss', 'wip', 'opening_balance', 'write_down', 'write_down_allowance',
         'dropship_clearing', 'accrued_landed_cost', 'ppv', 'material_usage', 'yield_scrap', 'labour_efficiency', 'overhead',
@@ -274,9 +277,9 @@ class ChartBootstrapper
                 continue;
             }
 
-            $account = $override !== null || $legacy
-                ? $this->ensureAccount($companyId, $code)
-                : GlAccount::query()->where('company_id', $companyId)->where('code', $code)->first();
+            // Every role gets its default account, created (active) when the profile chart lacks it, e.g. 2115
+            // drop-ship clearing on a Manufacturing company or 1160 WIP on a Retail one.
+            $account = $this->ensureAccount($companyId, $code);
 
             if ($account === null || $account->is_header) {
                 continue;
@@ -291,18 +294,19 @@ class ChartBootstrapper
 
     /**
      * Today's company override of a role from inventory_settings or purchasing_settings default_accounts (role key or
-     * an alias) or config variance_accounts: the first value that differs from today's default (when both JSONs
-     * differ, Inventory settings win). Null when every source repeats the default.
+     * an alias) or config variance_accounts: the first valid code that differs from today's default. Inventory
+     * settings win over Purchasing settings; a different Purchasing override (e.g. grni, ppv) and any non-digit code
+     * go to the legacy review list. Null when every source repeats the default.
      */
     public function legacyOverride(int $companyId, RoleDefinition $role): ?string
     {
         $keys = [$role->key, ...array_keys(array_filter(AccountRoles::ALIASES, fn (string $target): bool => $target === $role->key))];
         $candidates = [];
 
-        foreach ($this->settingsJson($companyId) as $json) {
+        foreach ($this->settingsJson($companyId) as $index => $json) {
             foreach ($keys as $key) {
                 if (isset($json[$key])) {
-                    $candidates[] = $json[$key];
+                    $candidates[] = [self::SETTINGS_SOURCES[$index] ?? 'Settings', $json[$key]];
                 }
             }
         }
@@ -310,16 +314,28 @@ class ChartBootstrapper
         $configured = config("inventory.variance_accounts.{$role->key}");
 
         if (is_string($configured) && $configured !== '') {
-            $candidates[] = $configured;
+            $candidates[] = ['config inventory.variance_accounts', $configured];
         }
 
-        foreach ($candidates as $code) {
-            if ($code !== $role->defaultCode) {
-                return $code;
+        $override = null;
+        $kept = '';
+
+        foreach ($candidates as [$source, $code]) {
+            if ($code === $role->defaultCode || $code === $override) {
+                continue;
+            }
+
+            if (preg_match(GlAccount::CODE_PATTERN, $code) !== 1) {
+                LegacyReview::record($companyId, LegacyReview::INVALID_CODE, MappingScope::Company, 0, $role->key, $code, $source);
+            } elseif ($override === null) {
+                $override = $code;
+                $kept = "{$code} from {$source}";
+            } else {
+                LegacyReview::record($companyId, LegacyReview::CONFLICT, MappingScope::Company, 0, $role->key, $code, $source, $kept);
             }
         }
 
-        return null;
+        return $override;
     }
 
     /** Category columns → item_category scope, for categories that have no mapping for the role yet. */
@@ -332,11 +348,15 @@ class ChartBootstrapper
                 continue;
             }
 
-            $rows = DB::table('item_categories')->where('company_id', $companyId)->whereNotNull($role->categoryColumn)->get(['id', $role->categoryColumn]);
+            $rows = DB::table('item_categories')->where('company_id', $companyId)->whereNotNull($role->categoryColumn)->get(['id', 'name', $role->categoryColumn]);
 
             foreach ($rows as $row) {
                 $code = trim((string) ($row->{$role->categoryColumn} ?? ''));
                 $account = $code === '' ? null : $this->ensureAccount($companyId, $code);
+
+                if ($code !== '' && $account === null) {
+                    LegacyReview::record($companyId, LegacyReview::INVALID_CODE, MappingScope::ItemCategory, (int) $row->id, $role->key, $code, 'Item category '.$row->name);
+                }
 
                 if ($account !== null && $this->mapIfMissing($companyId, $role->key, MappingScope::ItemCategory, (int) $row->id, $account)) {
                     $added++;
@@ -352,9 +372,13 @@ class ChartBootstrapper
     {
         $added = 0;
 
-        foreach (DB::table('reason_codes')->where('company_id', $companyId)->whereNotNull('gl_account')->get(['id', 'affects', 'gl_account']) as $row) {
+        foreach (DB::table('reason_codes')->where('company_id', $companyId)->whereNotNull('gl_account')->get(['id', 'code', 'affects', 'gl_account']) as $row) {
             $code = trim((string) $row->gl_account);
             $account = $code === '' ? null : $this->ensureAccount($companyId, $code);
+
+            if ($code !== '' && $account === null) {
+                LegacyReview::record($companyId, LegacyReview::INVALID_CODE, MappingScope::ReasonCode, (int) $row->id, self::reasonRole((string) $row->affects), $code, 'Reason code '.$row->code);
+            }
 
             if ($account !== null && $this->mapIfMissing($companyId, self::reasonRole((string) $row->affects), MappingScope::ReasonCode, (int) $row->id, $account)) {
                 $added++;

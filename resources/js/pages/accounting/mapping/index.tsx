@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import { cn } from '@/lib/utils';
-import { update } from '@/routes/accounting/mapping';
+import { dismissReview, update } from '@/routes/accounting/mapping';
 import { edit as accountingSettings } from '@/routes/accounting/settings';
 
 type Account = {
@@ -59,6 +59,8 @@ type WarehouseRow = {
     account: Account | null;
 };
 
+type ReviewItem = { key: string; role: string; scope: string; message: string };
+
 type Scope = 'company' | 'item_category' | 'reason_code' | 'warehouse';
 
 const NONE = 'none';
@@ -74,6 +76,7 @@ export default function AccountMapping({
     reasonCodes,
     perWarehouse,
     warehouses,
+    reviewItems,
     can,
 }: {
     roles: Role[];
@@ -83,6 +86,7 @@ export default function AccountMapping({
     reasonCodes: ReasonRow[];
     perWarehouse: boolean;
     warehouses: WarehouseRow[];
+    reviewItems: ReviewItem[];
     can: { manage: boolean };
 }) {
     const { props } = usePage();
@@ -118,6 +122,7 @@ export default function AccountMapping({
     const [values, setValues] = useState(initial);
     const [sent, setSent] = useState<string[]>([]);
     const [processing, setProcessing] = useState(false);
+    const [editingDefaults, setEditingDefaults] = useState(false);
     const typesOf = Object.fromEntries(
         roles.map((role) => [role.key, role.types]),
     );
@@ -160,7 +165,12 @@ export default function AccountMapping({
         );
     }
 
-    const picker = (key: string, role: string, noneLabel: string) => {
+    const picker = (
+        key: string,
+        role: string,
+        noneLabel: string,
+        editable = true,
+    ) => {
         const types = typesOf[role] ?? [];
         const value = values[key] ?? '';
         const options = accounts.filter((account) =>
@@ -168,7 +178,7 @@ export default function AccountMapping({
         );
         const error = errorFor(key);
 
-        if (!can.manage) {
+        if (!can.manage || !editable) {
             const account = accounts.find((row) => String(row.id) === value);
 
             return account ? (
@@ -265,9 +275,66 @@ export default function AccountMapping({
                 </ul>
             )}
 
+            {reviewItems.length > 0 && (
+                <section
+                    aria-labelledby="legacy-review"
+                    className="grid gap-2 rounded-md border border-amber-300 bg-amber-50 p-4 text-sm dark:border-amber-500/40 dark:bg-amber-500/10"
+                >
+                    <h2 id="legacy-review" className="font-semibold">
+                        Needs review · {reviewItems.length}{' '}
+                        {reviewItems.length === 1
+                            ? 'old account'
+                            : 'old accounts'}
+                    </h2>
+                    <p className="text-muted-foreground">
+                        These values from before the chart of accounts could not
+                        be used. Until they are mapped, postings use the parent
+                        category or the company default.
+                    </p>
+                    <ul className="grid gap-1.5">
+                        {reviewItems.map((item) => (
+                            <li
+                                key={item.key}
+                                className="flex flex-wrap items-start justify-between gap-2"
+                            >
+                                <span>{item.message}</span>
+                                {can.manage && (
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7"
+                                        onClick={() =>
+                                            router.post(
+                                                dismissReview(),
+                                                { key: item.key },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        Keep current mapping
+                                    </Button>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
+
             <Card
                 title="System roles · company defaults"
                 labelledBy="company-roles"
+                actions={
+                    can.manage && (
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            aria-pressed={editingDefaults}
+                            onClick={() => setEditingDefaults((on) => !on)}
+                        >
+                            {editingDefaults ? 'Done editing' : 'Edit defaults'}
+                        </Button>
+                    )
+                }
                 description="Each role accepts accounts of its type only. Merged roles: ppv (was in 3 places), accrued_landed_cost (was freight and accrued_import)."
             >
                 <div className="rounded-md border border-border">
@@ -303,6 +370,30 @@ export default function AccountMapping({
                                             keyOf(role.key, 'company', 0),
                                             role.key,
                                             'No account (posting blocked)',
+                                            editingDefaults ||
+                                                values[
+                                                    keyOf(
+                                                        role.key,
+                                                        'company',
+                                                        0,
+                                                    )
+                                                ] !==
+                                                    initial[
+                                                        keyOf(
+                                                            role.key,
+                                                            'company',
+                                                            0,
+                                                        )
+                                                    ] ||
+                                                Boolean(
+                                                    errorFor(
+                                                        keyOf(
+                                                            role.key,
+                                                            'company',
+                                                            0,
+                                                        ),
+                                                    ),
+                                                ),
                                         )}
                                     </TableCell>
                                     <TableCell className="text-xs">

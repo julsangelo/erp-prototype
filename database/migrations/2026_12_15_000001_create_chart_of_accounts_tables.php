@@ -53,6 +53,8 @@ return new class extends Migration
             $table->boolean('per_warehouse_accounts')->default(false);
             $table->string('chart_profile', 20)->nullable();
             $table->timestamp('chart_seeded_at')->nullable();
+            // Legacy account values the chart could not take (non-digit codes, conflicting overrides): see LegacyReview.
+            $table->json('legacy_review')->nullable();
             $table->foreignId('updated_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
         });

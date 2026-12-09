@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Accounting\ChartBootstrapper;
 use App\Accounting\Enums\LedgerMode;
+use App\Accounting\LegacyReview;
 use App\Models\Company;
 use Illuminate\Console\Command;
 
@@ -22,6 +23,10 @@ class MigrateAccountCodes extends Command
         foreach (Company::query()->orderBy('id')->get() as $company) {
             $stats = $bootstrapper->migrateCompany($company, LedgerMode::ExternalCsv);
             $this->info("{$company->name}: {$stats['accounts_added']} profile accounts added, {$stats['imported']} codes imported, {$stats['mappings_added']} mappings added, {$stats['lines_linked']} journal account ids filled.");
+
+            foreach (LegacyReview::open($company->id) as $item) {
+                $this->warn('Needs review: '.$item['message']);
+            }
         }
 
         return self::SUCCESS;

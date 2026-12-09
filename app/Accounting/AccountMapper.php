@@ -58,6 +58,8 @@ class AccountMapper
         if ($mirror) {
             $this->mirror($definition, $scope, $scopeId, $account?->code);
         }
+
+        LegacyReview::settle($companyId, $definition->key, $scope, $scopeId);
     }
 
     private function mirror(RoleDefinition $role, MappingScope $scope, int $scopeId, ?string $code): void

@@ -19,6 +19,7 @@ Route::post('accounting/chart-of-accounts/{account}/archive', [ChartOfAccountsCo
 
 Route::get('accounting/account-mapping', [AccountMappingController::class, 'index'])->name('accounting.mapping.index');
 Route::put('accounting/account-mapping', [AccountMappingController::class, 'update'])->name('accounting.mapping.update');
+Route::post('accounting/account-mapping/review/dismiss', [AccountMappingController::class, 'dismissReview'])->name('accounting.mapping.dismiss-review');
 
 Route::get('settings/accounting', [AccountingSettingsController::class, 'edit'])->name('accounting.settings.edit');
 Route::put('settings/accounting', [AccountingSettingsController::class, 'update'])->name('accounting.settings.update');
