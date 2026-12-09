@@ -56,6 +56,8 @@ class HrOrganizationTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('records.total', 0));
     }
 
+    // Since Departments 1–2 (#17), Purchasing no longer edits department records: HR does, and Purchasing
+    // keeps only the routing fields (head, deputy, cost centre, members) under settings.departments.manage.
     public function test_hr_and_purchasing_maintain_the_same_departments_with_independent_permissions(): void
     {
         $this->withoutVite();

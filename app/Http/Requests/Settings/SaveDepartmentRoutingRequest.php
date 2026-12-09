@@ -75,6 +75,8 @@ class SaveDepartmentRoutingRequest extends FormRequest
                 }
 
                 $leaders = $this->leadersElsewhere($department);
+                // Someone who already leads this department (e.g. after HR reactivated another department they lead) keeps their place here.
+                $leadsHere = array_filter([$department->head_user_id, $department->deputy_user_id]);
 
                 foreach (['head_user_id', 'deputy_user_id'] as $field) {
                     if ($validator->errors()->has($field)) {
@@ -92,14 +94,14 @@ class SaveDepartmentRoutingRequest extends FormRequest
                         $validator->errors()->add($field, "{$user->name} is not an active user. Pick someone else.");
                     } elseif (! ApproverDirectory::canHeadDepartment($user)) {
                         $validator->errors()->add($field, "{$user->name} cannot approve purchase requests or orders. Pick someone with an approve permission.");
-                    } elseif (isset($leaders[$user->id])) {
+                    } elseif (isset($leaders[$user->id]) && ! in_array($user->id, $leadsHere, true)) {
                         [$role, $code] = $leaders[$user->id];
                         $validator->errors()->add($field, "{$user->name} already {$role} {$code}.");
                     }
                 }
 
                 foreach ($this->userIds() ?? [] as $userId) {
-                    if (isset($leaders[$userId]) && ! $validator->errors()->has('user_ids')) {
+                    if (isset($leaders[$userId]) && ! in_array($userId, $leadsHere, true) && ! $validator->errors()->has('user_ids')) {
                         [$role, $code] = $leaders[$userId];
                         $name = User::query()->whereKey($userId)->value('name');
                         $validator->errors()->add('user_ids', "{$name} {$role} {$code}, so they stay in {$code}. Change {$code}'s head or deputy first.");

@@ -205,6 +205,26 @@ class DepartmentSettingsTest extends TestCase
         $this->put(route('settings.departments.update', $warehouse), ['head_user_id' => $old->id])->assertSessionHasNoErrors();
     }
 
+    public function test_reactivating_a_department_does_not_lock_its_leaders_out_of_routing(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $reyes = User::factory()->withRole('department_head')->create(['name' => 'M. Reyes']);
+        $old = Department::factory()->archived()->create(['code' => 'OLD', 'head_user_id' => $reyes->id]);
+        $warehouse = Department::factory()->create(['code' => 'WH']);
+        $this->put(route('settings.departments.update', $warehouse), ['head_user_id' => $reyes->id])->assertSessionHasNoErrors();
+
+        // HR reactivates OLD: M. Reyes now heads two active departments.
+        $this->patch(route('hr.departments.update', $old), ['code' => 'OLD', 'name' => $old->name, 'status' => 'active'])
+            ->assertSessionHasNoErrors();
+
+        // Each department's routing can still be saved while keeping M. Reyes.
+        $this->put(route('settings.departments.update', $warehouse), ['head_user_id' => $reyes->id, 'cost_centre_code' => 'CC-9', 'user_ids' => [$reyes->id]])
+            ->assertSessionHasNoErrors();
+        $this->put(route('settings.departments.update', $old), ['head_user_id' => $reyes->id, 'cost_centre_code' => 'CC-8'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(['CC-9', 'CC-8'], [$warehouse->fresh()?->cost_centre_code, $old->fresh()?->cost_centre_code]);
+    }
+
     public function test_the_head_and_deputy_always_belong_to_their_department(): void
     {
         $this->actingAs(User::factory()->admin()->create());
