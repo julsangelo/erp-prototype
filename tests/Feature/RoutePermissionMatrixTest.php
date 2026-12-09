@@ -14,6 +14,7 @@ use App\Manufacturing\BomService;
 use App\Manufacturing\ProductionOrderService;
 use App\Models\Bom;
 use App\Models\Company;
+use App\Models\Department;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
@@ -33,6 +34,7 @@ use App\Models\Uom;
 use App\Models\UomCategory;
 use App\Models\User;
 use App\Models\WorkCenter;
+use App\Models\Worksite;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Route as LaravelRoute;
@@ -124,8 +126,17 @@ class RoutePermissionMatrixTest extends TestCase
             'accounting.journals.post-to-gl' => ['post', 'accounting.journals.post'],
             'accounting.journals.export-csv' => ['post', 'accounting.journals.post'],
             'accounting.journals.batches.download' => ['get', 'accounting.journals.post'],
-            'activity.index' => ['get', 'inventory.audit.view'],
-            'activity.export' => ['get', 'inventory.audit.view'],
+            'hr.setup' => ['get', 'hr.overview.view'],
+            'hr.worksites.index' => ['get', 'hr.organization.view'],
+            'hr.departments.index' => ['get', 'hr.organization.view'],
+            'hr.worksites.store' => ['post', 'hr.organization.manage'],
+            'hr.worksites.update' => ['patch', 'hr.organization.manage'],
+            'hr.worksites.deactivate' => ['patch', 'hr.organization.manage'],
+            'hr.departments.store' => ['post', 'hr.organization.manage'],
+            'hr.departments.update' => ['patch', 'hr.organization.manage'],
+            'hr.departments.deactivate' => ['patch', 'hr.organization.manage'],
+            'activity.index' => ['get', ['inventory.audit.view', 'hr.audit.view', 'payroll.audit.view']],
+            'activity.export' => ['get', ['inventory.audit.view', 'hr.audit.view', 'payroll.audit.view']],
             'inventory.warehouses.index' => ['get', 'inventory.settings.manage'],
             'inventory.warehouses.store' => ['post', 'inventory.settings.manage'],
             'inventory.warehouses.update' => ['put', 'inventory.settings.manage'],
@@ -371,6 +382,8 @@ class RoutePermissionMatrixTest extends TestCase
         }
 
         $setup = match ($name) {
+            'hr.worksites.update', 'hr.worksites.deactivate' => route($name, Worksite::factory()->create()),
+            'hr.departments.update', 'hr.departments.deactivate' => route($name, Department::factory()->create()),
             'inventory.warehouses.update' => route($name, $this->inventoryFixtures()['location']->warehouse_id),
             'inventory.locations.update' => route($name, $this->inventoryFixtures()['location']),
             'inventory.locations.deactivate' => route($name, $this->spareLocation()),
@@ -408,11 +421,15 @@ class RoutePermissionMatrixTest extends TestCase
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
             'settings.departments.store', 'settings.departments.update' => DepartmentRouteFixtures::payload($name),
+            'hr.worksites.store', 'hr.worksites.update' => ['code' => 'MATRIX', 'name' => 'Matrix worksites', 'address' => '10 Main Street', 'timezone' => 'Asia/Manila'],
+            'hr.departments.store', 'hr.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'inventory.items.store' => ['sku' => 'MATRIX-1', 'name' => 'Matrix item', 'type' => 'stockable', 'item_class' => 'raw_material', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'costing_method' => 'moving_average', 'status' => 'active'],
             'inventory.items.update' => ['sku' => 'MATRIX-2', 'name' => 'Renamed item'],
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],
             'inventory.documents.update' => $this->documentPayload(),
             'inventory.documents.approve', 'inventory.documents.post', 'inventory.documents.reverse', 'inventory.documents.receive' => ['idempotency_key' => 'matrix-key'],
+            'hr.worksites.store', 'hr.worksites.update' => ['code' => 'MATRIX', 'name' => 'Matrix worksites', 'address' => '10 Main Street', 'timezone' => 'Asia/Manila'],
+            'hr.departments.store', 'hr.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'inventory.items.store' => ['sku' => 'MATRIX-1', 'name' => 'Matrix item', 'type' => 'stockable', 'item_class' => 'raw_material', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'costing_method' => 'moving_average', 'status' => 'active'],
             'inventory.items.update' => ['sku' => 'MATRIX-2', 'name' => 'Renamed item'],
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],

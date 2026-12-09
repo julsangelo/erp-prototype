@@ -50,6 +50,14 @@ Route::middleware('auth')->group(function (): void {
             return to_route('inventory.settings.edit');
         }
 
+        if (Gate::allows('hr.overview.view')) {
+            return to_route('hr.setup');
+        }
+
+        if (Gate::any(['hr.audit.view', 'payroll.audit.view'])) {
+            return to_route('activity.index');
+        }
+
         return Inertia::render('welcome');
     })->name('home');
     Route::post('users/{user}/password-setup', [UserController::class, 'resendSetupLink'])->name('users.resend-setup');
@@ -201,6 +209,7 @@ Route::middleware('auth')->group(function (): void {
     });
 
     require __DIR__.'/purchasing.php';
+    require __DIR__.'/hr.php';
 });
 
 Route::get('login', fn (): RedirectResponse => to_route('login'));
