@@ -15,7 +15,6 @@ use App\Models\ApprovalStep;
 use App\Models\BlanketAgreement;
 use App\Models\Company;
 use App\Models\DebitMemo;
-use App\Models\Department;
 use App\Models\DropshipConfirmation;
 use App\Models\InventorySetting;
 use App\Models\Item;
@@ -69,8 +68,6 @@ final class PurchasingRouteFixtures
             'purchasing.settings.edit' => ['get', 'purchasing.settings.manage'],
             'purchasing.settings.update' => ['put', 'purchasing.settings.manage'],
             'purchasing.approval-rules.update' => ['put', 'purchasing.settings.manage'],
-            'purchasing.departments.store' => ['post', 'purchasing.settings.manage'],
-            'purchasing.departments.update' => ['put', 'purchasing.settings.manage'],
             'purchasing.suppliers.index' => ['get', 'purchasing.orders.view'],
             'purchasing.suppliers.show' => ['get', 'purchasing.orders.view'],
             'purchasing.suppliers.create' => ['get', 'purchasing.suppliers.manage'],
@@ -182,7 +179,6 @@ final class PurchasingRouteFixtures
     public static function url(string $name): string
     {
         return match ($name) {
-            'purchasing.departments.update' => route($name, Department::factory()->create()),
             'purchasing.suppliers.show', 'purchasing.suppliers.edit', 'purchasing.suppliers.update', 'purchasing.suppliers.archive' => route($name, Supplier::factory()->create()),
             'purchasing.suppliers.prices.store' => route($name, Supplier::factory()->create()),
             'purchasing.supplier-prices.update', 'purchasing.supplier-prices.archive' => route($name, self::price()),
@@ -249,8 +245,6 @@ final class PurchasingRouteFixtures
                 'document_type' => 'purchase_order',
                 'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, 'approver_role_ids' => [Role::forKey('finance')->id]]],
             ],
-            'purchasing.departments.store' => ['code' => 'MATRIX', 'name' => 'Matrix department'],
-            'purchasing.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'purchasing.suppliers.store', 'purchasing.suppliers.update' => $supplier,
             'purchasing.approvals.reject' => ['comment' => 'Not in the budget.'],
             'purchasing.orders.store', 'purchasing.orders.update' => self::orderPayload(Supplier::factory()->create()->id),

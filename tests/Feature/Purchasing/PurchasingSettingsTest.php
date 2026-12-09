@@ -214,7 +214,6 @@ class PurchasingSettingsTest extends TestCase
 
             $this->actingAs($user)->get(route('purchasing.settings.edit'))->assertForbidden();
             $this->actingAs($user)->put(route('purchasing.settings.update'), $this->validInput())->assertForbidden();
-            $this->actingAs($user)->post(route('purchasing.departments.store'), ['code' => 'X', 'name' => 'X'])->assertForbidden();
         }
 
         $this->assertDatabaseCount('departments', 0);
@@ -334,31 +333,31 @@ class PurchasingSettingsTest extends TestCase
         $this->assertSame(5, ApprovalRule::query()->where('document_type', ApprovalDocumentType::PurchaseOrder)->where('status', 'active')->count());
     }
 
-    public function test_departments_can_be_added_edited_and_archived(): void
+    public function test_the_shared_department_directory_preserves_purchasing_department_ids(): void
     {
         $admin = User::factory()->admin()->create();
 
         $this->actingAs($admin)
-            ->post(route('purchasing.departments.store'), ['code' => ' prod ', 'name' => 'Production'])
+            ->post(route('hr.departments.store'), ['code' => ' prod ', 'name' => 'Production'])
             ->assertSessionHasNoErrors()
-            ->assertRedirectToRoute('purchasing.settings.edit');
+            ->assertRedirectToRoute('hr.departments.index');
 
         $department = Department::query()->sole();
         $this->assertSame('PROD', $department->code);
         $this->assertSame(Company::current()->id, $department->company_id);
         $this->assertSame($admin->id, $department->created_by);
 
-        $this->post(route('purchasing.departments.store'), ['code' => 'PROD', 'name' => 'Again'])
+        $this->post(route('hr.departments.store'), ['code' => 'PROD', 'name' => 'Again'])
             ->assertSessionHasErrors(['code' => 'Another department already uses this code.']);
-        $this->post(route('purchasing.departments.store'), ['code' => 'A B', 'name' => ''])
+        $this->post(route('hr.departments.store'), ['code' => 'A B', 'name' => ''])
             ->assertSessionHasErrors(['code' => 'Use letters, numbers and dashes only.', 'name' => 'Enter the department name.']);
 
-        $this->put(route('purchasing.departments.update', $department), ['code' => 'PROD', 'name' => 'Production floor', 'status' => 'archived'])
+        $this->patch(route('hr.departments.update', $department), ['code' => 'PROD', 'name' => 'Production floor', 'status' => 'archived'])
             ->assertSessionHasNoErrors();
         $this->assertSame('Production floor', $department->fresh()?->name);
         $this->assertSame('archived', $department->fresh()?->status->value);
 
-        $this->assertSame(['department.created', 'department.updated'], ActivityLog::query()->orderBy('id')->pluck('event')->all());
+        $this->assertSame(['hr.department.created', 'hr.department.updated'], ActivityLog::query()->orderBy('id')->pluck('event')->all());
     }
 
     /** @return array<string, mixed> */

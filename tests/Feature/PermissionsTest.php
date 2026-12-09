@@ -106,10 +106,10 @@ class PermissionsTest extends TestCase
 
     public function test_catalogue_roles_get_the_documented_permissions(): void
     {
-        $this->assertSame(['hr.audit.view', 'hr.organization.manage', 'hr.organization.view', 'hr.overview.view', 'hr.settings.manage'], User::factory()->withRole('hr_officer')->create()->permissionKeys());
-        $this->assertSame(['payroll.audit.view'], User::factory()->withRole('payroll_officer')->create()->permissionKeys());
+        $this->assertSame(['hr.audit.view', 'hr.departments.manage', 'hr.departments.view', 'hr.overview.view', 'hr.positions.manage', 'hr.positions.view', 'hr.settings.manage', 'hr.worksites.manage', 'hr.worksites.view'], User::factory()->withRole('hr_officer')->create()->permissionKeys());
+        $this->assertSame(['hr.payroll.audit.view'], User::factory()->withRole('payroll_officer')->create()->permissionKeys());
         $this->assertSame([], User::factory()->withRole('employee')->create()->permissionKeys());
-        $this->assertTrue(User::factory()->withRole('finance')->create()->can('payroll.audit.view'));
+        $this->assertTrue(User::factory()->withRole('finance')->create()->can('hr.payroll.audit.view'));
 
         $this->assertSame(
             ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],

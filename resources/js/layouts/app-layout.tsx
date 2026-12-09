@@ -11,14 +11,23 @@ import {
 import { navGroups, navIconPaths, navItems } from '@/lib/navigation';
 import type { NavGroup, NavItem } from '@/lib/navigation';
 import { useCan, useFeature } from '@/lib/permissions';
+import { index as positionsIndex } from '@/routes/hr/positions';
 
 export type Breadcrumb = { label: string; href?: string };
 
 function isActive(item: NavItem, currentUrl: string) {
-    const current = currentUrl.split('?')[0];
-    const target = new URL(item.href(), 'http://localhost').pathname;
+    const current = new URL(currentUrl, 'http://localhost');
+    const target = new URL(item.href(), 'http://localhost');
+    const matchesPath =
+        current.pathname === target.pathname ||
+        current.pathname.startsWith(target.pathname + '/');
 
-    return current === target || current.startsWith(target + '/');
+    return (
+        matchesPath &&
+        [...target.searchParams].every(
+            ([key, value]) => current.searchParams.get(key) === value,
+        )
+    );
 }
 
 function NavIcon({ icon }: { icon: NavItem['icon'] }) {
@@ -190,7 +199,11 @@ export default function AppLayout({
     actions?: ReactNode;
     children: ReactNode;
 }) {
-    const { flash } = usePage();
+    const {
+        flash,
+        props: { errors },
+    } = usePage();
+    const canViewPositions = useCan()('hr.positions.view');
 
     return (
         <div className="min-h-dvh bg-background text-foreground md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
@@ -253,6 +266,14 @@ export default function AppLayout({
                         >
                             {flash.message}
                         </p>
+                    )}
+                    {errors.job_position_id && canViewPositions && (
+                        <Link
+                            href={positionsIndex()}
+                            className="justify-self-start text-sm underline underline-offset-4"
+                        >
+                            View job positions
+                        </Link>
                     )}
                     {children}
                 </main>

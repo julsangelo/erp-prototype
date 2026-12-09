@@ -18,7 +18,7 @@ class HrOrganizationTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_hr_maintains_worksites_and_setup_reflects_active_current_company_records(): void
+    public function test_hr_maintains_worksites_in_its_own_current_company_directory(): void
     {
         $this->withoutVite();
         $creator = User::factory()->withRole('hr_officer')->create();
@@ -43,34 +43,30 @@ class HrOrganizationTest extends TestCase
             'id' => $worksite->id, 'name' => 'Main plant', 'address' => 'Second Street',
             'timezone' => 'Asia/Taipei', 'created_by' => $creator->id, 'updated_by' => $editor->id,
         ]);
-        $this->get(route('hr.setup'))->assertInertia(fn (AssertableInertia $page) => $page->where('activeWorksites', 1));
 
         $this->patch(route('hr.worksites.deactivate', $worksite))->assertRedirectToRoute('hr.worksites.index');
         $this->assertFalse($worksite->refresh()->is_active);
-        $this->get(route('hr.setup'))->assertInertia(fn (AssertableInertia $page) => $page->where('activeWorksites', 0));
         $this->get(route('hr.worksites.index', ['search' => 'HQ', 'status' => 'inactive']))
-            ->assertInertia(fn (AssertableInertia $page) => $page->component('hr/organization')
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('hr/worksites')
                 ->where('records.total', 1)->where('records.data.0.id', $worksite->id)
                 ->where('records.data.0.status', 'inactive')->missing('records.data.0.created_by'));
         $this->get(route('hr.worksites.index', ['status' => 'active']))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('records.total', 0));
     }
 
-    public function test_hr_and_purchasing_maintain_the_same_departments_with_independent_permissions(): void
+    public function test_department_management_preserves_shared_purchasing_records(): void
     {
         $this->withoutVite();
         $admin = User::factory()->admin()->create();
         $officer = User::factory()->withRole('hr_officer')->create();
 
-        $this->actingAs($admin)->post(route('purchasing.departments.store'), ['code' => 'OPS', 'name' => 'Operations'])
-            ->assertSessionHasNoErrors()->assertRedirectToRoute('purchasing.settings.edit');
+        $this->actingAs($admin)->post(route('hr.departments.store'), ['code' => 'OPS', 'name' => 'Operations'])
+            ->assertSessionHasNoErrors()->assertRedirectToRoute('hr.departments.index');
         $department = Department::query()->where('code', 'OPS')->sole();
 
         $this->actingAs($officer)->get(route('hr.departments.index'))
-            ->assertInertia(fn (AssertableInertia $page) => $page->where('records.data.0.id', $department->id));
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('hr/departments')->where('records.data.0.id', $department->id));
         $this->get(route('purchasing.settings.edit'))->assertForbidden();
-        $this->post(route('purchasing.departments.store'), ['code' => 'FORBIDDEN', 'name' => 'Forbidden'])->assertForbidden();
-        $this->put(route('purchasing.departments.update', $department), ['code' => 'OPS', 'name' => 'Forbidden', 'status' => 'active'])->assertForbidden();
 
         $this->post(route('hr.departments.store'), ['code' => ' FIN ', 'name' => 'Finance'])
             ->assertSessionHasNoErrors()->assertRedirectToRoute('hr.departments.index');
@@ -84,12 +80,11 @@ class HrOrganizationTest extends TestCase
 
         $this->patch(route('hr.departments.deactivate', $department))->assertRedirectToRoute('hr.departments.index');
         $this->assertSame(RecordStatus::Archived, $department->refresh()->status);
-        $this->get(route('hr.setup'))->assertInertia(fn (AssertableInertia $page) => $page->where('activeDepartments', 1));
         $this->actingAs($admin)->get(route('purchasing.settings.edit'))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('departments.1', $department->toOption()));
     }
 
-    public function test_hr_setup_mutations_validate_codes_fields_and_company_scope(): void
+    public function test_hr_directory_mutations_validate_codes_fields_and_company_scope(): void
     {
         $this->withoutVite();
         $this->actingAs(User::factory()->withRole('hr_officer')->create());

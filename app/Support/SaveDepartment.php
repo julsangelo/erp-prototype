@@ -13,12 +13,12 @@ use Illuminate\Validation\ValidationException;
 class SaveDepartment
 {
     /** @param array{code?: string, name?: string, status?: RecordStatus} $attributes */
-    public function save(?Department $department, array $attributes, ?User $actor, bool $fromHr = false): void
+    public function save(?Department $department, array $attributes, ?User $actor): void
     {
         $company = Company::current();
 
         try {
-            DB::transaction(function () use ($department, $attributes, $actor, $fromHr, $company): void {
+            DB::transaction(function () use ($department, $attributes, $actor, $company): void {
                 $record = $department === null
                     ? new Department
                     : Department::query()->where('company_id', $company->id)->whereKey($department->id)->lockForUpdate()->firstOrFail();
@@ -34,9 +34,9 @@ class SaveDepartment
 
                 $after = $record->toOption();
                 if ($before !== $after) {
-                    $event = $before === null ? 'department.created' : 'department.updated';
+                    $event = $before === null ? 'hr.department.created' : 'hr.department.updated';
                     $description = $before === null ? 'Created' : 'Updated';
-                    ActivityLogger::record($fromHr ? 'hr.'.$event : $event, $record, "{$description} department {$record->code}.",
+                    ActivityLogger::record($event, $record, "{$description} department {$record->code}.",
                         $before === null ? ['after' => $after] : ['before' => $before, 'after' => $after]);
                 }
             }, attempts: 3);

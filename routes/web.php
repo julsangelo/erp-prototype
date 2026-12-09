@@ -51,11 +51,15 @@ Route::middleware('auth')->group(function (): void {
         }
 
         if (Gate::allows('hr.overview.view')) {
-            return to_route('hr.setup');
+            return to_route('hr.overview');
         }
 
-        if (Gate::any(['hr.audit.view', 'payroll.audit.view'])) {
-            return to_route('activity.index');
+        if (Gate::allows('hr.audit.view')) {
+            return to_route('activity.index', ['module' => 'hr']);
+        }
+
+        if (Gate::allows('hr.payroll.audit.view')) {
+            return to_route('activity.index', ['module' => 'payroll']);
         }
 
         return Inertia::render('welcome');

@@ -4,6 +4,12 @@ namespace App\Auth;
 
 class PermissionCatalogue
 {
+    public const string RETIRED_GROUP = 'retired';
+
+    public const array LEGACY_HR_GRANTS = [
+        'payroll.audit.view' => ['hr.payroll.audit.view'],
+    ];
+
     /**
      * Permission group key => display label, in display order.
      *
@@ -16,7 +22,6 @@ class PermissionCatalogue
         'purchasing_accounting' => 'Purchasing and accounting',
         'purchasing' => 'Purchasing',
         'hr' => 'Human Resources',
-        'payroll' => 'Payroll',
     ];
 
     /**
@@ -57,14 +62,18 @@ class PermissionCatalogue
         'purchasing.prices.view' => ['View purchase prices', 'purchasing', 'See supplier prices and PO amounts', true, ['admin', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant']],
         'purchasing.match.override' => ['Override matching', 'purchasing', 'Accept invoice differences over tolerance', true, ['admin', 'finance']],
         'purchasing.returns.manage' => ['Manage returns to vendor', 'purchasing', 'Create and approve returns to vendor', true, ['admin', 'buyer', 'inventory_manager']],
-        'purchasing.settings.manage' => ['Manage purchasing settings', 'purchasing', 'Change purchasing features, approvals and departments', true, ['admin']],
+        'purchasing.settings.manage' => ['Manage purchasing settings', 'purchasing', 'Change purchasing features and approval rules', true, ['admin']],
         'purchasing.requests.view' => ['View purchase requests', 'purchasing', 'See purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant', 'viewer']],
         'hr.settings.manage' => ['Manage HR settings', 'hr', 'Configure HR organization and employment policies', true, ['admin', 'hr_officer']],
         'hr.overview.view' => ['View HR overview', 'hr', 'See authorized HR setup and workforce summaries', true, ['admin', 'hr_officer']],
-        'hr.organization.view' => ['View HR organization', 'hr', 'See worksites and shared departments', true, ['admin', 'hr_officer']],
-        'hr.organization.manage' => ['Manage HR organization', 'hr', 'Create and maintain worksites and departments', true, ['admin', 'hr_officer']],
         'hr.audit.view' => ['View HR activity', 'hr', 'Read masked HR activity events', true, ['admin', 'hr_officer']],
-        'payroll.audit.view' => ['View payroll activity', 'payroll', 'Read masked payroll activity events', true, ['admin', 'payroll_officer', 'finance']],
+        'hr.positions.view' => ['View job positions', 'hr', 'See job titles and assigned departments', true, ['admin', 'hr_officer']],
+        'hr.positions.manage' => ['Manage job positions', 'hr', 'Create and maintain departmental positions', true, ['admin', 'hr_officer']],
+        'hr.worksites.view' => ['View worksites', 'hr', 'See employee workplace records', true, ['admin', 'hr_officer']],
+        'hr.worksites.manage' => ['Manage worksites', 'hr', 'Maintain employee workplace records', true, ['admin', 'hr_officer']],
+        'hr.departments.view' => ['View departments', 'hr', 'See shared company departments', true, ['admin', 'hr_officer']],
+        'hr.departments.manage' => ['Manage departments', 'hr', 'Maintain shared company departments', true, ['admin', 'hr_officer']],
+        'hr.payroll.audit.view' => ['View payroll activity', 'hr', 'Read masked payroll activity events', true, ['admin', 'payroll_officer', 'finance']],
     ];
 
     /**
