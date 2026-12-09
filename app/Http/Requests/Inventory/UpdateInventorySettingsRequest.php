@@ -5,6 +5,7 @@ namespace App\Http\Requests\Inventory;
 use App\Inventory\Enums\BusinessProfile;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\Feature;
+use App\Inventory\Enums\RecostMode;
 use App\Inventory\FeatureLocks;
 use App\Models\InventorySetting;
 use Closure;
@@ -37,6 +38,8 @@ class UpdateInventorySettingsRequest extends FormRequest
             'stock_frozen_until' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'over_receipt_tolerance_pct' => ['required', 'numeric', 'decimal:0,2', 'min:0', 'max:100'],
             'retention_years' => ['required', 'integer', Rule::in(InventorySetting::RETENTION_OPTIONS)],
+            'recost_mode' => ['sometimes', 'required', Rule::enum(RecostMode::class)],
+            'recost_horizon_days' => ['sometimes', 'required', 'integer', 'min:1', 'max:'.InventorySetting::RECOST_HORIZON_MAX],
         ];
     }
 
@@ -86,6 +89,12 @@ class UpdateInventorySettingsRequest extends FormRequest
             'retention_years.required' => 'Select a retention period.',
             'retention_years.integer' => 'Select a valid retention period.',
             'retention_years.in' => 'Select a valid retention period.',
+            'recost_mode.required' => 'Select what happens after back-dated postings.',
+            'recost_mode.enum' => 'Select Off or Queue for review.',
+            'recost_horizon_days.required' => 'Enter the recost horizon in days.',
+            'recost_horizon_days.integer' => 'Enter the recost horizon as whole days.',
+            'recost_horizon_days.min' => 'The recost horizon must be between 1 and '.InventorySetting::RECOST_HORIZON_MAX.' days.',
+            'recost_horizon_days.max' => 'The recost horizon must be between 1 and '.InventorySetting::RECOST_HORIZON_MAX.' days.',
         ];
     }
 

@@ -36,6 +36,7 @@ class PermissionCatalogue
         'inventory.settings.manage' => ['Manage inventory settings', 'inventory', 'Change features and setup', false, ['admin']],
         'inventory.qc.release' => ['Release quality holds', 'inventory', 'Release or reject quality holds', true, ['admin', 'inventory_manager']],
         'inventory.audit.view' => ['View the activity log', 'inventory', 'Read the activity log', true, ['admin', 'inventory_manager', 'accountant']],
+        'inventory.recost.run' => ['Run recost jobs', 'inventory', 'Build and refresh recost previews, discard a job', true, ['admin', 'accountant', 'inventory_manager']],
         'manufacturing.view' => ['View manufacturing', 'manufacturing', 'See bills of materials and production orders', false, ['admin', 'inventory_manager', 'production_planner', 'accountant', 'viewer']],
         'manufacturing.bom.manage' => ['Manage BOMs', 'manufacturing', 'Create and activate BOMs', false, ['admin', 'production_planner']],
         'manufacturing.orders.manage' => ['Manage production orders', 'manufacturing', 'Create and release orders', false, ['admin', 'production_planner']],
