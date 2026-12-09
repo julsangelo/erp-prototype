@@ -32,8 +32,7 @@ class OrganizationController extends Controller
             $query->where('is_active', $filters['status'] === 'active');
         }
 
-        return Inertia::render('hr/organization', [
-            'section' => 'worksites',
+        return Inertia::render('hr/worksites', [
             'filters' => $filters,
             'records' => $query->orderBy('code')->paginate(20)->withQueryString()->through(fn (Worksite $worksite): array => [
                 'id' => $worksite->id,
@@ -55,8 +54,7 @@ class OrganizationController extends Controller
             $query->where('status', $filters['status'] === 'active' ? RecordStatus::Active : RecordStatus::Archived);
         }
 
-        return Inertia::render('hr/organization', [
-            'section' => 'departments',
+        return Inertia::render('hr/departments', [
             'filters' => $filters,
             'records' => $query->orderBy('code')->paginate(20)->withQueryString()->through(fn (Department $department): array => $department->toOption()),
         ]);
@@ -83,7 +81,7 @@ class OrganizationController extends Controller
             'code' => $request->string('code')->value(),
             'name' => $request->string('name')->trim()->value(),
             'status' => RecordStatus::Active,
-        ], $this->actor($request), fromHr: true);
+        ], $this->actor($request));
         Inertia::flash('message', 'Department added.');
 
         return to_route('hr.departments.index');
@@ -98,7 +96,7 @@ class OrganizationController extends Controller
         if ($request->has('status')) {
             $attributes['status'] = RecordStatus::from($request->string('status')->value());
         }
-        $save->save($department, $attributes, $this->actor($request), fromHr: true);
+        $save->save($department, $attributes, $this->actor($request));
         Inertia::flash('message', 'Department saved.');
 
         return to_route('hr.departments.index');
@@ -106,7 +104,7 @@ class OrganizationController extends Controller
 
     public function deactivateDepartment(Request $request, Department $department, SaveDepartment $save): RedirectResponse
     {
-        $save->save($department, ['status' => RecordStatus::Archived], $this->actor($request), fromHr: true);
+        $save->save($department, ['status' => RecordStatus::Archived], $this->actor($request));
         Inertia::flash('message', 'Department deactivated.');
 
         return to_route('hr.departments.index');

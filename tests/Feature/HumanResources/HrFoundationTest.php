@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\ActivityLogger;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -17,23 +18,21 @@ class HrFoundationTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
-    public function test_hr_home_shows_current_company_defaults_and_active_departments(): void
+    public function test_hr_home_uses_the_authorized_overview_and_removes_setup(): void
     {
         $this->withoutVite();
         $company = Company::current();
-        $other = Company::create(['name' => 'Other company']);
-        Department::factory()->create(['company_id' => $other->id]);
-        Department::factory()->archived()->create();
         $this->actingAs(User::factory()->withRole('hr_officer')->create());
 
-        $this->get(route('home'))->assertRedirectToRoute('hr.setup');
-        $this->get(route('hr.setup'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
-            ->component('hr/setup')->where('companyName', $company->name)
-            ->where('defaults', ['country' => 'Philippines', 'currency' => 'PHP', 'timezone' => 'Asia/Manila'])
-            ->where('activeDepartments', 0));
+        $this->get(route('home'))->assertRedirectToRoute('hr.overview');
+        $this->get(route('hr.overview'))->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('hr/overview')->where('companyName', $company->name));
+        $this->assertFalse(Route::has('hr.setup'));
+        $this->get('/hr/setup')->assertNotFound();
 
-        Department::factory()->create();
-        $this->get(route('hr.setup'))->assertInertia(fn (AssertableInertia $page) => $page->where('activeDepartments', 1));
+        $this->actingAs(User::factory()->withRole('payroll_officer')->create());
+        $this->get(route('home'))->assertRedirectToRoute('activity.index', ['module' => 'payroll']);
+        $this->get(route('hr.overview'))->assertForbidden();
     }
 
     /** @return array<string, array{string, list<string>, list<string>}> */
@@ -77,6 +76,29 @@ class HrFoundationTest extends TestCase
                 }
             }
         }
+    }
+
+    public function test_namespaced_payroll_events_require_the_payroll_ability_and_are_masked(): void
+    {
+        $this->withoutVite();
+        DB::table('activity_log')->insert([
+            'event' => 'hr.payroll.payment.updated',
+            'description' => 'Private payroll information',
+            'properties' => json_encode(['salary' => 99999], JSON_THROW_ON_ERROR),
+            'company_id' => Company::current()->id,
+        ]);
+
+        $this->actingAs(User::factory()->withRole('hr_officer')->create());
+        $this->get(route('activity.index', ['module' => 'payroll']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('entries.total', 0));
+
+        $this->actingAs(User::factory()->withRole('payroll_officer')->create());
+        $this->get(route('activity.index', ['module' => 'hr']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('entries.total', 0));
+        $this->get(route('activity.index', ['module' => 'payroll']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('entries.total', 1)
+                ->where('entries.data.0.module', 'payroll')->where('entries.data.0.changes', [])
+                ->where('entries.data.0.description', 'Hr Payroll Payment Updated'));
     }
 
     public function test_private_payloads_are_masked_on_write_and_legacy_entries_are_masked_on_read(): void

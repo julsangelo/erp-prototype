@@ -34,9 +34,9 @@ class RoleManagementTest extends TestCase
                 'permissions' => ['inventory.items.view', 'inventory.documents.create', 'inventory.documents.post', 'purchasing.requests.manage', 'purchasing.requests.create', 'purchasing.requests.view'],
             ])
             ->where('roles.0.users_count', 1)
-            ->has('permissionGroups', 7)
+            ->has('permissionGroups', 6)
             ->where('permissionGroups.5.label', 'Human Resources')
-            ->where('permissionGroups.6.label', 'Payroll')
+            ->where('permissionGroups.5.permissions', fn ($permissions): bool => collect($permissions)->pluck('key')->contains('hr.payroll.audit.view'))
             ->where('permissionGroups.0.group', 'administration')
             ->where('permissionGroups.0.label', 'Administration')
             ->where('permissionGroups.3.label', 'Purchasing and accounting')
@@ -59,7 +59,7 @@ class RoleManagementTest extends TestCase
                 ->component('roles/edit')
                 ->where('role.key', 'viewer')
                 ->where('role.permissions', ['inventory.items.view', 'inventory.reports.view', 'manufacturing.view', 'purchasing.orders.view', 'purchasing.requests.view'])
-                ->has('permissionGroups', 7));
+                ->has('permissionGroups', 6));
     }
 
     public function test_an_admin_can_update_a_role_and_the_change_is_logged(): void

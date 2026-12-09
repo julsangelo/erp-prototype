@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Auth\PermissionCatalogue;
 use App\UserStatus;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -67,12 +68,21 @@ class User extends Authenticatable
         $roleId = $this->role_id;
 
         if ($this->permissionKeyCache === null || $this->permissionKeyCache['role_id'] !== $roleId) {
-            $keys = DB::table('permissions')
+            $grants = DB::table('permissions')
                 ->join('permission_role', 'permission_role.permission_id', '=', 'permissions.id')
                 ->where('permission_role.role_id', $roleId)
-                ->orderBy('permissions.key')
-                ->pluck('permissions.key')
-                ->all();
+                ->get(['permissions.key', 'permissions.group']);
+
+            $keys = $grants->flatMap(function (object $grant): array {
+                if (! isset(PermissionCatalogue::LEGACY_HR_GRANTS[$grant->key])) {
+                    return [$grant->key];
+                }
+
+                return $grant->group === PermissionCatalogue::RETIRED_GROUP
+                    ? []
+                    : PermissionCatalogue::LEGACY_HR_GRANTS[$grant->key];
+            })
+                ->unique()->sort()->values()->all();
 
             $this->permissionKeyCache = [
                 'role_id' => $roleId,

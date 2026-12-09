@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Auth\PermissionCatalogue;
 use App\Models\Role;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Gate;
@@ -32,7 +33,7 @@ class UpdateRoleRequest extends FormRequest
             'name' => ['bail', 'required', 'string', 'max:255', $nameIsUnique],
             'description' => ['nullable', 'string', 'max:1000'],
             'permissions' => ['present', 'array'],
-            'permissions.*' => ['bail', 'string', 'distinct', Rule::exists('permissions', 'key')],
+            'permissions.*' => ['bail', 'string', 'distinct', Rule::exists('permissions', 'key')->whereNotIn('key', array_keys(PermissionCatalogue::LEGACY_HR_GRANTS))],
         ];
     }
 

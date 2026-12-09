@@ -21,6 +21,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
+import {
     Table,
     TableBody,
     TableCell,
@@ -38,11 +45,14 @@ import {
     update as updateWarehouse,
 } from '@/routes/inventory/warehouses';
 
+type Worksite = { id: number; code: string; name: string };
+
 type WarehouseRow = {
     id: number;
     code: string;
     name: string;
     address: string | null;
+    worksite_id: number | null;
     status: string;
     locked: boolean;
     stock_lines: number;
@@ -94,11 +104,13 @@ function stockLabel(row: { stock_lines: number; value: string | null }) {
 
 export default function Warehouses({
     warehouses,
+    worksites,
     locations,
     virtualLocations,
     types,
 }: {
     warehouses: WarehouseRow[];
+    worksites: Worksite[];
     locations: LocationRow[];
     virtualLocations: VirtualRow[];
     types: { value: string; label: string }[];
@@ -386,12 +398,17 @@ export default function Warehouses({
             </div>
 
             {selection?.kind === 'new-warehouse' && (
-                <WarehouseForm key="new" onDone={() => setSelection(null)} />
+                <WarehouseForm
+                    key="new"
+                    worksites={worksites}
+                    onDone={() => setSelection(null)}
+                />
             )}
             {selectedWarehouse && (
                 <WarehouseForm
                     key={'w' + selectedWarehouse.id}
                     warehouse={selectedWarehouse}
+                    worksites={worksites}
                     onDone={() => setSelection(null)}
                 />
             )}
@@ -540,15 +557,18 @@ function TextField({
 
 function WarehouseForm({
     warehouse,
+    worksites,
     onDone,
 }: {
     warehouse?: WarehouseRow;
+    worksites: Worksite[];
     onDone: () => void;
 }) {
     const form = useForm({
         code: warehouse?.code ?? '',
         name: warehouse?.name ?? '',
         address: warehouse?.address ?? '',
+        worksite_id: warehouse?.worksite_id ?? null,
         status: warehouse?.status ?? 'active',
     });
 
@@ -603,6 +623,40 @@ function WarehouseForm({
                         onChange={(value) => form.setData('address', value)}
                         error={form.errors.address}
                     />
+                    <div className="grid content-start gap-1.5">
+                        <Label htmlFor="warehouse-worksite">Worksite</Label>
+                        <Select
+                            value={
+                                form.data.worksite_id === null
+                                    ? 'none'
+                                    : String(form.data.worksite_id)
+                            }
+                            onValueChange={(value) =>
+                                form.setData(
+                                    'worksite_id',
+                                    value === 'none' ? null : Number(value),
+                                )
+                            }
+                        >
+                            <SelectTrigger id="warehouse-worksite">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="none">
+                                    No worksite
+                                </SelectItem>
+                                {worksites.map((site) => (
+                                    <SelectItem
+                                        key={site.id}
+                                        value={String(site.id)}
+                                    >
+                                        {site.code} · {site.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <FieldError message={form.errors.worksite_id} />
+                    </div>
                     {warehouse && (
                         <div className="grid content-start gap-1.5">
                             <Label htmlFor="warehouse-status">Status</Label>

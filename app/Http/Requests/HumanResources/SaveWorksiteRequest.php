@@ -13,7 +13,7 @@ class SaveWorksiteRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        Gate::authorize('hr.organization.manage');
+        Gate::authorize('hr.worksites.manage');
 
         $worksite = $this->route('worksite');
         abort_if($worksite instanceof Worksite && $worksite->company_id !== Company::current()->id, 404);
