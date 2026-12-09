@@ -45,10 +45,10 @@ class RoleManagementTest extends TestCase
             ->where('permissionGroups.0.label', 'Administration')
             ->where('permissionGroups.3.label', 'Purchasing and accounting')
             ->where('permissionGroups.1.permissions.11', [
-            'key' => 'inventory.audit.view',
-            'label' => 'View the activity log',
-            'description' => 'Read the activity log',
-            'is_new' => true,
+                'key' => 'inventory.audit.view',
+                'label' => 'View the activity log',
+                'description' => 'Read the activity log',
+                'is_new' => true,
             ])
             ->where('permissionGroups.1.permissions.0.is_new', false));
     }
