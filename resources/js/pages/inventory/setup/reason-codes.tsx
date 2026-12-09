@@ -14,6 +14,8 @@ import {
     fieldStyle,
     SelectBox,
 } from '@/components/inventory/shared';
+import AccountPicker from '@/components/accounting/account-picker';
+import type { ChartOption } from '@/components/accounting/account-picker';
 import StatusBadge from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -48,9 +50,11 @@ type Filter = 'all' | 'active' | 'inactive' | 'system';
 export default function ReasonCodes({
     reasonCodes,
     affectsOptions,
+    glAccounts,
 }: {
     reasonCodes: ReasonCodeRow[];
     affectsOptions: { value: string; label: string }[];
+    glAccounts: ChartOption[];
 }) {
     const [search, setSearch] = useState('');
     const [filter, setFilter] = useState<Filter>('all');
@@ -220,6 +224,7 @@ export default function ReasonCodes({
                     key={editing === 'new' ? 'new' : editing.id}
                     reason={editing === 'new' ? undefined : editing}
                     affectsOptions={affectsOptions}
+                    glAccounts={glAccounts}
                     onDone={() => setEditing(null)}
                 />
             )}
@@ -230,10 +235,12 @@ export default function ReasonCodes({
 function ReasonCodeForm({
     reason,
     affectsOptions,
+    glAccounts,
     onDone,
 }: {
     reason?: ReasonCodeRow;
     affectsOptions: { value: string; label: string }[];
+    glAccounts: ChartOption[];
     onDone: () => void;
 }) {
     const readOnly = reason?.is_system ?? false;
@@ -312,14 +319,21 @@ function ReasonCodeForm({
                         />
                         <FieldError message={errors.affects} />
                     </div>
-                    <TextInput
-                        id="reason-gl"
-                        label="GL account override"
-                        value={form.data.gl_account}
-                        disabled={locked}
-                        error={errors.gl_account}
-                        onChange={(value) => form.setData('gl_account', value)}
-                    />
+                    <div className="grid content-start gap-1.5">
+                        <Label htmlFor="reason-gl">GL account override</Label>
+                        <AccountPicker
+                            id="reason-gl"
+                            value={form.data.gl_account}
+                            options={glAccounts}
+                            disabled={locked}
+                            invalid={Boolean(errors.gl_account)}
+                            noneLabel="None (adjustment or loss account)"
+                            onChange={(value) =>
+                                form.setData('gl_account', value)
+                            }
+                        />
+                        <FieldError message={errors.gl_account} />
+                    </div>
                     <TextInput
                         id="reason-attachments"
                         label="Required attachments (comma separated)"

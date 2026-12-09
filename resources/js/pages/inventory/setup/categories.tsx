@@ -12,6 +12,8 @@ import {
     fieldStyle,
     SelectBox,
 } from '@/components/inventory/shared';
+import AccountPicker from '@/components/accounting/account-picker';
+import type { ChartOption } from '@/components/accounting/account-picker';
 import StatusBadge from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -79,12 +81,14 @@ export default function Categories({
     selected,
     accounts,
     companyAccounts,
+    chartAccounts,
     options,
 }: {
     categories: CategoryRow[];
     selected: Selected | null;
     accounts: AccountRow[];
     companyAccounts: { role: AccountKey; label: string; code: string }[];
+    chartAccounts: Record<AccountKey, ChartOption[]>;
     options: {
         costingMethods: Option[];
         removalStrategies: Option[];
@@ -169,6 +173,7 @@ export default function Categories({
                     categories={categories}
                     accounts={current ? accounts : []}
                     companyAccounts={companyAccounts}
+                    chartAccounts={chartAccounts}
                     options={options}
                     onCancel={() => setCreating(false)}
                 />
@@ -182,6 +187,7 @@ function CategoryForm({
     categories,
     accounts,
     companyAccounts,
+    chartAccounts,
     options,
     onCancel,
 }: {
@@ -189,6 +195,7 @@ function CategoryForm({
     categories: CategoryRow[];
     accounts: AccountRow[];
     companyAccounts: { role: AccountKey; label: string; code: string }[];
+    chartAccounts: Record<AccountKey, ChartOption[]>;
     options: {
         costingMethods: Option[];
         removalStrategies: Option[];
@@ -394,7 +401,7 @@ function CategoryForm({
             <Card
                 title="Default GL accounts"
                 labelledBy="category-accounts"
-                description="Used by the posting matrix when an item in this category moves. Leave an account empty to inherit it."
+                description="Picked from the chart of accounts; the same overrides show in Accounting › Account mapping. Leave an account on Inherit to use the parent's or the company default."
             >
                 <div className="rounded-md border border-border">
                     <Table aria-labelledby="category-accounts">
@@ -450,23 +457,16 @@ function CategoryForm({
                                                     fallback?.label) +
                                                     ' account set on this category'}
                                             </Label>
-                                            <Input
+                                            <AccountPicker
                                                 id={'account-' + role}
                                                 value={form.data[field]}
-                                                placeholder="Inherit"
-                                                aria-invalid={Boolean(
-                                                    errors[field],
-                                                )}
-                                                onChange={(event) =>
-                                                    form.setData(
-                                                        field,
-                                                        event.target.value,
-                                                    )
+                                                options={chartAccounts[role]}
+                                                noneLabel="Inherit"
+                                                invalid={Boolean(errors[field])}
+                                                onChange={(code) =>
+                                                    form.setData(field, code)
                                                 }
-                                                className={cn(
-                                                    'h-8 w-32 font-mono text-xs',
-                                                    fieldStyle,
-                                                )}
+                                                className="h-8 w-56 text-xs"
                                             />
                                             <FieldError
                                                 message={errors[field]}

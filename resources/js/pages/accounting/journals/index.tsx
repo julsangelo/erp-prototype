@@ -6,6 +6,7 @@ import {
     numCell,
     PageHeader,
     PageNav,
+    SelectBox,
     TabBar,
 } from '@/components/inventory/shared';
 import StatusBadge from '@/components/status-badge';
@@ -32,6 +33,10 @@ type Account = { code: string; name: string };
 
 type Entry = {
     id: number;
+    key: string;
+    kind: 'inventory' | 'purchasing';
+    kind_label: string;
+    selectable: boolean;
     date: string;
     source: { label: string; href: string | null };
     debit: Account;
@@ -47,6 +52,7 @@ type Filters = {
     from: string;
     to: string;
     search: string;
+    source: '' | 'inventory' | 'purchasing';
     per_page: number;
     page: number;
 };
@@ -66,11 +72,22 @@ const statusTones: Record<Entry['status'], StatusTone> = {
     exported: 'info',
 };
 
+const NOT_IN_CHART = 'Not in chart';
+const ALL_SOURCES = 'all';
+
 function AccountCell({ account }: { account: Account }) {
     return (
         <span>
             <span className="font-mono text-xs">{account.code}</span>{' '}
-            <span className="text-muted-foreground">{account.name}</span>
+            <span
+                className={
+                    account.name === NOT_IN_CHART
+                        ? 'text-amber-700 italic dark:text-amber-300'
+                        : 'text-muted-foreground'
+                }
+            >
+                {account.name}
+            </span>
         </span>
     );
 }
@@ -81,6 +98,8 @@ export default function JournalEntries({
     entries,
     totals,
     gl,
+    handOverPending,
+    sources,
     batches,
     can,
 }: {
@@ -91,6 +110,8 @@ export default function JournalEntries({
         | { code: string; name: string; debit: string; credit: string }[]
         | null;
     gl: { enabled: boolean };
+    handOverPending: number;
+    sources: { value: 'inventory' | 'purchasing'; label: string }[];
     batches: Batch[];
     can: { post: boolean; export: boolean };
 }) {
@@ -113,6 +134,7 @@ export default function JournalEntries({
             from: next.from,
             to: next.to,
             search: next.search,
+            source: next.source,
             per_page: next.per_page !== 20 ? next.per_page : null,
             page: next.page > 1 ? next.page : null,
         });
@@ -126,11 +148,12 @@ export default function JournalEntries({
         from: filters.from,
         to: filters.to,
         search: filters.search,
+        source: filters.source,
     };
     const pendingOnPage = entries.data.filter(
-        (entry) => entry.status === 'pending',
+        (entry) => entry.selectable && entry.status === 'pending',
     );
-    const handOverCount = selected.length || statusCounts.pending;
+    const handOverCount = selected.length || handOverPending;
     const handOver = (target: typeof postToGl | typeof exportCsv) =>
         router.post(
             target(),
@@ -158,7 +181,7 @@ export default function JournalEntries({
         >
             <PageHeader
                 title="Journal entries"
-                subtitle="Debits and credits created by every posted stock move, waiting for the general ledger."
+                subtitle="Debits and credits from inventory and purchasing postings, named from the chart of accounts."
                 actions={
                     can.post && (
                         <>
@@ -187,9 +210,9 @@ export default function JournalEntries({
             />
             {can.post && !gl.enabled && (
                 <p className="text-sm text-muted-foreground">
-                    There is no general ledger module yet, so entries cannot be
-                    posted to the GL. Export them as CSV for the accounting
-                    software.
+                    The ledger is set to external accounting software in
+                    Accounting settings, so entries are exported as CSV instead
+                    of posted to the GL.
                 </p>
             )}
             {errors.journals && (
@@ -236,6 +259,26 @@ export default function JournalEntries({
                         onChange={(event) => setSearch(event.target.value)}
                     />
                 </label>
+                <div className="grid gap-1.5 text-xs text-muted-foreground">
+                    <span id="journal-source-label">Source</span>
+                    <SelectBox
+                        label="Source"
+                        className="h-9 w-40"
+                        value={filters.source || ALL_SOURCES}
+                        onChange={(value) =>
+                            go({
+                                source:
+                                    value === ALL_SOURCES
+                                        ? ''
+                                        : (value as Filters['source']),
+                            })
+                        }
+                        options={[
+                            { value: ALL_SOURCES, label: 'All sources' },
+                            ...sources,
+                        ]}
+                    />
+                </div>
                 <label className="grid gap-1.5 text-xs text-muted-foreground">
                     From
                     <Input
@@ -297,23 +340,25 @@ export default function JournalEntries({
                     </TableHeader>
                     <TableBody>
                         {entries.data.map((entry) => (
-                            <TableRow key={entry.id}>
+                            <TableRow key={entry.key}>
                                 {can.post && (
                                     <TableCell>
-                                        {entry.status === 'pending' && (
-                                            <input
-                                                type="checkbox"
-                                                aria-label={
-                                                    'Select entry ' + entry.id
-                                                }
-                                                checked={selected.includes(
-                                                    entry.id,
-                                                )}
-                                                onChange={() =>
-                                                    toggle(entry.id)
-                                                }
-                                            />
-                                        )}
+                                        {entry.selectable &&
+                                            entry.status === 'pending' && (
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label={
+                                                        'Select entry ' +
+                                                        entry.id
+                                                    }
+                                                    checked={selected.includes(
+                                                        entry.id,
+                                                    )}
+                                                    onChange={() =>
+                                                        toggle(entry.id)
+                                                    }
+                                                />
+                                            )}
                                     </TableCell>
                                 )}
                                 <TableCell className="whitespace-nowrap">
@@ -333,6 +378,9 @@ export default function JournalEntries({
                                     ) : (
                                         entry.source.label
                                     )}
+                                    <span className="block font-sans text-[11px] text-muted-foreground">
+                                        {entry.kind_label}
+                                    </span>
                                 </TableCell>
                                 <TableCell>
                                     <AccountCell account={entry.debit} />
@@ -420,11 +468,14 @@ export default function JournalEntries({
                     <h2 className="font-semibold">How entries get to the GL</h2>
                     <p className="text-muted-foreground">
                         Posting a stock document writes entries here as Pending,
-                        in the same transaction. With a GL module, “Post to GL”
-                        creates one journal per document and marks them Posted.
-                        Without one, export CSV for the accounting software;
-                        entries become Exported and are locked. Nothing is
-                        edited. A reversal document creates opposite entries.
+                        in the same transaction. With the built-in ledger, “Post
+                        to GL” creates one journal per document and marks them
+                        Posted; every account must be active in the chart of
+                        accounts. With external software, export CSV; entries
+                        become Exported and are locked. Nothing is edited. A
+                        reversal document creates opposite entries. Purchasing
+                        entries are listed here and handed over from their
+                        documents.
                     </p>
                     {batches.length > 0 && (
                         <>
