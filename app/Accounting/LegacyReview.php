@@ -4,6 +4,7 @@ namespace App\Accounting;
 
 use App\Accounting\Enums\MappingScope;
 use App\Models\AccountingSetting;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -34,16 +35,25 @@ final class LegacyReview
             'source' => $source,
             'kept' => $kept,
         ];
-        $settings = AccountingSetting::forCompany($companyId);
-        $items = self::items($settings);
+        $added = DB::transaction(function () use ($companyId, $item): bool {
+            $settings = self::locked($companyId);
+            $items = self::items($settings);
 
-        foreach ($items as $existing) {
-            if ($existing['key'] === $item['key']) {
-                return;
+            foreach ($items as $existing) {
+                if ($existing['key'] === $item['key']) {
+                    return false;
+                }
             }
+
+            $settings->forceFill(['legacy_review' => [...$items, $item]])->save();
+
+            return true;
+        }, attempts: 3);
+
+        if (! $added) {
+            return;
         }
 
-        $settings->forceFill(['legacy_review' => [...$items, $item]])->save();
         Log::warning('Accounting chart: '.self::message($item), ['company_id' => $companyId, 'role' => $role, 'scope' => $scope->value, 'scope_id' => $scopeId, 'code' => $code]);
     }
 
@@ -79,17 +89,27 @@ final class LegacyReview
     /** @param  callable(ReviewItem): bool  $match */
     private static function remove(int $companyId, callable $match): bool
     {
-        $settings = AccountingSetting::forCompany($companyId);
-        $items = self::items($settings);
-        $kept = array_values(array_filter($items, fn (array $item): bool => ! $match($item)));
+        return DB::transaction(function () use ($companyId, $match): bool {
+            $settings = self::locked($companyId);
+            $items = self::items($settings);
+            $kept = array_values(array_filter($items, fn (array $item): bool => ! $match($item)));
 
-        if (count($kept) === count($items)) {
-            return false;
-        }
+            if (count($kept) === count($items)) {
+                return false;
+            }
 
-        $settings->forceFill(['legacy_review' => $kept === [] ? null : $kept])->save();
+            $settings->forceFill(['legacy_review' => $kept === [] ? null : $kept])->save();
 
-        return true;
+            return true;
+        }, attempts: 3);
+    }
+
+    /** The settings row, locked for the read-modify-write so concurrent saves never drop an item. */
+    private static function locked(int $companyId): AccountingSetting
+    {
+        $id = AccountingSetting::forCompany($companyId)->id;
+
+        return AccountingSetting::query()->whereKey($id)->lockForUpdate()->firstOrFail();
     }
 
     /** @return list<ReviewItem> */
