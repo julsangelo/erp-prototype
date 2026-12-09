@@ -7,7 +7,6 @@ use App\Inventory\DocumentNumberer;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\DocumentType;
-use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\RecostStatus;
 use App\Inventory\Enums\RecostTrigger;
 use App\Inventory\Exceptions\InventoryException;
@@ -38,7 +37,7 @@ use Throwable;
  * Recost jobs, RC-1: create a manual job, build / refresh its preview, discard it. Nothing is posted: no journal
  * entries, no item_valuations, stock_balances or cost layer changes (posting with maker-checker comes in RC-2).
  *
- * The preview stores one line per recosted outbound move with its correcting debit / credit accounts (from
+ * The preview stores one line per recosted outbound move (and per reversal of one, unless the pair cancels out) with its correcting debit / credit accounts (from
  * AccountResolver and VarianceAccounts) and entry date, plus a rounding residual line per item so the lines add
  * up to the change of the item's stock value.
  *
@@ -124,6 +123,9 @@ class RecostService
             throw new RecostException("{$job->number} is {$this->statusWord($job)} and cannot be refreshed.", 'job');
         }
 
+        // The horizon is checked again: a job left open for weeks must not reach further back than a new one.
+        $this->assertFromDate(CarbonImmutable::parse($job->from_date->toDateString()));
+
         return $this->build($job);
     }
 
@@ -192,7 +194,7 @@ class RecostService
     public function assertFromDate(CarbonImmutable $fromDate): void
     {
         $today = CarbonImmutable::today();
-        $horizon = InventorySetting::current()->recost_horizon_days;
+        $horizon = min(InventorySetting::RECOST_HORIZON_MAX, max(1, InventorySetting::current()->recost_horizon_days));
         $earliest = $today->subDays($horizon);
 
         if ($fromDate->toDateString() > $today->toDateString()) {
@@ -217,14 +219,34 @@ class RecostService
 
         /** @var Collection<int, RecostJobItem> $jobItems */
         $jobItems = $job->items()->with('item')->orderBy('id')->get();
-        $itemIds = $jobItems->pluck('item_id')->all();
+        $itemIds = array_values($jobItems->map(fn (RecostJobItem $jobItem): int => $jobItem->item_id)->all());
         $from = $job->from_date->toDateString();
 
         if (count($itemIds) > $this->limit('max_items', self::MAX_ITEMS)) {
             throw new RecostException('Too many items: at most '.$this->limit('max_items', self::MAX_ITEMS).' per job. Split the job.', 'job');
         }
 
-        if (StockMove::query()->whereIn('item_id', $itemIds)->where('posted_at', '>=', $from)->count() > $this->limit('max_moves', self::MAX_MOVES)) {
+        $locationTypes = [];
+
+        foreach (Location::query()->where('company_id', $job->company_id)->get(['id', 'type']) as $location) {
+            $locationTypes[$location->id] = $location->type;
+        }
+
+        // Count exactly the moves the replays will stream (after each item's opening), so the cap bounds the work.
+        $revaluations = $this->replayer->revaluations($job->company_id, $itemIds);
+        $openings = [];
+        $moves = 0;
+
+        foreach ($jobItems as $jobItem) {
+            $item = $jobItem->item;
+
+            if ($item !== null && $item->costing_method === CostingMethod::MovingAverage) {
+                $openings[$item->id] = $this->replayer->opening($item, $from, $locationTypes, $revaluations[$item->id] ?? []);
+                $moves += $this->replayer->moveCount($item, $openings[$item->id]);
+            }
+        }
+
+        if ($moves > $this->limit('max_moves', self::MAX_MOVES)) {
             throw new RecostException(self::TOO_MANY_MOVES, 'job');
         }
 
@@ -233,16 +255,11 @@ class RecostService
 
         $frozen = InventorySetting::current()->stock_frozen_until;
         $frozenUntil = $frozen === null ? null : CarbonImmutable::parse($frozen->toDateString());
-        $locationTypes = [];
-
-        foreach (Location::query()->where('company_id', $job->company_id)->get(['id', 'type']) as $location) {
-            $locationTypes[$location->id] = $location->type;
-        }
-
         $difference = BigDecimal::zero();
 
         foreach ($jobItems as $jobItem) {
-            $difference = $difference->plus($this->buildItem($job, $jobItem, $from, $frozenUntil, $locationTypes));
+            $replay = fn (Item $item): ItemReplay => $this->replayer->replay($item, $from, $locationTypes, $revaluations[$item->id] ?? [], $openings[$item->id] ?? null);
+            $difference = $difference->plus($this->buildItem($job, $jobItem, $from, $frozenUntil, $replay));
         }
 
         $job->status = RecostStatus::Preview;
@@ -254,10 +271,10 @@ class RecostService
     }
 
     /**
-     * @param  array<int, LocationType>  $locationTypes
+     * @param  callable(Item): ItemReplay  $replayer
      * @return BigDecimal new − old stock value of the item
      */
-    private function buildItem(RecostJob $job, RecostJobItem $jobItem, string $from, ?CarbonImmutable $frozenUntil, array $locationTypes): BigDecimal
+    private function buildItem(RecostJob $job, RecostJobItem $jobItem, string $from, ?CarbonImmutable $frozenUntil, callable $replayer): BigDecimal
     {
         $item = $jobItem->item ?? Item::query()->findOrFail($jobItem->item_id);
         $valuation = ItemValuation::query()->where('item_id', $item->id)->first();
@@ -282,7 +299,7 @@ class RecostService
             return BigDecimal::zero();
         }
 
-        $replay = $this->replayer->replay($item, $from, $locationTypes);
+        $replay = $replayer($item);
         $jobItem->moves_replayed = $replay->movesReplayed;
 
         if (! $replay->hasLaterOutbound) {
@@ -297,7 +314,8 @@ class RecostService
         $jobItem->new_value = $replay->value;
         $jobItem->save();
 
-        $moves = StockMove::query()->with(['document.reasonCode'])->whereIn('id', array_column($replay->changes, 'move_id'))->get()->keyBy('id');
+        $changes = $this->withoutCancelledReversals($replay->changes, $frozenUntil);
+        $moves = StockMove::query()->with(['document.reasonCode'])->whereIn('id', array_column($changes, 'move_id'))->get()->keyBy('id');
         $documents = [];
 
         foreach ($moves as $move) {
@@ -310,7 +328,7 @@ class RecostService
         $inventory = $this->accounts->code($item, AccountRole::Inventory);
         $linesTotal = BigDecimal::zero();
 
-        foreach ($replay->changes as $change) {
+        foreach ($changes as $change) {
             $document = $moves->get($change['move_id'])?->document;
             $order = $document !== null && $document->source_type === (new ProductionOrder)->getMorphClass() ? ($orders[(int) $document->source_id] ?? null) : null;
             $amount = BigDecimal::of($change['difference']);
@@ -334,6 +352,38 @@ class RecostService
         return $newValue->minus($oldValue);
     }
 
+    /**
+     * A reversed issue and its reversal get offsetting changes (the reversal copies the original's replayed cost).
+     * When both corrections land on the same entry month they cancel out in the books, so neither gets a line.
+     *
+     * @param  list<array{move_id: int, date: string, qty: string, old_unit_cost: string, new_unit_cost: string, difference: string, reversal_of: int|null}>  $changes
+     * @return list<array{move_id: int, date: string, qty: string, old_unit_cost: string, new_unit_cost: string, difference: string, reversal_of: int|null}>
+     */
+    private function withoutCancelledReversals(array $changes, ?CarbonImmutable $frozenUntil): array
+    {
+        $byMove = array_column($changes, null, 'move_id');
+        $drop = [];
+
+        foreach ($changes as $change) {
+            $original = $change['reversal_of'] === null ? null : ($byMove[$change['reversal_of']] ?? null);
+
+            if ($original !== null
+                && BigDecimal::of($original['difference'])->plus($change['difference'])->isZero()
+                && substr($this->entryDate($original['date'], $frozenUntil), 0, 7) === substr($this->entryDate($change['date'], $frozenUntil), 0, 7)) {
+                $drop[$original['move_id']] = true;
+                $drop[$change['move_id']] = true;
+            }
+        }
+
+        return array_values(array_filter($changes, fn (array $change): bool => ! isset($drop[$change['move_id']])));
+    }
+
+    /** Frozen days are never touched: their share is dated the first open day after the freeze. */
+    private function entryDate(string $date, ?CarbonImmutable $frozenUntil): string
+    {
+        return $frozenUntil !== null && $date <= $frozenUntil->toDateString() ? $frozenUntil->addDay()->toDateString() : $date;
+    }
+
     private function line(
         RecostJob $job,
         Item $item,
@@ -348,8 +398,6 @@ class RecostService
         ?int $orderId,
         ?CarbonImmutable $frozenUntil,
     ): void {
-        $frozen = $frozenUntil !== null && $date <= $frozenUntil->toDateString();
-
         RecostJobLine::query()->create([
             'job_id' => $job->id,
             'item_id' => $item->id,
@@ -361,9 +409,8 @@ class RecostService
             'difference' => (string) $difference->toScale(4),
             'debit_account' => $debit,
             'credit_account' => $credit,
-            // Frozen days are never touched: their share is dated the first open day after the freeze.
-            'entry_date' => $frozen ? $frozenUntil->addDay()->toDateString() : $date,
-            'frozen' => $frozen,
+            'entry_date' => $this->entryDate($date, $frozenUntil),
+            'frozen' => $frozenUntil !== null && $date <= $frozenUntil->toDateString(),
             'production_order_id' => $orderId,
         ]);
     }

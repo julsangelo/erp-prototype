@@ -141,6 +141,18 @@ class RecostJobTest extends TestCase
         $this->assertSame($valuation->total_value, $replay->value);
         $this->assertSame($valuation->average_cost, $replay->average);
 
+        // Starting from a posted opening gives the same replay as streaming the whole history.
+        $replayer = app(RecostReplayer::class);
+        $anchored = 0;
+
+        foreach ([25, 22, 20, 19, 10, 0] as $daysAgo) {
+            $opening = $replayer->opening($item, $this->day($daysAgo), $locationTypes, []);
+            $anchored += $opening === null ? 0 : 1;
+            $this->assertEquals($replayer->replay($item, $this->day($daysAgo), $locationTypes), $replayer->replay($item, $this->day($daysAgo), $locationTypes, [], $opening), "from {$this->day($daysAgo)}");
+        }
+
+        $this->assertGreaterThan(0, $anchored);
+
         $job = $this->job([$item->id], $this->day(30));
         $row = $this->jobItem($job, $item);
 
@@ -150,6 +162,106 @@ class RecostJobTest extends TestCase
         $this->assertSame($row->old_average, $row->new_average);
         $this->assertSame([], $this->lines($job));
         $this->assertSame('0.0000', $job->value_difference);
+    }
+
+    public function test_the_replay_starts_from_a_posted_opening_and_only_those_moves_count_against_the_cap(): void
+    {
+        $item = Item::factory()->create();
+        $this->receiveOn($item, '100', '10', $this->day(20));
+        $this->deliverOn($item, '10', $this->day(15));
+        $anchor = $this->deliverOn($item, '10', $this->day(12));
+        $delivery = $this->deliverOn($item, '50', $this->day(2));
+        $this->receiveOn($item, '100', '4', $this->day(5)); // back-dated, after the opening
+
+        $locationTypes = Location::query()->get()->mapWithKeys(fn (Location $location): array => [$location->id => $location->type])->all();
+        $replayer = app(RecostReplayer::class);
+        $opening = $replayer->opening($item, $this->day(6), $locationTypes, []);
+
+        $this->assertNotNull($opening);
+        $this->assertSame($this->moveOf($anchor)->id, $opening->afterMoveId);
+        $this->assertSame(['80.0000', '800.0000', '10.000000'], [$opening->qty, $opening->total, $opening->average]);
+        $this->assertSame(2, $replayer->moveCount($item, $opening));
+        $this->assertEquals($replayer->replay($item, $this->day(6), $locationTypes), $replayer->replay($item, $this->day(6), $locationTypes, [], $opening));
+
+        config(['inventory.recost.max_moves' => 2]);
+        $job = $this->job([$item->id], $this->day(6));
+
+        // 80 × 10 + 100 × 4 → average 6.666667; the delivery takes 333.3334 instead of 500.
+        $this->assertSame(RecostStatus::Preview, $job->status);
+        $this->assertSame([[$this->moveOf($delivery)->id, '-166.6666', '1150', '5100', $this->day(2), false, '6.666667']], $this->lines($job));
+    }
+
+    public function test_a_reversed_recosted_issue_and_its_reversal_cancel_out(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-20'));
+        $item = Item::factory()->create();
+        $this->receiveOn($item, '100', '10', $this->day(10));
+        $delivery = $this->deliverOn($item, '50', $this->day(2));
+        $this->receiveOn($item, '100', '4', $this->day(5));
+        app(PostingService::class)->reverse($delivery, $this->clerk, (string) Str::uuid());
+
+        $job = $this->job([$item->id], $this->day(5));
+        $row = $this->jobItem($job, $item);
+
+        $this->assertSame([], $this->lines($job));
+        $this->assertSame('1400.0000', $row->old_value);
+        $this->assertSame('1400.0000', $row->new_value);
+        $this->assertSame('0.0000', $job->value_difference);
+    }
+
+    public function test_a_reversal_in_another_month_gets_the_offsetting_line(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2027-01-01'));
+        $item = Item::factory()->create();
+        $this->receiveOn($item, '100', '10', $this->day(10));
+        $delivery = $this->deliverOn($item, '50', $this->day(2)); // 30 Dec
+        $this->receiveOn($item, '100', '4', $this->day(5));
+        $reversal = app(PostingService::class)->reverse($delivery, $this->clerk, (string) Str::uuid()); // 1 Jan
+
+        $job = $this->job([$item->id], $this->day(5));
+
+        $this->assertSame([
+            [$this->moveOf($delivery)->id, '-150.0000', '1150', '5100', '2026-12-30', false, '7.000000'],
+            [$this->moveOf($reversal)->id, '150.0000', '5100', '1150', '2027-01-01', false, '7.000000'],
+        ], $this->lines($job));
+        $this->assertSame('0.0000', $job->value_difference);
+    }
+
+    public function test_a_reversed_receipt_after_the_from_date_keeps_its_cost(): void
+    {
+        $item = Item::factory()->create();
+        $this->receiveOn($item, '100', '10', $this->day(10));
+        $receipt = $this->receiveOn($item, '20', '12', $this->day(3));
+        $delivery = $this->deliverOn($item, '50', $this->day(2)); // posted at (1000 + 240) / 120 = 10.333333
+        $this->receiveOn($item, '100', '4', $this->day(5));
+        $reversal = app(PostingService::class)->reverse($receipt, $this->clerk, (string) Str::uuid());
+
+        $job = $this->job([$item->id], $this->day(5));
+
+        // By date: (1000 + 400 + 240) / 220 = 7.454545; 50 × 7.454545 = 372.7273 instead of 516.6667.
+        $this->assertSame([[$this->moveOf($delivery)->id, '-143.9394', '1150', '5100', $this->day(2), false, '7.454545']], $this->lines($job));
+        $this->assertDatabaseMissing('recost_job_lines', ['stock_move_id' => $this->moveOf($reversal)->id]);
+        $this->assertSame('143.9394', $job->value_difference);
+    }
+
+    public function test_refresh_checks_the_horizon_again(): void
+    {
+        $item = Item::factory()->create();
+        $job = $this->job([$item->id], $this->day(80));
+
+        $this->travel(20)->days();
+
+        $this->actingAs($this->accountant)->post(route('accounting.recost.refresh', $job))
+            ->assertSessionHasErrors(['from_date' => 'The from-date can be at most 90 days back (on or after '.CarbonImmutable::today()->subDays(90)->format('d M Y').'). For an older correction, post a manual adjustment instead.']);
+        $this->assertSame(RecostStatus::Preview, $job->fresh()?->status);
+    }
+
+    public function test_a_stored_horizon_outside_1_to_366_is_clamped(): void
+    {
+        DB::table('inventory_settings')->update(['recost_horizon_days' => 999]);
+
+        $this->expectExceptionMessage('at most 366 days back');
+        app(RecostService::class)->assertFromDate(CarbonImmutable::today()->subDays(400));
     }
 
     public function test_a_late_landed_cost_keeps_its_split_and_creates_no_line(): void
@@ -173,6 +285,30 @@ class RecostJobTest extends TestCase
         $this->assertSame([], $this->lines($job));
         $this->assertSame($row->old_value, $row->new_value);
         $this->assertSame($row->old_average, $row->new_average);
+    }
+
+    public function test_an_opening_after_a_late_landed_cost_includes_its_on_hand_share(): void
+    {
+        $item = Item::factory()->create();
+        $receipt = $this->receiveOn($item, '100', '10', $this->day(10));
+        $this->deliverOn($item, '40', $this->day(8));
+        app(ReceiptRevaluationService::class)->post(
+            [['stock_document_line_id' => (int) $receipt->lines()->value('id'), 'amount' => '77.77']],
+            '2120', 'landed_cost', 1, CarbonImmutable::parse($this->day(10)), $this->accountant, (string) Str::uuid(),
+        );
+        $this->deliverOn($item, '10', $this->day(4));
+        $this->deliverOn($item, '10', $this->day(2));
+        $this->receiveOn($item, '30', '3', $this->day(3)); // back-dated, after the opening
+
+        $locationTypes = Location::query()->get()->mapWithKeys(fn (Location $location): array => [$location->id => $location->type])->all();
+        $replayer = app(RecostReplayer::class);
+        $revaluations = $replayer->revaluations(Company::current()->id, [$item->id])[$item->id] ?? [];
+        $opening = $replayer->opening($item, $this->day(3), $locationTypes, $revaluations);
+
+        $this->assertCount(1, $revaluations);
+        $this->assertNotNull($opening);
+        $this->assertSame(['50.0000', '538.8850'], [$opening->qty, $opening->total]); // 600 + 60 % of 77.77 − 10 × 10.7777
+        $this->assertEquals($replayer->replay($item, $this->day(3), $locationTypes, $revaluations), $replayer->replay($item, $this->day(3), $locationTypes, $revaluations, $opening));
     }
 
     public function test_a_back_dated_cheaper_receipt_recosts_a_later_customer_issue(): void
@@ -523,6 +659,32 @@ class RecostJobTest extends TestCase
 
         $this->actingAs($this->accountant)->get(route('accounting.recost.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('recostMenu', true));
+    }
+
+    public function test_the_menu_flag_reads_the_setting_without_creating_it(): void
+    {
+        InventorySetting::query()->delete();
+
+        $this->assertTrue(RecostJob::menuVisible());
+        $this->assertSame(0, InventorySetting::query()->count());
+    }
+
+    public function test_the_log_filters_by_search_and_trigger(): void
+    {
+        $first = Item::factory()->create(['sku' => 'RC-ALPHA']);
+        $second = Item::factory()->create(['sku' => 'RC-BETA']);
+        $this->receiveOn($first, '10', '10', $this->day(10));
+        $delivery = $this->deliverOn($first, '5', $this->day(2));
+        $this->receiveOn($first, '10', '4', $this->day(5));
+        $a = $this->job([$first->id], $this->day(5));
+        $b = $this->job([$second->id], $this->day(5));
+        $numbers = fn (array $query): array => collect($this->actingAs($this->accountant)->get(route('accounting.recost.index', $query))->assertOk()->inertiaProps('jobs.data'))->pluck('number')->all();
+
+        $this->assertSame([$b->number], $numbers(['search' => 'BETA']));
+        $this->assertSame([$a->number], $numbers(['search' => $delivery->number]));
+        $this->assertSame([$a->number], $numbers(['search' => $a->number]));
+        $this->assertSame([$b->number, $a->number], $numbers(['trigger' => 'manual']));
+        $this->assertSame([], $numbers(['trigger' => 'backdate']));
     }
 
     public function test_a_preview_writes_no_journal_valuation_balance_or_layer_rows(): void

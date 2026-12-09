@@ -3,10 +3,10 @@
 namespace App\Inventory\Recost;
 
 /**
- * Outcome of RecostReplayer::replay() for one item: the replayed end state and every recosted outbound move
- * whose total cost changed.
+ * Outcome of RecostReplayer::replay() for one item: the replayed end state and every recosted outbound move (and
+ * reversal of one) whose total cost changed. difference = new − old cost that LEFT stock (negated for inbound).
  *
- * @phpstan-type MoveChange array{move_id: int, date: string, qty: string, old_unit_cost: string, new_unit_cost: string, difference: string}
+ * @phpstan-type MoveChange array{move_id: int, date: string, qty: string, old_unit_cost: string, new_unit_cost: string, difference: string, reversal_of: int|null}
  */
 final readonly class ItemReplay
 {
