@@ -44,7 +44,7 @@ class EmployeeTest extends TestCase
         $this->assertNull($employee->user_id);
         $this->assertNull($employee->hire_date);
         $this->assertMatchesRegularExpression('/^EMP-[A-Z0-9]{12}$/', $employee->employee_number);
-        $this->assertDatabaseHas('activity_logs', [
+        $this->assertDatabaseHas('activity_log', [
             'event' => 'hr.employee.created',
             'subject_id' => $employee->id,
             'description' => 'Employee record created.',

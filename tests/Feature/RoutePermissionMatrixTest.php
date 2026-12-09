@@ -16,6 +16,7 @@ use App\Models\Bom;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeDocument;
 use App\Models\EmploymentClassification;
 use App\Models\InventorySetting;
 use App\Models\Item;
@@ -40,11 +41,14 @@ use App\Models\UomCategory;
 use App\Models\User;
 use App\Models\WorkCenter;
 use App\Models\Worksite;
+use App\Support\EmployeeDocuments;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Route as LaravelRoute;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\PurchasingRouteFixtures;
@@ -139,6 +143,15 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employees.update' => ['patch', 'hr.employees.manage'],
             'hr.employees.activate' => ['patch', 'hr.employees.manage'],
             'hr.employees.deactivate' => ['patch', 'hr.employees.manage'],
+            'hr.employees.private.show' => ['get', ['hr.employees.private.view', 'hr.employees.private.manage']],
+            'hr.employees.private.reveal' => ['get', 'hr.employees.private.view'],
+            'hr.employees.private.update' => ['patch', 'hr.employees.private.manage'],
+            'hr.employees.private.documents.store' => ['post', 'hr.employees.private.manage'],
+            'hr.employees.private.documents.update' => ['patch', 'hr.employees.private.manage'],
+            'hr.employees.private.documents.download' => ['get', 'hr.employees.private.view'],
+            'hr.employees.payroll-details.show' => ['get', ['hr.payroll.employee_details.view', 'hr.payroll.employee_details.manage']],
+            'hr.employees.payroll-details.reveal' => ['get', 'hr.payroll.employee_details.view'],
+            'hr.employees.payroll-details.update' => ['patch', 'hr.payroll.employee_details.manage'],
             'hr.worksites.index' => ['get', 'hr.worksites.view'],
             'hr.departments.index' => ['get', 'hr.departments.view'],
             'hr.worksites.store' => ['post', 'hr.worksites.manage'],
@@ -329,9 +342,9 @@ class RoutePermissionMatrixTest extends TestCase
             // Writes may legitimately answer 302/422 (status rules, separation of duties); the key must not be the blocker.
             $this->assertNotSame(403, $response->getStatusCode());
             $method === 'get' && $response->assertOk();
-        } elseif ($method === 'get' && ! in_array($name, ['activity.export', 'inventory.opening-balances.template', 'inventory.opening-balances.errors'], true)) {
+        } elseif ($method === 'get' && ! in_array($name, ['activity.export', 'hr.employees.private.documents.download', 'inventory.opening-balances.template', 'inventory.opening-balances.errors'], true)) {
             $response->assertOk();
-        } elseif (in_array($name, ['activity.export', 'inventory.opening-balances.template', 'inventory.opening-balances.errors'], true)) {
+        } elseif (in_array($name, ['activity.export', 'hr.employees.private.documents.download', 'inventory.opening-balances.template', 'inventory.opening-balances.errors'], true)) {
             $response->assertOk()->assertDownload();
         } else {
             $response->assertRedirect();
@@ -391,6 +404,24 @@ class RoutePermissionMatrixTest extends TestCase
         ];
     }
 
+    private function employeeDocumentUrl(string $name): string
+    {
+        $employee = Employee::factory()->create();
+        $document = EmployeeDocument::factory()->create(['employee_id' => $employee->id]);
+
+        if ($name === 'hr.employees.private.documents.download') {
+            $filename = Str::uuid()->toString().'.pdf';
+            Storage::fake(EmployeeDocuments::DISK)->put("{$employee->company_id}/{$employee->id}/{$filename}", "%PDF-1.4\nMatrix document");
+            $document->forceFill([
+                'storage_name' => $filename,
+                'mime_type' => 'application/pdf',
+                'received_at' => now(),
+            ])->save();
+        }
+
+        return route($name, [$employee, $document]);
+    }
+
     private function url(string $name, ?User $actor = null): string
     {
         if (str_starts_with($name, 'inventory.families.')) {
@@ -428,6 +459,10 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employees.show', 'hr.employees.edit', 'hr.employees.update' => route($name, Employee::factory()->create()),
             'hr.employees.activate' => route($name, Employee::factory()->readyForActivation()->create()),
             'hr.employees.deactivate' => route($name, Employee::factory()->active()->create()),
+            'hr.employees.private.show', 'hr.employees.private.reveal', 'hr.employees.private.update',
+            'hr.employees.payroll-details.show', 'hr.employees.payroll-details.reveal', 'hr.employees.payroll-details.update',
+            'hr.employees.private.documents.store' => route($name, Employee::factory()->create()),
+            'hr.employees.private.documents.download', 'hr.employees.private.documents.update' => $this->employeeDocumentUrl($name),
             'hr.worksites.update', 'hr.worksites.deactivate' => route($name, Worksite::factory()->create()),
             'hr.departments.update', 'hr.departments.deactivate' => route($name, Department::factory()->create()),
             'hr.positions.update', 'hr.positions.deactivate' => route($name, JobPosition::factory()->create()),
@@ -470,6 +505,10 @@ class RoutePermissionMatrixTest extends TestCase
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
             'hr.employees.store', 'hr.employees.update' => ['legal_name' => 'Matrix employee'],
+            'hr.employees.private.update' => ['home_address' => 'Matrix address'],
+            'hr.employees.payroll-details.update' => ['tin' => '001234567'],
+            'hr.employees.private.documents.store' => ['category' => 'employment', 'is_required' => '1'],
+            'hr.employees.private.documents.update' => ['is_required' => '0'],
             'hr.worksites.store', 'hr.worksites.update' => ['code' => 'MATRIX', 'name' => 'Matrix worksites', 'address' => '10 Main Street', 'timezone' => 'Asia/Manila'],
             'hr.departments.store', 'hr.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'hr.positions.store' => ['code' => 'MATRIX', 'title' => 'Matrix position', 'department_id' => Department::factory()->create()->id],
