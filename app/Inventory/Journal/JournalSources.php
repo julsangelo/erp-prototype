@@ -2,6 +2,7 @@
 
 namespace App\Inventory\Journal;
 
+use App\Accounting\AccountingSources;
 use App\Inventory\Enums\Feature;
 use App\Models\Company;
 use App\Models\DebitMemo;
@@ -79,6 +80,58 @@ class JournalSources
         }
 
         return $labels;
+    }
+
+    /**
+     * Label and link of source documents of any pair table (a GL journal's source_type and source_id): stock
+     * documents, production orders, items, purchasing documents and registered accounting sources.
+     *
+     * @param  iterable<array{0: string, 1: int|null}>  $sources  [type, id] pairs
+     * @return array<string, array{label: string, href: string|null}> keyed "type#id"
+     */
+    public function sourceLinks(iterable $sources): array
+    {
+        $byType = [];
+
+        foreach ($sources as [$type, $id]) {
+            if ($id !== null) {
+                $byType[$type][$id] = true;
+            }
+        }
+
+        $manufacturing = InventorySetting::current()->enabled(Feature::Manufacturing);
+        $links = [];
+
+        foreach ($byType as $type => $ids) {
+            $ids = array_map('intval', array_keys($ids));
+
+            if (AccountingSources::has($type)) {
+                $links = [...$links, ...AccountingSources::describe(array_map(fn (int $id): array => [$type, $id], $ids))];
+
+                continue;
+            }
+
+            $numbers = $this->numbers($type, $ids);
+            $class = Relation::getMorphedModel($type) ?? $type;
+            $route = match ($class) {
+                StockDocument::class => 'inventory.documents.show',
+                ProductionOrder::class => $manufacturing ? 'manufacturing.orders.show' : null,
+                Item::class => 'inventory.items.show',
+                SupplierInvoice::class => 'purchasing.invoices.show',
+                DebitMemo::class => 'purchasing.debit-memos.show',
+                LandedCost::class => 'purchasing.landed-costs.show',
+                default => null,
+            };
+
+            foreach ($ids as $id) {
+                $links["{$type}#{$id}"] = [
+                    'label' => $numbers[$id] ?? (class_exists($class) ? class_basename($class) : $type)." #{$id}",
+                    'href' => $route !== null && Route::has($route) ? route($route, $id) : null,
+                ];
+            }
+        }
+
+        return $links;
     }
 
     /** Name of a code in the chart of accounts, or '' when the code is not in it. */

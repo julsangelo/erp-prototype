@@ -100,15 +100,15 @@ class LedgerAndScreensTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->has('entries.data', 2)
                 ->where('statusCounts.all', 2)
-                ->where('handOverPending', 1)
-                ->where('sources', [['value' => 'inventory', 'label' => 'Inventory'], ['value' => 'purchasing', 'label' => 'Purchasing']]));
+                ->where('handOverPending', 2)
+                ->where('sources', [['value' => 'inventory', 'label' => 'Inventory'], ['value' => 'purchasing', 'label' => 'Purchasing'], ['value' => 'manual', 'label' => 'Manual']]));
 
         $this->actingAs($this->accountant)->get(route('accounting.journals.index', ['source' => 'purchasing']))
             ->assertInertia(fn (Assert $page) => $page
                 ->has('entries.data', 1)
                 ->where('filters.source', 'purchasing')
                 ->where('entries.data.0.kind', 'purchasing')
-                ->where('entries.data.0.selectable', false)
+                ->where('entries.data.0.selectable', true)
                 ->where('entries.data.0.debit', ['code' => '6420', 'name' => 'Not in chart'])
                 ->where('entries.data.0.credit', ['code' => '2120', 'name' => 'Accrued freight / import costs']));
 
@@ -118,9 +118,9 @@ class LedgerAndScreensTest extends TestCase
                 ->where('entries.data.0.kind', 'inventory')
                 ->where('entries.data.0.selectable', true));
 
-        // Export still hands over inventory entries only.
+        // Export hands over purchase entries too (the accountant holds purchasing.prices.view).
         $this->actingAs($this->accountant)->post(route('accounting.journals.export-csv'))->assertSessionHasNoErrors();
-        $this->assertSame(JournalStatus::Pending->value, DB::table('purchase_journal_entries')->value('status'));
+        $this->assertSame(JournalStatus::Exported->value, DB::table('purchase_journal_entries')->value('status'));
     }
 
     public function test_accounting_settings_are_admin_only_and_saved(): void
@@ -198,7 +198,7 @@ class LedgerAndScreensTest extends TestCase
 
         // The accountant holds purchasing.prices.view and sees both.
         $this->actingAs($this->accountant)->get(route('accounting.journals.index'))
-            ->assertInertia(fn (Assert $page) => $page->has('entries.data', 2)->has('sources', 2));
+            ->assertInertia(fn (Assert $page) => $page->has('entries.data', 2)->has('sources', 3));
     }
 
     public function test_an_edit_only_validates_the_account_columns_that_changed(): void

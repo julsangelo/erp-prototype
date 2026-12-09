@@ -34,7 +34,7 @@ type Account = { code: string; name: string };
 type Entry = {
     id: number;
     key: string;
-    kind: 'inventory' | 'purchasing';
+    kind: 'inventory' | 'purchasing' | 'accounting';
     kind_label: string;
     selectable: boolean;
     date: string;
@@ -52,7 +52,7 @@ type Filters = {
     from: string;
     to: string;
     search: string;
-    source: '' | 'inventory' | 'purchasing';
+    source: string;
     per_page: number;
     page: number;
 };
@@ -111,13 +111,13 @@ export default function JournalEntries({
         | null;
     gl: { enabled: boolean };
     handOverPending: number;
-    sources: { value: 'inventory' | 'purchasing'; label: string }[];
+    sources: { value: string; label: string }[];
     batches: Batch[];
     can: { post: boolean; export: boolean };
 }) {
     const { flash, props } = usePage();
     const errors = (props.errors ?? {}) as Record<string, string>;
-    const [selected, setSelected] = useState<number[]>([]);
+    const [selected, setSelected] = useState<string[]>([]);
     const [search, setSearch] = useState(filters.search);
 
     useEffect(() => {
@@ -154,13 +154,22 @@ export default function JournalEntries({
         (entry) => entry.selectable && entry.status === 'pending',
     );
     const handOverCount = selected.length || handOverPending;
+    const idsOf = (kind: Entry['kind']) =>
+        selected
+            .filter((key) => key.startsWith(kind + '-'))
+            .map((key) => Number(key.slice(kind.length + 1)));
     const handOver = (target: typeof postToGl | typeof exportCsv) =>
         router.post(
             target(),
-            { ...criteria, ids: selected },
+            {
+                ...criteria,
+                ids: idsOf('inventory'),
+                purchasing_ids: idsOf('purchasing'),
+                accounting_ids: idsOf('accounting'),
+            },
             { preserveScroll: true, onSuccess: () => setSelected([]) },
         );
-    const toggle = (id: number) =>
+    const toggle = (id: string) =>
         setSelected((current) =>
             current.includes(id)
                 ? current.filter((value) => value !== id)
@@ -168,7 +177,7 @@ export default function JournalEntries({
         );
     const allSelected =
         pendingOnPage.length > 0 &&
-        pendingOnPage.every((entry) => selected.includes(entry.id));
+        pendingOnPage.every((entry) => selected.includes(entry.key));
     const period =
         filters.from || filters.to
             ? (filters.from || '…') + ' – ' + (filters.to || '…')
@@ -181,7 +190,7 @@ export default function JournalEntries({
         >
             <PageHeader
                 title="Journal entries"
-                subtitle="Debits and credits from inventory and purchasing postings, named from the chart of accounts."
+                subtitle="Debits and credits from inventory, purchasing and accounting postings, named from the chart of accounts."
                 actions={
                     can.post && (
                         <>
@@ -267,10 +276,7 @@ export default function JournalEntries({
                         value={filters.source || ALL_SOURCES}
                         onChange={(value) =>
                             go({
-                                source:
-                                    value === ALL_SOURCES
-                                        ? ''
-                                        : (value as Filters['source']),
+                                source: value === ALL_SOURCES ? '' : value,
                             })
                         }
                         options={
@@ -328,7 +334,7 @@ export default function JournalEntries({
                                                 allSelected
                                                     ? []
                                                     : pendingOnPage.map(
-                                                          (entry) => entry.id,
+                                                          (entry) => entry.key,
                                                       ),
                                             )
                                         }
@@ -359,10 +365,10 @@ export default function JournalEntries({
                                                         entry.id
                                                     }
                                                     checked={selected.includes(
-                                                        entry.id,
+                                                        entry.key,
                                                     )}
                                                     onChange={() =>
-                                                        toggle(entry.id)
+                                                        toggle(entry.key)
                                                     }
                                                 />
                                             )}
@@ -480,9 +486,9 @@ export default function JournalEntries({
                         Posted; every account must be active in the chart of
                         accounts. With external software, export CSV; entries
                         become Exported and are locked. Nothing is edited. A
-                        reversal document creates opposite entries. Purchasing
-                        entries are listed here and handed over from their
-                        documents.
+                        reversal document creates opposite entries. Inventory,
+                        purchasing and accounting entries (payables, assets,
+                        opening balances) are handed over the same way.
                     </p>
                     {batches.length > 0 && (
                         <>

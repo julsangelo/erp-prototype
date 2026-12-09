@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Inventory;
 
+use App\Accounting\AccountingSources;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\InventoryPages;
 use App\Inventory\Enums\JournalStatus;
 use App\Inventory\Format;
 use App\Inventory\Journal\JournalService;
 use App\Inventory\Journal\JournalSources;
+use App\Models\AccountingJournalEntry;
 use App\Models\Company;
 use App\Models\InventoryJournalEntry;
 use App\Models\JournalExportBatch;
@@ -23,9 +25,11 @@ use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Journal entries from inventory and purchasing (Source filter), with account names from the chart of accounts:
- * list (amounts need inventory.costs.view), Post to GL and CSV export of inventory entries
- * (accounting.journals.post; export and re-download also need inventory.costs.view).
+ * Journal entries from inventory, purchasing and the accounting modules (Source filter), with account names from
+ * the chart of accounts: list (amounts need inventory.costs.view), Post to GL and CSV export
+ * (accounting.journals.post; export and re-download also need inventory.costs.view). Purchase entries are listed
+ * and handed over only for purchasing.prices.view; accounting entries for accounting.ledger.view or
+ * accounting.journals.post.
  */
 class JournalEntryController extends Controller
 {
@@ -56,12 +60,12 @@ class JournalEntryController extends Controller
 
         $rows = collect($entries->items());
         $idsOf = fn (string $kind): array => $rows->where('kind', $kind)->pluck('id')->map(fn ($id): int => (int) $id)->all();
-        $inventory = InventoryJournalEntry::query()->whereKey($idsOf(JournalService::SOURCE_INVENTORY))->get()->keyBy('id');
-        $purchasing = PurchaseJournalEntry::query()->with('source')->whereKey($idsOf(JournalService::SOURCE_PURCHASING))->get()->keyBy('id');
-        $labels = [
-            JournalService::SOURCE_INVENTORY => $this->sources->labels($inventory->values()),
-            JournalService::SOURCE_PURCHASING => $this->sources->purchaseLabels($purchasing->values()),
-        ];
+        $labels = $this->journals->labels([
+            JournalService::SOURCE_INVENTORY => InventoryJournalEntry::query()->whereKey($idsOf(JournalService::SOURCE_INVENTORY))->get(),
+            JournalService::SOURCE_PURCHASING => PurchaseJournalEntry::query()->with('source')->whereKey($idsOf(JournalService::SOURCE_PURCHASING))->get(),
+            JournalService::SOURCE_ACCOUNTING => AccountingJournalEntry::query()->whereKey($idsOf(JournalService::SOURCE_ACCOUNTING))->get(),
+        ]);
+        $sourceTypes = AccountingJournalEntry::query()->whereKey($idsOf(JournalService::SOURCE_ACCOUNTING))->pluck('source_type', 'id')->all();
         $totals = $costs ? $this->journals->totalsByAccount($criteria) : [];
         $names = $this->sources->accountNames([
             ...$rows->pluck('debit_account')->all(),
@@ -80,7 +84,7 @@ class JournalEntryController extends Controller
                 'posted' => (int) ($counts[JournalStatus::Posted->value] ?? 0),
                 'exported' => (int) ($counts[JournalStatus::Exported->value] ?? 0),
             ],
-            'entries' => $entries->through(function (stdClass $row) use ($labels, $account, $costs): array {
+            'entries' => $entries->through(function (stdClass $row) use ($labels, $account, $costs, $sourceTypes): array {
                 $kind = (string) $row->kind;
                 $status = JournalStatus::from((string) $row->status);
 
@@ -88,11 +92,15 @@ class JournalEntryController extends Controller
                     'id' => (int) $row->id,
                     'key' => "{$kind}-{$row->id}",
                     'kind' => $kind,
-                    'kind_label' => $kind === JournalService::SOURCE_PURCHASING ? 'Purchasing' : 'Inventory',
-                    // Post to GL and Export CSV hand over inventory entries; purchasing entries are listed only.
-                    'selectable' => $kind === JournalService::SOURCE_INVENTORY,
+                    'kind_label' => match ($kind) {
+                        JournalService::SOURCE_PURCHASING => 'Purchasing',
+                        JournalService::SOURCE_ACCOUNTING => AccountingSources::group((string) ($sourceTypes[(int) $row->id] ?? '')),
+                        default => 'Inventory',
+                    },
+                    // Every listed entry can be handed over: the list only holds the kinds the user may see.
+                    'selectable' => true,
                     'date' => CarbonImmutable::parse((string) $row->entry_date)->toDateString(),
-                    'source' => $labels[$kind][(int) $row->id] ?? ['label' => '—', 'href' => null],
+                    'source' => $labels["{$kind}#{$row->id}"] ?? ['label' => '—', 'href' => null],
                     'debit' => $account((string) $row->debit_account),
                     'credit' => $account((string) $row->credit_account),
                     'amount' => $costs ? Format::money((string) $row->amount) : null,
@@ -102,10 +110,7 @@ class JournalEntryController extends Controller
                     'status_label' => $status->label(),
                 ];
             }),
-            'sources' => array_filter([
-                ['value' => JournalService::SOURCE_INVENTORY, 'label' => 'Inventory'],
-                $this->purchaseRowsVisible() ? ['value' => JournalService::SOURCE_PURCHASING, 'label' => 'Purchasing'] : null,
-            ]),
+            'sources' => $this->sourceOptions(),
             'totals' => $costs ? array_map(fn (array $row): array => [
                 'code' => $row['code'],
                 'name' => $names[$row['code']] ?? 'Not in chart',
@@ -113,8 +118,8 @@ class JournalEntryController extends Controller
                 'credit' => $row['credit']->isZero() ? '' : Format::money($row['credit']),
             ], $totals) : null,
             'gl' => ['enabled' => JournalService::glEnabled()],
-            // Post to GL and Export CSV hand over pending inventory entries only.
-            'handOverPending' => $this->journals->query([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
+            // Post to GL and Export CSV hand over every pending entry the user can see that matches the filters.
+            'handOverPending' => $this->journals->pendingCount($criteria),
             'batches' => $canPost && $costs ? JournalExportBatch::query()
                 ->with('exporter:id,name')
                 ->where('company_id', Company::current()->id)
@@ -185,9 +190,38 @@ class JournalEntryController extends Controller
         }, "journal-entries-{$batch->number}.csv", ['Content-Type' => 'text/csv']);
     }
 
-    private function purchaseRowsVisible(): bool
+    /**
+     * Pair tables the user may see: purchase entries carry purchase amounts (purchasing.prices.view), accounting
+     * entries come from payables, assets and journals (accounting.ledger.view or accounting.journals.post).
+     *
+     * @return list<string>
+     */
+    private function kinds(): array
     {
-        return Gate::allows('purchasing.prices.view');
+        return array_values(array_filter([
+            JournalService::SOURCE_INVENTORY,
+            Gate::allows('purchasing.prices.view') ? JournalService::SOURCE_PURCHASING : null,
+            Gate::any(['accounting.ledger.view', 'accounting.journals.post']) ? JournalService::SOURCE_ACCOUNTING : null,
+        ]));
+    }
+
+    /** @return list<array{value: string, label: string}> */
+    private function sourceOptions(): array
+    {
+        $kinds = $this->kinds();
+        $options = [['value' => JournalService::SOURCE_INVENTORY, 'label' => 'Inventory']];
+
+        if (in_array(JournalService::SOURCE_PURCHASING, $kinds, true)) {
+            $options[] = ['value' => JournalService::SOURCE_PURCHASING, 'label' => 'Purchasing'];
+        }
+
+        if (in_array(JournalService::SOURCE_ACCOUNTING, $kinds, true)) {
+            foreach (JournalService::accountingSources() as $value => $label) {
+                $options[] = ['value' => $value, 'label' => $label];
+            }
+        }
+
+        return $options;
     }
 
     /** @return array{status: string, from: string, to: string, search: string, source: string, per_page: int, page: int} */
@@ -195,8 +229,7 @@ class JournalEntryController extends Controller
     {
         $status = $this->value($request, 'status');
         $source = $this->value($request, 'source');
-        // Purchase entries carry purchase amounts: without purchasing.prices.view only inventory entries are listed.
-        $sources = $this->purchaseRowsVisible() ? [JournalService::SOURCE_INVENTORY, JournalService::SOURCE_PURCHASING] : [JournalService::SOURCE_INVENTORY];
+        $sources = array_column($this->sourceOptions(), 'value');
         $page = filter_var($request->input('page'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $perPage = filter_var($request->input('per_page'), FILTER_VALIDATE_INT);
 
@@ -205,7 +238,7 @@ class JournalEntryController extends Controller
             'from' => $this->date($request, 'from'),
             'to' => $this->date($request, 'to'),
             'search' => mb_substr($this->value($request, 'search'), 0, 100),
-            'source' => in_array($source, $sources, true) ? $source : (count($sources) === 1 ? JournalService::SOURCE_INVENTORY : ''),
+            'source' => in_array($source, $sources, true) ? $source : (count($sources) === 1 ? $sources[0] : ''),
             'per_page' => in_array($perPage, [20, 50, 100], true) ? $perPage : 20,
             'page' => $page ?: 1,
         ];
@@ -213,11 +246,11 @@ class JournalEntryController extends Controller
 
     /**
      * @param  array{status: string, from: string, to: string, search: string, source: string, per_page: int, page: int}  $filters
-     * @return array{status: string, from: string, to: string, search: string, source: string}
+     * @return array{status: string, from: string, to: string, search: string, source: string, kinds: list<string>}
      */
     private function criteria(array $filters): array
     {
-        return ['status' => $filters['status'], 'from' => $filters['from'], 'to' => $filters['to'], 'search' => $filters['search'], 'source' => $filters['source']];
+        return ['status' => $filters['status'], 'from' => $filters['from'], 'to' => $filters['to'], 'search' => $filters['search'], 'source' => $filters['source'], 'kinds' => $this->kinds()];
     }
 
     /**
@@ -236,16 +269,30 @@ class JournalEntryController extends Controller
         ], fn (string|int $value): bool => $value !== '');
     }
 
-    /** @return list<int> */
+    /**
+     * Selected entries per pair table: `ids` (inventory), `purchasing_ids`, `accounting_ids`.
+     *
+     * @return array<string, list<int>>
+     */
     private function ids(Request $request): array
     {
-        $request->validate([
-            'ids' => ['nullable', 'array', 'max:1000'],
-            'ids.*' => ['integer', 'min:1'],
-        ]);
-        $ids = $request->input('ids');
+        $fields = ['ids' => JournalService::SOURCE_INVENTORY, 'purchasing_ids' => JournalService::SOURCE_PURCHASING, 'accounting_ids' => JournalService::SOURCE_ACCOUNTING];
+        $rules = [];
 
-        return is_array($ids) ? array_values(array_unique(array_map('intval', $ids))) : [];
+        foreach (array_keys($fields) as $field) {
+            $rules[$field] = ['nullable', 'array', 'max:1000'];
+            $rules["{$field}.*"] = ['integer', 'min:1'];
+        }
+
+        $request->validate($rules);
+        $ids = [];
+
+        foreach ($fields as $field => $kind) {
+            $values = $request->input($field);
+            $ids[$kind] = is_array($values) ? array_values(array_unique(array_map('intval', $values))) : [];
+        }
+
+        return $ids;
     }
 
     private function value(Request $request, string $key): string

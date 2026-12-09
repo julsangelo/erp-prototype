@@ -7,10 +7,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * One balanced general-ledger journal per source document, created by "Post to GL".
+ * One balanced general-ledger journal per source document, created by "Post to GL": numbered GL-YYYY-NNNN,
+ * dated the latest entry date (period YYYY-MM), with one debit and one credit line per journal entry.
  *
  * @property int $id
  * @property int $company_id
+ * @property string|null $number GL-YYYY-NNNN (null on journals posted before the built-in ledger)
+ * @property string|null $period YYYY-MM
  * @property string $source_type
  * @property int|null $source_id
  * @property string|null $source_label
@@ -25,6 +28,12 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class GlJournal extends Model
 {
     protected $guarded = ['id'];
+
+    /** @return HasMany<GlJournalLine, $this> */
+    public function lines(): HasMany
+    {
+        return $this->hasMany(GlJournalLine::class)->orderBy('id');
+    }
 
     /** @return HasMany<InventoryJournalEntry, $this> */
     public function entries(): HasMany
