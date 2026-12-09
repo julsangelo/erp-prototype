@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Accounting\AccountingJournal;
 use App\Accounting\BooksLock;
 use App\Accounting\ChartResolver;
 use App\Accounting\LegacyAccountSync;
@@ -9,6 +10,7 @@ use App\Models\AccountingJournalEntry;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\ItemCategory;
+use App\Models\ManualJournal;
 use App\Models\PurchaseJournalEntry;
 use App\Models\PurchasingSetting;
 use App\Models\ReasonCode;
@@ -41,5 +43,13 @@ class AccountingServiceProvider extends ServiceProvider
         InventoryJournalEntry::creating($lock);
         PurchaseJournalEntry::creating($lock);
         AccountingJournalEntry::creating($lock);
+
+        AccountingJournal::registerSource(
+            ManualJournal::SOURCE_TYPE,
+            'Manual journal',
+            fn (int $id): string => route('accounting.opening-balances.index', ['journal' => $id]),
+            fn (array $ids): array => ManualJournal::query()->whereKey($ids)->pluck('number', 'id')->map(fn ($number): string => (string) $number)->all(),
+            'Manual',
+        );
     }
 }

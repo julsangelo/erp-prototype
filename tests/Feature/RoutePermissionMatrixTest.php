@@ -194,6 +194,17 @@ class RoutePermissionMatrixTest extends TestCase
             'accounting.mapping.dismiss-review' => ['post', 'accounting.accounts.manage'],
             'accounting.settings.edit' => ['get', 'accounting.settings.manage'],
             'accounting.settings.update' => ['put', 'accounting.settings.manage'],
+            'accounting.bank-accounts.store' => ['post', 'accounting.settings.manage'],
+            'accounting.bank-accounts.update' => ['put', 'accounting.settings.manage'],
+            'accounting.ledger.index' => ['get', 'accounting.ledger.view'],
+            'accounting.ledger.export-xlsx' => ['get', 'accounting.ledger.view'],
+            'accounting.trial-balance.index' => ['get', 'accounting.ledger.view'],
+            'accounting.trial-balance.export-xlsx' => ['get', 'accounting.ledger.view'],
+            'accounting.opening-balances.index' => ['get', ['accounting.journals.create', 'accounting.journals.post']],
+            'accounting.opening-balances.store' => ['post', 'accounting.journals.create'],
+            'accounting.opening-balances.update' => ['put', 'accounting.journals.create'],
+            'accounting.opening-balances.destroy' => ['delete', 'accounting.journals.create'],
+            'accounting.opening-balances.post' => ['post', 'accounting.journals.post'],
         ];
     }
 

@@ -46,6 +46,7 @@ class PermissionCatalogue
         'accounting.journals.post' => ['Post journal entries', 'purchasing_accounting', 'Post journal entries to the GL', true, ['admin', 'accountant']],
         'accounting.ledger.view' => ['View chart of accounts, general ledger and trial balance', 'accounting', 'See the chart of accounts and the account mapping', true, ['admin', 'accountant', 'finance']],
         'accounting.accounts.manage' => ['Manage chart of accounts and account mapping', 'accounting', 'Add, rename, review and archive accounts; map system roles to accounts', true, ['admin', 'accountant']],
+        'accounting.journals.create' => ['Prepare GL opening balances and manual journals', 'accounting', 'Prepare GL opening balances (OBJ-) and manual journals; someone else posts them', true, ['admin', 'accountant']],
         'accounting.settings.manage' => ['Accounting settings: ledger, fiscal year, books closed, bank accounts, numbering', 'accounting', 'Choose the ledger, fiscal year and accounts per warehouse; load the default chart', true, ['admin']],
         'purchasing.requests.create' => ['Create purchase requests', 'purchasing', 'Draft and submit purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer']],
         'purchasing.requests.approve' => ['Approve purchase requests', 'purchasing', 'Approve or reject purchase requests', true, ['admin', 'department_head', 'ops_head']],
