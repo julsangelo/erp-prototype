@@ -9,7 +9,7 @@ namespace App\Approvals;
 enum ApproverType: string
 {
     case Role = 'role';
-    case DepartmentHead = 'department_head';
+    case DepartmentHead = 'head_of_department';
     case User = 'user';
 
     public function label(): string

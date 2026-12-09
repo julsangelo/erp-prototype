@@ -5,10 +5,13 @@ namespace Tests\Feature\Purchasing;
 use App\Approvals\ApprovalInbox;
 use App\Approvals\ApprovalService;
 use App\Approvals\ApproverType;
+use App\Approvals\HasApprovalRequester;
 use App\Approvals\InboxEntry;
 use App\Models\ApprovalRule;
 use App\Models\ApprovalStep;
 use App\Models\Department;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseRequest;
 use App\Models\Role;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
@@ -90,7 +93,8 @@ class ApprovalStepTargetsTest extends TestCase
         [$step] = $this->approvals->start($document);
 
         $this->assertSame($this->deputy->id, $step->assigned_user_id);
-        $this->assertSame('Head of PROD: E. Bautista', $this->stepOf($document, 1)->targetLabel());
+        $this->assertSame(ApprovalStep::ASSIGNED_AS_DEPUTY, $step->assigned_as);
+        $this->assertSame('Head of PROD (deputy): E. Bautista', $this->stepOf($document, 1)->targetLabel());
     }
 
     public function test_without_a_usable_head_or_deputy_the_step_falls_back_to_the_role(): void
@@ -298,7 +302,7 @@ class ApprovalStepTargetsTest extends TestCase
                 'min_amount' => '0',
                 'max_amount' => null,
                 'approvers' => [
-                    ['type' => 'department_head', 'fallback_role_id' => $ops, 'role_id' => $financeRole],
+                    ['type' => 'head_of_department', 'fallback_role_id' => $ops, 'role_id' => $financeRole],
                     ['type' => 'user', 'user_id' => $finance->id, 'fallback_role_id' => $financeRole],
                     ['type' => 'role', 'role_id' => $ops, 'fallback_role_id' => $financeRole],
                 ],
@@ -333,7 +337,7 @@ class ApprovalStepTargetsTest extends TestCase
             'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, 'approvers' => $approvers]],
         ]);
 
-        $put([['type' => 'department_head'], ['type' => 'user', 'fallback_role_id' => $ops], ['type' => 'role']])
+        $put([['type' => 'head_of_department'], ['type' => 'user', 'fallback_role_id' => $ops], ['type' => 'role']])
             ->assertSessionHasErrors([
                 'bands.0.approvers.0.fallback_role_id' => 'Select a fallback role for when this person cannot approve.',
                 'bands.0.approvers.1.user_id' => 'Select the person who approves this step.',
@@ -352,6 +356,204 @@ class ApprovalStepTargetsTest extends TestCase
             ->assertSessionHasErrors(['bands.0.approvers' => 'Pick a different person for each step.']);
 
         $this->assertSame(5, ApprovalRule::query()->where('document_type', ApprovalDocumentType::PurchaseOrder)->where('status', 'active')->count());
+    }
+
+    public function test_a_named_step_whose_user_approved_an_earlier_role_step_goes_to_the_fallback_role(): void
+    {
+        $ops = User::factory()->withRole('ops_head')->create(['name' => 'K. Uy']);
+        $this->matrix([
+            ['type' => ApproverType::Role, 'role' => 'ops_head'],
+            ['type' => ApproverType::User, 'user' => $ops->id, 'fallback' => 'department_head'],
+        ]);
+        $document = $this->fakeDocument('1000');
+        [, $second] = $this->approvals->start($document);
+        $this->assertSame($ops->id, $second->assigned_user_id);
+
+        $this->approvals->approve($document, $ops);
+
+        $step = $this->stepOf($document, 2);
+        $this->assertSame('Named: K. Uy – unavailable, Department head (fallback)', $step->targetLabel());
+        $this->assertFalse($this->approvals->canAct($ops, $step, $document));
+        $this->assertTrue($this->approvals->canAct($this->head, $step, $document));
+        $this->assertSame([$document->id], array_map(fn (InboxEntry $entry): int => $entry->document->approvalDocumentId(), app(ApprovalInbox::class)->for($this->head)));
+
+        $this->approvals->approve($document, $this->head);
+        $this->assertSame('approved', $document->fresh()?->status);
+    }
+
+    public function test_an_assignee_deactivated_after_submit_hands_the_step_to_the_fallback_role(): void
+    {
+        $this->headMatrix();
+        $document = $this->fakeDocument('1000', attributes: ['department_id' => $this->production->id]);
+        $this->approvals->start($document);
+        $ops = User::factory()->withRole('ops_head')->create();
+        $this->assertFalse($this->approvals->canAct($ops, $this->stepOf($document, 1), $document));
+
+        $this->head->update(['status' => UserStatus::Inactive]);
+
+        $step = $this->stepOf($document, 1);
+        $this->assertSame('Head of PROD: M. Reyes – unavailable, Operations head (fallback)', $step->targetLabel());
+        $this->assertTrue($this->approvals->canAct($ops, $step, $document));
+        $this->assertFalse($this->approvals->canAct($this->deputy, $step, $document));
+        // users.manage holders are the last resort, as on role steps.
+        $this->assertTrue($this->approvals->canAct(User::factory()->admin()->create(), $step, $document));
+        $this->assertCount(1, app(ApprovalInbox::class)->for($ops));
+        $this->assertSame([], app(ApprovalInbox::class)->for($this->deputy));
+
+        $this->approvals->approve($document, $ops);
+        $this->assertSame('approved', $document->fresh()?->status);
+    }
+
+    public function test_an_assignee_who_loses_the_permission_hands_the_step_to_the_fallback_role(): void
+    {
+        $this->headMatrix();
+        $document = $this->fakeDocument('1000', attributes: ['department_id' => $this->production->id]);
+        $this->approvals->start($document);
+
+        $this->head->update(['role_id' => Role::forKey('buyer')->id]);
+
+        $ops = User::factory()->withRole('ops_head')->create();
+        $this->assertTrue($this->approvals->canAct($ops, $this->stepOf($document, 1), $document));
+        $this->assertSame(1, app(ApprovalInbox::class)->counts(app(ApprovalInbox::class)->for($ops))['purchase_order']);
+    }
+
+    public function test_an_unavailable_assignee_without_a_fallback_role_leaves_the_step_to_any_approver(): void
+    {
+        $this->matrix([['type' => ApproverType::User, 'user' => $this->head->id]]);
+        $document = $this->fakeDocument('1000');
+        $this->approvals->start($document);
+        $this->head->update(['status' => UserStatus::Inactive]);
+
+        $step = $this->stepOf($document, 1);
+        $this->assertSame('Named: M. Reyes – unavailable, any approver', $step->targetLabel());
+        $this->assertTrue($this->approvals->canAct(User::factory()->withRole('finance')->create(), $step, $document));
+    }
+
+    public function test_another_role_holder_cannot_approve_or_reject_an_assigned_step_over_http(): void
+    {
+        $this->headMatrix();
+        $document = $this->fakeDocument('1000', attributes: ['department_id' => $this->production->id]);
+        [$step] = $this->approvals->start($document);
+        $other = User::factory()->withRole('department_head')->create();
+
+        $this->actingAs($other)->post(route('purchasing.approvals.approve', $step), ['comment' => 'OK'])->assertForbidden();
+        $this->actingAs($other)->post(route('purchasing.approvals.reject', $step), ['comment' => 'No'])->assertForbidden();
+        $this->actingAs(User::factory()->admin()->create())->post(route('purchasing.approvals.approve', $step))->assertForbidden();
+
+        $this->assertSame('waiting', $this->stepOf($document, 1)->status->value);
+        $this->actingAs($this->head)->post(route('purchasing.approvals.approve', $step))->assertSessionHasNoErrors()->assertRedirect();
+        $this->assertSame('approved', $document->fresh()?->status);
+    }
+
+    public function test_an_archived_department_has_no_head_at_resolve_time(): void
+    {
+        $this->headMatrix();
+        $this->production->update(['status' => 'archived']);
+        $document = $this->fakeDocument('1000', attributes: ['department_id' => $this->production->id]);
+
+        [$step] = $this->approvals->start($document);
+
+        $this->assertNull($step->assigned_user_id);
+        $this->assertSame(Role::forKey('ops_head')->id, $step->approver_role_id);
+    }
+
+    public function test_the_requester_decides_the_department_and_cannot_approve(): void
+    {
+        $this->headMatrix();
+        $creator = User::factory()->withRole('buyer')->create();
+        $requester = User::factory()->withRole('warehouse_clerk')->create(['department_id' => $this->production->id]);
+
+        $document = $this->requestedDocument($creator, $requester);
+        [$step] = $this->approvals->start($document);
+        $this->assertSame($this->head->id, $step->assigned_user_id);
+        $this->assertSame(ApprovalStep::ASSIGNED_AS_HEAD, $step->assigned_as);
+
+        // The head asked for it (someone else keyed it in): the deputy approves.
+        $this->head->forceFill(['department_id' => $this->production->id])->save();
+        $byHead = $this->requestedDocument($creator, $this->head);
+        [$deputyStep] = $this->approvals->start($byHead);
+        $this->assertSame($this->deputy->id, $deputyStep->assigned_user_id);
+        $this->assertSame(ApprovalStep::ASSIGNED_AS_DEPUTY, $deputyStep->assigned_as);
+
+        $request = new PurchaseRequest;
+        $request->created_by = $creator->id;
+        $this->assertSame($creator->id, $request->approvalRequesterId());
+        $request->requested_by = $requester->id;
+        $this->assertSame($requester->id, $request->approvalRequesterId());
+
+        $order = new PurchaseOrder;
+        $order->buyer_id = $requester->id;
+        $this->assertSame($requester->id, $order->approvalRequesterId());
+        $order->created_by = $creator->id;
+        $this->assertSame($creator->id, $order->approvalRequesterId());
+    }
+
+    public function test_the_deputy_label_comes_from_the_step_not_from_todays_head(): void
+    {
+        $this->headMatrix();
+        $document = $this->fakeDocument('1000', $this->head, ['department_id' => $this->production->id]);
+        $this->approvals->start($document);
+
+        $this->production->update(['head_user_id' => null]);
+        $this->assertSame('Head of PROD (deputy): E. Bautista', app(ApprovalService::class)->steps($document)->first()?->targetLabel());
+
+        $this->production->update(['head_user_id' => $this->deputy->id, 'deputy_user_id' => null]);
+        $this->assertSame('Head of PROD (deputy): E. Bautista', app(ApprovalService::class)->steps($document)->first()?->targetLabel());
+    }
+
+    public function test_a_new_round_after_a_rejection_resolves_to_the_current_head(): void
+    {
+        $this->headMatrix();
+        $document = $this->fakeDocument('1000', attributes: ['department_id' => $this->production->id]);
+        $this->approvals->start($document);
+        $this->approvals->reject($document, $this->head, 'Wrong supplier');
+
+        $newHead = User::factory()->withRole('department_head')->create(['name' => 'N. Gomez']);
+        $this->production->update(['head_user_id' => $newHead->id]);
+        $document->update(['status' => 'for_approval']);
+
+        [$step] = $this->approvals->start($document);
+
+        $this->assertSame($newHead->id, $step->assigned_user_id);
+        $this->assertSame('Head of PROD: N. Gomez', app(ApprovalService::class)->steps($document)->first()?->targetLabel());
+        $this->assertFalse($this->approvals->canAct($this->head, $this->stepOf($document, 1), $document));
+    }
+
+    public function test_the_matrix_refuses_a_fallback_role_without_the_approve_permission_and_archived_departments(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $archived = Department::factory()->archived()->create();
+        $active = fn (): int => ApprovalRule::query()->where('document_type', ApprovalDocumentType::PurchaseOrder)->where('status', 'active')->count();
+        $before = $active();
+        $put = fn (array $band) => $this->put(route('purchasing.approval-rules.update'), [
+            'document_type' => 'purchase_order',
+            'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, ...$band]],
+        ]);
+
+        $put(['approvers' => [['type' => 'head_of_department', 'fallback_role_id' => Role::forKey('buyer')->id]]])
+            ->assertSessionHasErrors(['bands.0.approvers.0.fallback_role_id' => 'Buyer cannot approve purchase orders. Pick a role with the approve permission.']);
+        $put(['department_id' => $archived->id, 'approvers' => [['type' => 'role', 'role_id' => Role::forKey('finance')->id]]])
+            ->assertSessionHasErrors(['bands.0.department_id' => 'This department is archived. Pick an active department.']);
+
+        $this->assertSame($before, $active());
+    }
+
+    /** A fake document that names a requester other than its creator. */
+    private function requestedDocument(User $creator, User $requester): FakeApprovalDocument
+    {
+        $document = new class extends FakeApprovalDocument implements HasApprovalRequester
+        {
+            public ?int $requesterId = null;
+
+            public function approvalRequesterId(): ?int
+            {
+                return $this->requesterId;
+            }
+        };
+        $document->fill(['amount' => '1000', 'created_by' => $creator->id])->save();
+        $document->requesterId = $requester->id;
+
+        return $document;
     }
 
     /** Purchase orders: one "Head of requesting department" step, Operations head as the fallback. */

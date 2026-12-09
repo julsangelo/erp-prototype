@@ -44,7 +44,7 @@ class DepartmentController extends Controller
                 'cost_centre_code' => $department->cost_centre_code,
                 'members' => $department->members->sortBy('name')->map(fn (User $user): array => ['id' => $user->id, 'name' => $user->name])->values()->all(),
             ])->all(),
-            'approvers' => array_map(fn (array $approver): array => ['id' => $approver['id'], 'name' => $approver['name']], ApproverDirectory::approvers()),
+            'approvers' => array_map(fn (array $approver): array => ['id' => $approver['id'], 'name' => $approver['name']], ApproverDirectory::approvers(ApproverDirectory::headKeys())),
             'users' => User::query()
                 ->where('status', UserStatus::Active)
                 ->orderBy('name')
@@ -126,20 +126,26 @@ class DepartmentController extends Controller
 
     /**
      * Make the given users the department's members: users listed move here from any other department
-     * (a user belongs to one department at most), members left out lose their department.
+     * (a user belongs to one department at most), members left out lose their department. The head and
+     * deputy are always members, even when the list leaves them out. Last write wins: saving another
+     * department later can move a person (even this department's head) away again.
      *
-     * @param  list<int>|null  $userIds  null = members unchanged
+     * @param  list<int>|null  $userIds  null = members unchanged (apart from the head and deputy)
      */
     private function assignMembers(Department $department, ?array $userIds): void
     {
-        if ($userIds === null) {
-            return;
-        }
+        $leaders = array_values(array_filter([$department->head_user_id, $department->deputy_user_id], fn (?int $id): bool => $id !== null));
 
-        User::query()
-            ->where('department_id', $department->id)
-            ->whereNotIn('id', $userIds === [] ? [0] : $userIds)
-            ->update(['department_id' => null]);
+        if ($userIds === null) {
+            $userIds = $leaders;
+        } else {
+            $userIds = array_values(array_unique([...$userIds, ...$leaders]));
+
+            User::query()
+                ->where('department_id', $department->id)
+                ->whereNotIn('id', $userIds === [] ? [0] : $userIds)
+                ->update(['department_id' => null]);
+        }
 
         if ($userIds !== []) {
             User::query()->whereKey($userIds)->update(['department_id' => $department->id]);

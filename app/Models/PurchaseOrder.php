@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Approvals\Approvable;
+use App\Approvals\HasApprovalRequester;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\MatchMode;
 use App\Purchasing\Enums\PurchaseOrderStatus;
@@ -83,7 +84,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'fx_rate', 'payment_terms_days', 'match_mode', 'notes',
     'is_dropship', 'dropship_customer_name', 'dropship_contact', 'dropship_phone', 'dropship_address', 'dropship_customer_ref',
 ])]
-class PurchaseOrder extends Model implements Approvable
+class PurchaseOrder extends Model implements Approvable, HasApprovalRequester
 {
     protected $attributes = [
         'status' => 'draft',
@@ -153,6 +154,12 @@ class PurchaseOrder extends Model implements Approvable
     public function approvalDepartmentId(): ?int
     {
         return $this->department_id;
+    }
+
+    /** Whoever raised the order (its creator, else its buyer), also while an amendment by someone else waits. */
+    public function approvalRequesterId(): ?int
+    {
+        return $this->created_by ?? $this->buyer_id;
     }
 
     /**

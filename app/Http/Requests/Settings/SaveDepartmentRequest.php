@@ -19,7 +19,7 @@ use Illuminate\Validation\Validator;
 
 /**
  * Add or edit a department: code, name, status, head, deputy, cost centre and the users assigned to it.
- * A head or deputy must be an active user holding at least one approve permission.
+ * A head or deputy must be an active user who can approve purchase requests or orders.
  */
 class SaveDepartmentRequest extends FormRequest
 {
@@ -80,7 +80,7 @@ class SaveDepartmentRequest extends FormRequest
 
                     if ($user->status !== UserStatus::Active || $user->setup_pending) {
                         $validator->errors()->add($field, "{$user->name} is not an active user. Pick someone else.");
-                    } elseif (! ApproverDirectory::canApproveSomething($user)) {
+                    } elseif (! ApproverDirectory::canHeadDepartment($user)) {
                         $validator->errors()->add($field, "{$user->name} cannot approve purchase requests or orders. Pick someone with an approve permission.");
                     }
                 }

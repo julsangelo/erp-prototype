@@ -347,7 +347,7 @@ class PurchasingSettingsTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('canManageDepartments', true)
                 ->has('approverTypes', 3)
-                ->where('approverTypes.1', ['value' => 'department_head', 'label' => 'Head of requesting department'])
+                ->where('approverTypes.1', ['value' => 'head_of_department', 'label' => 'Head of requesting department'])
                 ->has('approverUsers'));
     }
 

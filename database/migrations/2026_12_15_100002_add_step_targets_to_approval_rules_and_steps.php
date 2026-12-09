@@ -31,6 +31,8 @@ return new class extends Migration
             $table->string('approver_type', 20)->default('role');
             $table->foreignId('assigned_user_id')->nullable()->constrained('users')->nullOnDelete();
             $table->foreignId('fallback_role_id')->nullable()->constrained('roles')->nullOnDelete();
+            // Why the assignee got the step (head, deputy or user), so labels never depend on today's head.
+            $table->string('assigned_as', 10)->nullable();
         });
     }
 
@@ -39,7 +41,7 @@ return new class extends Migration
         Schema::table('approval_steps', function (Blueprint $table): void {
             $table->dropConstrainedForeignId('assigned_user_id');
             $table->dropConstrainedForeignId('fallback_role_id');
-            $table->dropColumn('approver_type');
+            $table->dropColumn(['approver_type', 'assigned_as']);
         });
 
         // Head and named-user rules go back to their fallback role; a rule left without any role cannot exist

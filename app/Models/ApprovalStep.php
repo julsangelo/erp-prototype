@@ -12,9 +12,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * One step of a document's approval round. The target is resolved once at submit: a step with
- * assigned_user_id waits for that person only; otherwise it is a role step (approver_role_id, or
- * anyone with the approve permission when null). A head or named-user step nobody could be
- * assigned to "fell back": it is a role step for its fallback role.
+ * assigned_user_id waits for that person (assigned_as says whether as head, deputy or named user)
+ * while they can still act on it; otherwise it is a role step (approver_role_id, or anyone with
+ * the approve permission when null). A head or named-user step nobody could be assigned to "fell
+ * back": it is a role step for its fallback role. An assigned step whose assignee can no longer act
+ * (inactive, lost the permission, ...) is treated as a step of its fallback role; see ApprovalService.
  *
  * @property int $id
  * @property int $company_id
@@ -25,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property ApproverType $approver_type
  * @property int|null $approver_role_id
  * @property int|null $assigned_user_id
+ * @property string|null $assigned_as
  * @property int|null $fallback_role_id
  * @property int|null $approver_id
  * @property ApprovalStepStatus $status
@@ -37,13 +40,24 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Role|null $fallbackRole
  * @property-read User|null $approver
  */
-#[Fillable(['document_type', 'document_id', 'revision', 'step', 'approver_type', 'approver_role_id', 'assigned_user_id', 'fallback_role_id', 'status'])]
+#[Fillable(['document_type', 'document_id', 'revision', 'step', 'approver_type', 'approver_role_id', 'assigned_user_id', 'assigned_as', 'fallback_role_id', 'status'])]
 class ApprovalStep extends Model
 {
+    public const string ASSIGNED_AS_HEAD = 'head';
+
+    public const string ASSIGNED_AS_DEPUTY = 'deputy';
+
+    public const string ASSIGNED_AS_USER = 'user';
+
     /**
      * The document's department, set by ApprovalService::steps() for "Head of PROD" labels. Not stored.
      */
     public ?Department $targetDepartment = null;
+
+    /**
+     * Whether the assignee can still act on the step, set by ApprovalService::steps(). Not stored.
+     */
+    public ?bool $assigneeAvailable = null;
 
     protected $attributes = [
         'approver_type' => ApproverType::Role->value,
@@ -89,26 +103,21 @@ class ApprovalStep extends Model
 
     /**
      * Who the step waits for, for timelines and the inbox: "Head of PROD: M. Reyes",
-     * "Named: E. Bautista", "Finance approver (fallback)" or the role name. Null = any approver.
+     * "Named: E. Bautista", "Finance approver (fallback)", "Head of PROD: M. Reyes – unavailable,
+     * Finance approver (fallback)" or the role name. Null = any approver.
      */
     public function targetLabel(): ?string
     {
         if ($this->assigned_user_id !== null) {
-            $name = $this->assignedUser->name ?? 'a former user';
+            $assigned = $this->assignedLabel();
 
-            if ($this->approver_type !== ApproverType::DepartmentHead) {
-                return "Named: {$name}";
+            if ($this->assigneeAvailable !== false) {
+                return $assigned;
             }
 
-            $department = $this->targetDepartment;
+            $fallback = $this->fallbackRole?->name;
 
-            if ($department === null) {
-                return "Department head: {$name}";
-            }
-
-            return $department->head_user_id === $this->assigned_user_id || $department->head_user_id === null
-                ? "Head of {$department->code}: {$name}"
-                : "Head of {$department->code} (deputy): {$name}";
+            return $assigned.' – unavailable, '.($fallback === null ? 'any approver' : "{$fallback} (fallback)");
         }
 
         $roleId = $this->effectiveRoleId();
@@ -119,6 +128,19 @@ class ApprovalStep extends Model
         }
 
         return $this->fellBack() ? "{$role->name} (fallback)" : $role->name;
+    }
+
+    private function assignedLabel(): string
+    {
+        $name = $this->assignedUser->name ?? 'a former user';
+
+        if ($this->approver_type !== ApproverType::DepartmentHead) {
+            return "Named: {$name}";
+        }
+
+        $head = $this->targetDepartment === null ? 'Department head' : "Head of {$this->targetDepartment->code}";
+
+        return $this->assigned_as === self::ASSIGNED_AS_DEPUTY ? "{$head} (deputy): {$name}" : "{$head}: {$name}";
     }
 
     /** @return array<string, string> */

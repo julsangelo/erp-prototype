@@ -367,9 +367,9 @@ function DepartmentEditor({
                 />
             </div>
             <p className="-mt-2 text-xs text-muted-foreground">
-                Only active people with an approve permission are listed. The
-                deputy approves when the head raised the document or cannot
-                approve it.
+                Only active people who can approve purchase requests or orders
+                are listed. The deputy approves when the head raised the
+                document or cannot approve it.
             </p>
 
             <fieldset className="grid gap-2">
@@ -379,7 +379,8 @@ function DepartmentEditor({
                 <p className="text-xs text-muted-foreground">
                     A person belongs to one department; ticking someone from
                     another department moves them here. Their new purchase
-                    requests default to this department.
+                    requests default to this department. The head and deputy
+                    always belong to it.
                 </p>
                 <Input
                     aria-label="Filter people"

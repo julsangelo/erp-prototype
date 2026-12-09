@@ -597,7 +597,7 @@ const ANY = 'any';
 const NONE = 'none';
 const MAX_STEPS = 3;
 const ROLE = 'role';
-const HEAD = 'department_head';
+const HEAD = 'head_of_department';
 const USER = 'user';
 
 /** The approve permission a named user needs, per matrix document type. */

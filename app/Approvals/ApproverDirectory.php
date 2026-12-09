@@ -26,9 +26,23 @@ class ApproverDirectory
         return array_values(array_unique($keys));
     }
 
-    public static function canApproveSomething(User $user): bool
+    /**
+     * The approve permissions a department head or deputy needs one of: only the purchase request and
+     * purchase order matrices have "Head of requesting department" steps.
+     *
+     * @return list<string>
+     */
+    public static function headKeys(): array
     {
-        foreach (self::approveKeys() as $key) {
+        return array_values(array_unique(array_map(
+            fn (ApprovalDocumentType $type): string => $type->approvePermission(),
+            ApprovalDocumentType::matrixTypes(),
+        )));
+    }
+
+    public static function canHeadDepartment(User $user): bool
+    {
+        foreach (self::headKeys() as $key) {
             if ($user->hasPermission($key)) {
                 return true;
             }
@@ -38,15 +52,17 @@ class ApproverDirectory
     }
 
     /**
-     * Active, set-up users holding at least one approve permission, with the approve keys they hold.
+     * Active, set-up users holding at least one of the given approve permissions (default: any), with the
+     * approve keys they hold.
      *
+     * @param  list<string>|null  $keys
      * @return list<array{id: int, name: string, approves: list<string>}>
      */
-    public static function approvers(): array
+    public static function approvers(?array $keys = null): array
     {
         $rolesByKey = [];
 
-        foreach (self::approveKeys() as $key) {
+        foreach ($keys ?? self::approveKeys() as $key) {
             foreach (Role::idsWithPermission($key) as $roleId) {
                 $rolesByKey[$roleId][] = $key;
             }
