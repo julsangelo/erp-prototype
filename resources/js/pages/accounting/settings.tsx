@@ -1,5 +1,7 @@
 import { Link, router, useForm } from '@inertiajs/react';
 import type { SubmitEvent } from 'react';
+import BankAccountsSection from '@/components/accounting/bank-accounts-section';
+import type { BankAccountRow } from '@/components/accounting/bank-accounts-section';
 import { Card } from '@/components/inventory/settings-nav';
 import {
     FieldError,
@@ -16,6 +18,7 @@ import {
     index as chartOfAccounts,
     loadDefault,
 } from '@/routes/accounting/accounts';
+import { index as openingBalancesPage } from '@/routes/accounting/opening-balances';
 import { update } from '@/routes/accounting/settings';
 
 type Settings = {
@@ -31,6 +34,10 @@ export default function AccountingSettings({
     months,
     profile,
     chart,
+    bankAccounts,
+    bankGlOptions,
+    openingBalances,
+    stockFrozenUntil,
 }: {
     settings: Settings;
     ledgerModes: { value: string; label: string }[];
@@ -42,11 +49,27 @@ export default function AccountingSettings({
         seeded_profile: string | null;
         seeded_at: string | null;
     };
+    bankAccounts: BankAccountRow[];
+    bankGlOptions: { id: number; code: string; name: string }[];
+    openingBalances: {
+        journal: {
+            id: number;
+            number: string;
+            status: string;
+            as_of: string;
+            go_live: string;
+            posted_by: string | null;
+            posted_at: string | null;
+        } | null;
+        equity: { code: string; balance: string };
+    };
+    stockFrozenUntil: string | null;
 }) {
     const form = useForm({
         ledger_mode: settings.ledger_mode,
         fiscal_year_start_month: settings.fiscal_year_start_month,
         per_warehouse_accounts: settings.per_warehouse_accounts,
+        books_closed_until: settings.books_closed_until ?? '',
     });
     const errors = form.errors as Record<string, string | undefined>;
 
@@ -73,7 +96,7 @@ export default function AccountingSettings({
             <div className="grid max-w-5xl gap-6">
                 <PageHeader
                     title="Accounting settings"
-                    subtitle="Ledger, fiscal year and the chart of accounts."
+                    subtitle="Ledger, fiscal year and closing, bank accounts and the chart of accounts."
                     actions={
                         <Button
                             size="sm"
@@ -141,11 +164,17 @@ export default function AccountingSettings({
                                 </Label>
                                 <Input
                                     id="books-closed"
-                                    value={
-                                        settings.books_closed_until ??
-                                        'Not closed'
+                                    type="date"
+                                    value={form.data.books_closed_until}
+                                    onChange={(event) =>
+                                        form.setData(
+                                            'books_closed_until',
+                                            event.target.value,
+                                        )
                                     }
-                                    disabled
+                                    aria-invalid={Boolean(
+                                        errors.books_closed_until,
+                                    )}
                                     aria-describedby="books-closed-help"
                                     className={fieldStyle}
                                 />
@@ -153,9 +182,12 @@ export default function AccountingSettings({
                                     id="books-closed-help"
                                     className="text-xs text-muted-foreground"
                                 >
-                                    Closing the books comes with the built-in
-                                    ledger.
+                                    Empty: no period is closed. Stock frozen up
+                                    to: {stockFrozenUntil ?? 'not set'}.
                                 </p>
+                                <FieldError
+                                    message={errors.books_closed_until}
+                                />
                             </div>
                             <div className="grid content-start gap-1.5">
                                 <Label htmlFor="business-profile">
@@ -172,6 +204,13 @@ export default function AccountingSettings({
                                 />
                             </div>
                         </div>
+                        <p className="text-sm text-muted-foreground">
+                            Closing the books also moves{' '}
+                            <b>Stock frozen up to</b> (Inventory settings) to at
+                            least the same date. Nobody can post on or before
+                            it; an administrator can reopen by choosing an
+                            earlier date or clearing it.
+                        </p>
                         <p className="text-sm text-muted-foreground">
                             {form.data.ledger_mode === 'built_in'
                                 ? 'Journal entries are posted to the GL from Reports › Journal entries; every account must be active in the chart.'
@@ -218,6 +257,74 @@ export default function AccountingSettings({
                         </div>
                     </Card>
                 </form>
+
+                <Card
+                    title="GL opening balances"
+                    labelledBy="gl-opening-balances"
+                    actions={
+                        <Link
+                            href={
+                                openingBalancesPage(
+                                    openingBalances.journal
+                                        ? {
+                                              query: {
+                                                  journal:
+                                                      openingBalances.journal
+                                                          .id,
+                                              },
+                                          }
+                                        : {},
+                                ).url
+                            }
+                            className="text-sm underline underline-offset-4"
+                        >
+                            {openingBalances.journal
+                                ? 'View journal'
+                                : 'Prepare opening balances'}
+                        </Link>
+                    }
+                >
+                    <dl className="grid gap-1 text-sm sm:grid-cols-[12rem_1fr]">
+                        <dt className="text-muted-foreground">As of</dt>
+                        <dd>
+                            {openingBalances.journal
+                                ? openingBalances.journal.as_of +
+                                  ' (go-live ' +
+                                  openingBalances.journal.go_live +
+                                  ')'
+                                : 'Not prepared yet'}
+                        </dd>
+                        <dt className="text-muted-foreground">Journal</dt>
+                        <dd>
+                            {openingBalances.journal
+                                ? openingBalances.journal.number +
+                                  ' · ' +
+                                  (openingBalances.journal.posted_by
+                                      ? 'posted ' +
+                                        openingBalances.journal.posted_at +
+                                        ' by ' +
+                                        openingBalances.journal.posted_by
+                                      : openingBalances.journal.status)
+                                : '—'}
+                        </dd>
+                        <dt className="text-muted-foreground">
+                            Control accounts
+                        </dt>
+                        <dd>
+                            Inventory from the stock opening balance (OB-) · AP
+                            from opening bills · PPE from the asset import
+                        </dd>
+                        <dt className="text-muted-foreground">
+                            {openingBalances.equity.code} balance
+                        </dt>
+                        <dd>₱{openingBalances.equity.balance}</dd>
+                    </dl>
+                </Card>
+
+                <BankAccountsSection
+                    banks={bankAccounts}
+                    glOptions={bankGlOptions}
+                />
 
                 <Card
                     title="Chart of accounts"
