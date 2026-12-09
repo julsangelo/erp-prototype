@@ -201,6 +201,7 @@ Route::middleware('auth')->group(function (): void {
     });
 
     require __DIR__.'/purchasing.php';
+    require __DIR__.'/accounting.php';
 });
 
 Route::get('login', fn (): RedirectResponse => to_route('login'));

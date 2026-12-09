@@ -40,6 +40,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\AccountingRouteFixtures;
 use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
 
@@ -182,6 +183,16 @@ class RoutePermissionMatrixTest extends TestCase
             'manufacturing.planning.firm' => ['post', 'manufacturing.planning.run'],
             'manufacturing.planning.forecasts.update' => ['put', 'manufacturing.planning.run'],
             'manufacturing.planning.items.update' => ['put', 'manufacturing.planning.run'],
+            'accounting.accounts.index' => ['get', 'accounting.ledger.view'],
+            'accounting.accounts.store' => ['post', 'accounting.accounts.manage'],
+            'accounting.accounts.load-default' => ['post', ['accounting.accounts.manage', 'accounting.settings.manage']],
+            'accounting.accounts.update' => ['put', 'accounting.accounts.manage'],
+            'accounting.accounts.review' => ['post', 'accounting.accounts.manage'],
+            'accounting.accounts.archive' => ['post', 'accounting.accounts.manage'],
+            'accounting.mapping.index' => ['get', 'accounting.ledger.view'],
+            'accounting.mapping.update' => ['put', 'accounting.accounts.manage'],
+            'accounting.settings.edit' => ['get', 'accounting.settings.manage'],
+            'accounting.settings.update' => ['put', 'accounting.settings.manage'],
         ];
     }
 
@@ -393,6 +404,7 @@ class RoutePermissionMatrixTest extends TestCase
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
             str_starts_with($name, 'purchasing.') => PurchasingRouteFixtures::url($name),
+            str_starts_with($name, 'accounting.') => AccountingRouteFixtures::url($name),
             default => route($name),
         };
     }
