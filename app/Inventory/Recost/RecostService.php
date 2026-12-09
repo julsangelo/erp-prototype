@@ -1,0 +1,443 @@
+<?php
+
+namespace App\Inventory\Recost;
+
+use App\Inventory\AccountResolver;
+use App\Inventory\DocumentNumberer;
+use App\Inventory\Enums\AccountRole;
+use App\Inventory\Enums\CostingMethod;
+use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\LocationType;
+use App\Inventory\Enums\RecostStatus;
+use App\Inventory\Enums\RecostTrigger;
+use App\Inventory\Exceptions\InventoryException;
+use App\Inventory\Exceptions\RecostException;
+use App\Inventory\Valuation\VarianceAccounts;
+use App\Manufacturing\Enums\ProductionOrderStatus;
+use App\Models\Company;
+use App\Models\InventorySetting;
+use App\Models\Item;
+use App\Models\ItemValuation;
+use App\Models\Location;
+use App\Models\ProductionOrder;
+use App\Models\RecostJob;
+use App\Models\RecostJobItem;
+use App\Models\RecostJobLine;
+use App\Models\StockDocument;
+use App\Models\StockMove;
+use App\Models\User;
+use App\Support\ActivityLogger;
+use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Throwable;
+
+/**
+ * Recost jobs, RC-1: create a manual job, build / refresh its preview, discard it. Nothing is posted: no journal
+ * entries, no item_valuations, stock_balances or cost layer changes (posting with maker-checker comes in RC-2).
+ *
+ * The preview stores one line per recosted outbound move with its correcting debit / credit accounts (from
+ * AccountResolver and VarianceAccounts) and entry date, plus a rounding residual line per item so the lines add
+ * up to the change of the item's stock value.
+ *
+ * Sign convention: line.difference = new − old cost that left stock, so the stock value moves by −difference.
+ * A decrease (difference < 0) is Dr Inventory / Cr the move's counter account; an increase swaps the sides.
+ */
+class RecostService
+{
+    public const int MAX_ITEMS = 50;
+
+    public const int MAX_MOVES = 20000;
+
+    public const string TOO_MANY_MOVES = 'Too many moves after the from-date. Split the job.';
+
+    public const string NOTHING_TO_RECOST = 'No later outbound moves; nothing to recost';
+
+    public const string STANDARD_SKIPPED = 'Standard-cost item: it always moves at standard. Use a standard cost change instead.';
+
+    public const string METHOD_SKIPPED = 'Only moving-average items are recosted.';
+
+    public function __construct(
+        private readonly AccountResolver $accounts,
+        private readonly DocumentNumberer $numberer,
+        private readonly RecostReplayer $replayer,
+    ) {}
+
+    /**
+     * Create a manual job for the items and build its preview in the same request (RC-1 has no queue worker).
+     *
+     * @param  list<int>  $itemIds
+     */
+    public function createManual(User $maker, array $itemIds, CarbonImmutable $fromDate): RecostJob
+    {
+        $this->assertFromDate($fromDate);
+        $company = Company::current();
+        $items = Item::query()->where('company_id', $company->id)->whereIn('id', $itemIds)->orderBy('sku')->get();
+
+        if ($items->isEmpty()) {
+            throw new RecostException('Pick at least one item, or a category that has items.', 'item_ids');
+        }
+
+        try {
+            $job = DB::transaction(function () use ($maker, $items, $fromDate, $company): RecostJob {
+                $this->assertNoOpenJob($items);
+
+                $job = new RecostJob;
+                $job->company_id = $company->id;
+                $job->number = $this->numberer->nextForPrefix(RecostJob::NUMBER_PREFIX, $company->id, (int) now()->year);
+                $job->status = RecostStatus::Queued;
+                $job->trigger = RecostTrigger::Manual;
+                $job->from_date = $fromDate;
+                $job->maker_id = $maker->id;
+                $job->save();
+
+                foreach ($items as $item) {
+                    RecostJobItem::query()->create([
+                        'job_id' => $job->id,
+                        'item_id' => $item->id,
+                        'from_date' => $fromDate->toDateString(),
+                        'open' => true,
+                        'open_item_key' => $item->id,
+                    ]);
+                }
+
+                ActivityLogger::record('recost_job.created', $job, "Created recost job {$job->number} from {$fromDate->format('d M Y')} for {$items->count()} item(s).");
+
+                return $job;
+            }, attempts: 3);
+        } catch (UniqueConstraintViolationException) {
+            // Another job took one of the items between the check and the insert.
+            $this->assertNoOpenJob($items);
+
+            throw new RecostException('One of the items already has an open recost job. Reload the page and try again.', 'item_ids');
+        }
+
+        return $this->build($job);
+    }
+
+    /** Rebuild the lines and the move watermark of an open job. */
+    public function refresh(RecostJob $job): RecostJob
+    {
+        if (! $job->status->isOpen()) {
+            throw new RecostException("{$job->number} is {$this->statusWord($job)} and cannot be refreshed.", 'job');
+        }
+
+        return $this->build($job);
+    }
+
+    /** Cancel an open job with a reason; it stays in the log and its items are released. */
+    public function discard(RecostJob $job, User $user, string $reason): RecostJob
+    {
+        $reason = trim($reason);
+
+        if ($reason === '') {
+            throw new RecostException('Enter a reason for discarding the job.', 'reason');
+        }
+
+        return DB::transaction(function () use ($job, $user, $reason): RecostJob {
+            $locked = RecostJob::query()->whereKey($job->id)->lockForUpdate()->firstOrFail();
+
+            if (! $locked->status->isOpen()) {
+                throw new RecostException("{$locked->number} is {$this->statusWord($locked)} and cannot be discarded.", 'job');
+            }
+
+            $locked->status = RecostStatus::Cancelled;
+            $locked->cancel_reason = mb_substr($reason, 0, 500);
+            $locked->cancelled_by = $user->id;
+            $locked->cancelled_at = now();
+            $locked->save();
+
+            RecostJobItem::query()->where('job_id', $locked->id)->update(['open' => false, 'open_item_key' => null]);
+
+            ActivityLogger::record('recost_job.cancelled', $locked, "Discarded recost job {$locked->number}: {$locked->cancel_reason}");
+
+            return $locked;
+        }, attempts: 3);
+    }
+
+    /**
+     * Build the preview. Any failure leaves the job Failed with a plain message and no lines.
+     */
+    public function build(RecostJob $job): RecostJob
+    {
+        try {
+            DB::transaction(fn () => $this->buildPreview($job), attempts: 3);
+        } catch (Throwable $exception) {
+            if (! $exception instanceof InventoryException) {
+                report($exception);
+            }
+
+            $message = $exception instanceof InventoryException
+                ? $exception->getMessage()
+                : 'The preview could not be built because of an unexpected error. Refresh the preview to try again.';
+
+            DB::transaction(function () use ($job, $message): void {
+                $locked = RecostJob::query()->whereKey($job->id)->lockForUpdate()->firstOrFail();
+
+                if ($locked->status->isOpen()) {
+                    RecostJobLine::query()->where('job_id', $locked->id)->delete();
+                    $locked->status = RecostStatus::Failed;
+                    $locked->failure_message = mb_substr($message, 0, 500);
+                    $locked->value_difference = null;
+                    $locked->save();
+                }
+            });
+        }
+
+        return $job->refresh();
+    }
+
+    public function assertFromDate(CarbonImmutable $fromDate): void
+    {
+        $today = CarbonImmutable::today();
+        $horizon = InventorySetting::current()->recost_horizon_days;
+        $earliest = $today->subDays($horizon);
+
+        if ($fromDate->toDateString() > $today->toDateString()) {
+            throw new RecostException('The from-date cannot be in the future.', 'from_date');
+        }
+
+        if ($fromDate->toDateString() < $earliest->toDateString()) {
+            throw new RecostException(
+                "The from-date can be at most {$horizon} days back (on or after {$earliest->format('d M Y')}). For an older correction, post a manual adjustment instead.",
+                'from_date',
+            );
+        }
+    }
+
+    private function buildPreview(RecostJob $job): void
+    {
+        $job = RecostJob::query()->whereKey($job->id)->lockForUpdate()->firstOrFail();
+
+        if (! $job->status->isOpen()) {
+            throw new RecostException("{$job->number} is {$this->statusWord($job)} and cannot be refreshed.", 'job');
+        }
+
+        /** @var Collection<int, RecostJobItem> $jobItems */
+        $jobItems = $job->items()->with('item')->orderBy('id')->get();
+        $itemIds = $jobItems->pluck('item_id')->all();
+        $from = $job->from_date->toDateString();
+
+        if (count($itemIds) > $this->limit('max_items', self::MAX_ITEMS)) {
+            throw new RecostException('Too many items: at most '.$this->limit('max_items', self::MAX_ITEMS).' per job. Split the job.', 'job');
+        }
+
+        if (StockMove::query()->whereIn('item_id', $itemIds)->where('posted_at', '>=', $from)->count() > $this->limit('max_moves', self::MAX_MOVES)) {
+            throw new RecostException(self::TOO_MANY_MOVES, 'job');
+        }
+
+        $watermark = StockMove::query()->whereIn('item_id', $itemIds)->max('id');
+        RecostJobLine::query()->where('job_id', $job->id)->delete();
+
+        $frozen = InventorySetting::current()->stock_frozen_until;
+        $frozenUntil = $frozen === null ? null : CarbonImmutable::parse($frozen->toDateString());
+        $locationTypes = [];
+
+        foreach (Location::query()->where('company_id', $job->company_id)->get(['id', 'type']) as $location) {
+            $locationTypes[$location->id] = $location->type;
+        }
+
+        $difference = BigDecimal::zero();
+
+        foreach ($jobItems as $jobItem) {
+            $difference = $difference->plus($this->buildItem($job, $jobItem, $from, $frozenUntil, $locationTypes));
+        }
+
+        $job->status = RecostStatus::Preview;
+        $job->move_watermark = is_numeric($watermark) ? (int) $watermark : null;
+        $job->value_difference = (string) $difference->toScale(4);
+        $job->failure_message = null;
+        $job->previewed_at = now();
+        $job->save();
+    }
+
+    /**
+     * @param  array<int, LocationType>  $locationTypes
+     * @return BigDecimal new − old stock value of the item
+     */
+    private function buildItem(RecostJob $job, RecostJobItem $jobItem, string $from, ?CarbonImmutable $frozenUntil, array $locationTypes): BigDecimal
+    {
+        $item = $jobItem->item ?? Item::query()->findOrFail($jobItem->item_id);
+        $valuation = ItemValuation::query()->where('item_id', $item->id)->first();
+        $oldValue = BigDecimal::of($valuation->total_value ?? '0');
+        $oldAverage = $valuation->average_cost ?? '0';
+
+        $jobItem->fill([
+            'from_date' => $from,
+            'qty_on_hand' => $valuation->qty_on_hand ?? '0',
+            'old_average' => $oldAverage,
+            'old_value' => (string) $oldValue->toScale(4),
+            'new_average' => $oldAverage,
+            'new_value' => (string) $oldValue->toScale(4),
+            'moves_replayed' => 0,
+            'skip_reason' => null,
+        ]);
+
+        if ($item->costing_method !== CostingMethod::MovingAverage) {
+            $jobItem->skip_reason = $item->costing_method === CostingMethod::Standard ? self::STANDARD_SKIPPED : self::METHOD_SKIPPED;
+            $jobItem->save();
+
+            return BigDecimal::zero();
+        }
+
+        $replay = $this->replayer->replay($item, $from, $locationTypes);
+        $jobItem->moves_replayed = $replay->movesReplayed;
+
+        if (! $replay->hasLaterOutbound) {
+            $jobItem->skip_reason = self::NOTHING_TO_RECOST;
+            $jobItem->save();
+
+            return BigDecimal::zero();
+        }
+
+        $newValue = BigDecimal::of($replay->value);
+        $jobItem->new_average = $replay->average;
+        $jobItem->new_value = $replay->value;
+        $jobItem->save();
+
+        $moves = StockMove::query()->with(['document.reasonCode'])->whereIn('id', array_column($replay->changes, 'move_id'))->get()->keyBy('id');
+        $documents = [];
+
+        foreach ($moves as $move) {
+            if ($move->document !== null) {
+                $documents[] = $move->document;
+            }
+        }
+
+        $orders = $this->productionOrders($documents);
+        $inventory = $this->accounts->code($item, AccountRole::Inventory);
+        $linesTotal = BigDecimal::zero();
+
+        foreach ($replay->changes as $change) {
+            $document = $moves->get($change['move_id'])?->document;
+            $order = $document !== null && $document->source_type === (new ProductionOrder)->getMorphClass() ? ($orders[(int) $document->source_id] ?? null) : null;
+            $amount = BigDecimal::of($change['difference']);
+            $counter = $this->counterAccount($item, $document, $order);
+            [$debit, $credit] = $amount->isNegative() ? [$inventory, $counter] : [$counter, $inventory];
+
+            $this->line($job, $item, $change['move_id'], $change['date'], $change['qty'], $change['old_unit_cost'], $change['new_unit_cost'], $amount, $debit, $credit, $order?->id, $frozenUntil);
+            $linesTotal = $linesTotal->plus($amount);
+        }
+
+        // What the move lines do not explain (rounding, re-costed short stock) so the lines add up to the change
+        // of the stock value: stock moves by −difference, so the residual line carries −(Δvalue + Σ differences).
+        $residual = $newValue->minus($oldValue)->plus($linesTotal)->negated();
+
+        if (! $residual->isZero()) {
+            $adjustment = $this->accounts->code($item, AccountRole::Adjustment);
+            [$debit, $credit] = $residual->isNegative() ? [$inventory, $adjustment] : [$adjustment, $inventory];
+            $this->line($job, $item, null, $replay->lastDate ?? $from, '0', '0', '0', $residual, $debit, $credit, null, $frozenUntil);
+        }
+
+        return $newValue->minus($oldValue);
+    }
+
+    private function line(
+        RecostJob $job,
+        Item $item,
+        ?int $moveId,
+        string $date,
+        string $qty,
+        string $oldUnit,
+        string $newUnit,
+        BigDecimal $difference,
+        string $debit,
+        string $credit,
+        ?int $orderId,
+        ?CarbonImmutable $frozenUntil,
+    ): void {
+        $frozen = $frozenUntil !== null && $date <= $frozenUntil->toDateString();
+
+        RecostJobLine::query()->create([
+            'job_id' => $job->id,
+            'item_id' => $item->id,
+            'stock_move_id' => $moveId,
+            'move_date' => $date,
+            'qty' => $qty,
+            'old_unit_cost' => $oldUnit,
+            'new_unit_cost' => $newUnit,
+            'difference' => (string) $difference->toScale(4),
+            'debit_account' => $debit,
+            'credit_account' => $credit,
+            // Frozen days are never touched: their share is dated the first open day after the freeze.
+            'entry_date' => $frozen ? $frozenUntil->addDay()->toDateString() : $date,
+            'frozen' => $frozen,
+            'production_order_id' => $orderId,
+        ]);
+    }
+
+    /**
+     * Where the move's cost went when it was posted (PostingService::journal), and so where the correction goes.
+     * Issues to a closed production order go to its variance account instead of WIP (the order is not reopened).
+     */
+    private function counterAccount(Item $item, ?StockDocument $document, ?ProductionOrder $order): string
+    {
+        $type = $document?->doc_type;
+        $reason = $document?->reasonCode?->gl_account;
+        $reason = is_string($reason) && $reason !== '' ? $reason : null;
+
+        return match (true) {
+            $type === DocumentType::VendorReturn => VarianceAccounts::code(VarianceAccounts::PPV),
+            $type === DocumentType::Delivery => $this->accounts->code($item, AccountRole::Cogs),
+            $type === DocumentType::Scrap => $reason ?? $this->accounts->code($item, AccountRole::Loss),
+            in_array($type, [DocumentType::ProductionIssue, DocumentType::ProductionOutput, DocumentType::ProductionReturn], true) => $this->productionAccount($item, $order),
+            default => $reason ?? $this->accounts->code($item, AccountRole::Adjustment),
+        };
+    }
+
+    private function productionAccount(Item $item, ?ProductionOrder $order): string
+    {
+        if ($order !== null && $order->status === ProductionOrderStatus::Closed) {
+            return VarianceAccounts::code($order->item?->costing_method === CostingMethod::Standard
+                ? VarianceAccounts::MATERIAL_USAGE
+                : VarianceAccounts::PRODUCTION_VARIANCE);
+        }
+
+        return $this->accounts->code($item, AccountRole::Wip);
+    }
+
+    /**
+     * @param  list<StockDocument>  $documents
+     * @return array<int, ProductionOrder>
+     */
+    private function productionOrders(array $documents): array
+    {
+        $morph = (new ProductionOrder)->getMorphClass();
+        $ids = [];
+
+        foreach ($documents as $document) {
+            if ($document->source_type === $morph && $document->source_id !== null) {
+                $ids[] = $document->source_id;
+            }
+        }
+
+        return $ids === [] ? [] : ProductionOrder::query()->with('item')->whereIn('id', array_unique($ids))->get()->keyBy('id')->all();
+    }
+
+    /** @param  Collection<int, Item>  $items */
+    private function assertNoOpenJob(Collection $items): void
+    {
+        $open = RecostJobItem::query()->with('job')->where('open', true)->whereIn('item_id', $items->pluck('id')->all())->orderBy('id')->first();
+
+        if ($open !== null) {
+            $sku = $items->firstWhere('id', $open->item_id)->sku ?? '';
+            $number = $open->job->number ?? '';
+
+            throw new RecostException("{$sku} already has an open recost job ({$number}). Refresh or discard that job first.", 'item_ids');
+        }
+    }
+
+    private function limit(string $key, int $default): int
+    {
+        $value = config("inventory.recost.{$key}");
+
+        return is_int($value) && $value > 0 ? $value : $default;
+    }
+
+    private function statusWord(RecostJob $job): string
+    {
+        return strtolower($job->status->label());
+    }
+}
