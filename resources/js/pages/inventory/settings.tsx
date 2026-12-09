@@ -37,6 +37,8 @@ type Settings = {
     stock_frozen_until: string | null;
     over_receipt_tolerance_pct: number;
     retention_years: number;
+    recost_mode: string;
+    recost_horizon_days: number;
 };
 
 type SettingsForm = {
@@ -46,6 +48,8 @@ type SettingsForm = {
     stock_frozen_until: string;
     over_receipt_tolerance_pct: string;
     retention_years: string;
+    recost_mode: string;
+    recost_horizon_days: string;
 };
 
 const fieldStyle =
@@ -58,12 +62,14 @@ export default function InventorySettings({
     featureGroups,
     costingMethods,
     retentionOptions,
+    recostModes,
 }: {
     settings: Settings;
     profiles: Profile[];
     featureGroups: FeatureGroup[];
     costingMethods: CostingMethod[];
     retentionOptions: number[];
+    recostModes: { value: string; label: string }[];
 }) {
     const form = useForm<SettingsForm>({
         business_profile: settings.business_profile,
@@ -72,6 +78,8 @@ export default function InventorySettings({
         stock_frozen_until: settings.stock_frozen_until ?? '',
         over_receipt_tolerance_pct: String(settings.over_receipt_tolerance_pct),
         retention_years: String(settings.retention_years),
+        recost_mode: settings.recost_mode,
+        recost_horizon_days: String(settings.recost_horizon_days),
     });
     const locked = new Set(
         featureGroups.flatMap((group) =>
@@ -115,6 +123,7 @@ export default function InventorySettings({
             stock_frozen_until: data.stock_frozen_until || null,
             over_receipt_tolerance_pct: Number(data.over_receipt_tolerance_pct),
             retention_years: Number(data.retention_years),
+            recost_horizon_days: Number(data.recost_horizon_days),
         }));
         form.submit(update(), { preserveScroll: true });
     }
@@ -471,11 +480,106 @@ export default function InventorySettings({
                                     message={errors.retention_years}
                                 />
                             </div>
+                            <div className="grid content-start gap-2">
+                                <Label
+                                    htmlFor="recost_mode"
+                                    data-invalid={
+                                        Boolean(errors.recost_mode) || undefined
+                                    }
+                                    className={invalidLabel}
+                                >
+                                    Recost after back-dated postings
+                                </Label>
+                                <Select
+                                    name="recost_mode"
+                                    value={form.data.recost_mode}
+                                    onValueChange={(value) => {
+                                        form.setData('recost_mode', value);
+                                        form.clearErrors('recost_mode');
+                                    }}
+                                >
+                                    <SelectTrigger
+                                        id="recost_mode"
+                                        className={
+                                            'w-full data-[size=default]:h-10 ' +
+                                            fieldStyle
+                                        }
+                                        aria-invalid={Boolean(
+                                            errors.recost_mode,
+                                        )}
+                                        aria-describedby={
+                                            errors.recost_mode
+                                                ? 'recost_mode-error'
+                                                : undefined
+                                        }
+                                    >
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent position="popper">
+                                        {recostModes.map((mode) => (
+                                            <SelectItem
+                                                key={mode.value}
+                                                value={mode.value}
+                                            >
+                                                {mode.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                <FieldError
+                                    id="recost_mode-error"
+                                    message={errors.recost_mode}
+                                />
+                            </div>
+                            <div className="grid content-start gap-2">
+                                <Label
+                                    htmlFor="recost_horizon_days"
+                                    data-invalid={
+                                        Boolean(errors.recost_horizon_days) ||
+                                        undefined
+                                    }
+                                    className={invalidLabel}
+                                >
+                                    Recost horizon (days)
+                                </Label>
+                                <Input
+                                    id="recost_horizon_days"
+                                    name="recost_horizon_days"
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={1}
+                                    max={366}
+                                    step="1"
+                                    value={form.data.recost_horizon_days}
+                                    className={fieldStyle}
+                                    onChange={(event) => {
+                                        form.setData(
+                                            'recost_horizon_days',
+                                            event.target.value,
+                                        );
+                                        form.clearErrors('recost_horizon_days');
+                                    }}
+                                    aria-invalid={Boolean(
+                                        errors.recost_horizon_days,
+                                    )}
+                                    aria-describedby={
+                                        errors.recost_horizon_days
+                                            ? 'recost_horizon_days-error'
+                                            : undefined
+                                    }
+                                />
+                                <FieldError
+                                    id="recost_horizon_days-error"
+                                    message={errors.recost_horizon_days}
+                                />
+                            </div>
                         </div>
                         <p className="text-xs text-muted-foreground">
                             Postings dated on or before the freeze need the
                             back-date permission. LIFO is not offered (PAS 2).
-                            Records are never hard-deleted.
+                            Records are never hard-deleted. Recost jobs fix the
+                            cost of issues and sales dated after a back-dated
+                            posting, up to the horizon (at most 366 days).
                         </p>
                     </section>
                 </form>

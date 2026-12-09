@@ -7,6 +7,7 @@ use App\Http\Requests\Inventory\UpdateInventorySettingsRequest;
 use App\Inventory\Enums\BusinessProfile;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\Feature;
+use App\Inventory\Enums\RecostMode;
 use App\Inventory\FeatureLocks;
 use App\Models\InventorySetting;
 use App\Models\User;
@@ -29,6 +30,7 @@ class InventorySettingsController extends Controller
             'featureGroups' => $this->featureGroups($locks->locked()),
             'costingMethods' => $this->costingMethods(),
             'retentionOptions' => InventorySetting::RETENTION_OPTIONS,
+            'recostModes' => array_map(fn (RecostMode $mode): array => ['value' => $mode->value, 'label' => $mode->label()], RecostMode::cases()),
         ]);
     }
 
@@ -51,6 +53,7 @@ class InventorySettingsController extends Controller
                 'over_receipt_tolerance_pct' => $request->float('over_receipt_tolerance_pct'),
                 'retention_years' => $request->integer('retention_years'),
             ]);
+            $settings->fill($request->safe()->only(['recost_mode', 'recost_horizon_days']));
             $settings->updated_by = $actor instanceof User ? $actor->id : null;
             $settings->save();
 
