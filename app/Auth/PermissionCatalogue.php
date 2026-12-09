@@ -7,6 +7,8 @@ class PermissionCatalogue
     public const string RETIRED_GROUP = 'retired';
 
     public const array LEGACY_HR_GRANTS = [
+        'hr.organization.view' => ['hr.worksites.view', 'hr.departments.view'],
+        'hr.organization.manage' => ['hr.worksites.manage', 'hr.departments.manage'],
         'payroll.audit.view' => ['hr.payroll.audit.view'],
     ];
 
