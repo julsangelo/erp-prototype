@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Inventory;
 
+use App\Accounting\AccountingException;
+use App\Accounting\ChartAccountRule;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\SetupPages;
 use App\Inventory\AccountResolver;
@@ -26,7 +28,8 @@ use Inertia\Response;
 
 /**
  * Settings › Item categories: tree with item counts, policy defaults and GL accounts that inherit
- * category → parent → company default (AccountResolver).
+ * category → parent → company default (AccountResolver). Accounts are picked from the chart of accounts; the
+ * category columns stay in step with the account mapping.
  */
 class ItemCategoryController extends Controller
 {
@@ -70,6 +73,8 @@ class ItemCategoryController extends Controller
                 array_keys(self::ACCOUNT_ROLES),
                 self::ACCOUNT_ROLES,
             ),
+            // Chart pickers per role: postable accounts of the types the role accepts.
+            'chartAccounts' => array_combine(array_keys(self::ACCOUNT_ROLES), array_map(fn (string $role): array => ChartAccountRule::options($role), array_keys(self::ACCOUNT_ROLES))),
             'options' => [
                 'costingMethods' => array_map(fn (CostingMethod $method): array => ['value' => $method->value, 'label' => $method->label(), 'available' => $method->isAvailable()], CostingMethod::cases()),
                 'removalStrategies' => array_map(fn (RemovalStrategy $strategy): array => ['value' => $strategy->value, 'label' => $strategy->label()], RemovalStrategy::cases()),
@@ -152,7 +157,8 @@ class ItemCategoryController extends Controller
         ];
 
         foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
-            $rules[$role.'_account'] = ['nullable', 'string', 'max:30'];
+            $saved = $category?->getAttribute($role.'_account');
+            $rules[$role.'_account'] = ['nullable', 'string', 'max:30', new ChartAccountRule($role, is_string($saved) ? $saved : null)];
         }
 
         return $rules;
@@ -283,7 +289,14 @@ class ItemCategoryController extends Controller
         $rows = [];
 
         foreach (self::ACCOUNT_ROLES as $role => $label) {
-            $resolved = $this->accounts->forCategory($category, AccountRole::from($role));
+            try {
+                $resolved = $this->accounts->forCategory($category, AccountRole::from($role));
+            } catch (AccountingException) {
+                $rows[] = ['role' => $role, 'label' => $label, 'code' => '', 'source' => 'company', 'source_label' => 'No account mapped'];
+
+                continue;
+            }
+
             $rows[] = [
                 'role' => $role,
                 'label' => $label,

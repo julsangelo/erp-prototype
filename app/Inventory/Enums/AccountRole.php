@@ -2,8 +2,11 @@
 
 namespace App\Inventory\Enums;
 
+use App\Accounting\AccountRoles;
+
 /**
- * GL account roles used by inventory postings. Codes stay strings until the GL module exists.
+ * GL account roles used by inventory postings. The accounts come from the chart of accounts mapping
+ * (App\Accounting\AccountRoles is the registry); `freight` is an alias of `accrued_landed_cost`.
  */
 enum AccountRole: string
 {
@@ -20,35 +23,16 @@ enum AccountRole: string
     /** Drop-ship deliveries: goods the supplier delivered straight to our customer, not yet billed to the customer. */
     case DropshipClearing = 'dropship_clearing';
 
-    /** Column on item_categories that overrides this role, if any. */
+    /** Legacy column on item_categories that overrides this role, if any (kept in step with the mapping). */
     public function categoryColumn(): ?string
     {
-        return match ($this) {
-            self::Inventory => 'inventory_account',
-            self::Cogs => 'cogs_account',
-            self::Grni => 'grni_account',
-            self::Adjustment => 'adjustment_account',
-            self::Loss => 'loss_account',
-            self::Wip => 'wip_account',
-            default => null,
-        };
+        return AccountRoles::get($this->value)->categoryColumn;
     }
 
+    /** Default code of the role in the registry (today's code). */
     public function defaultCode(): string
     {
-        return match ($this) {
-            self::Inventory => '1150',
-            self::Cogs => '5100',
-            self::Grni => '2110',
-            self::Adjustment => '5190',
-            self::Loss => '5191',
-            self::Wip => '1160',
-            self::OpeningBalance => '3900',
-            self::WriteDown => '5195',
-            self::Freight => '2120',
-            self::Ppv => '5180',
-            self::DropshipClearing => '2115',
-        };
+        return AccountRoles::get($this->value)->defaultCode;
     }
 
     /** @return array<string, string> */

@@ -2,14 +2,19 @@
 
 namespace App\Inventory\Journal;
 
+use App\Accounting\AccountingException;
+use App\Accounting\Enums\LedgerMode;
 use App\Inventory\Enums\JournalStatus;
 use App\Inventory\Exceptions\StockRuleException;
 use App\Inventory\Format;
+use App\Models\AccountingSetting;
 use App\Models\Company;
+use App\Models\GlAccount;
 use App\Models\GlJournal;
 use App\Models\InventoryJournalEntry;
 use App\Models\JournalExportBatch;
 use App\Models\ProductionOrder;
+use App\Models\PurchaseJournalEntry;
 use App\Models\StockDocument;
 use App\Models\User;
 use App\Support\ActivityLogger;
@@ -18,29 +23,89 @@ use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Hands inventory journal entries over to accounting:
- * - "Post to GL" (only when config('inventory.gl_driver') is set) groups pending entries per source document into
- *   one balanced gl_journals row and marks them posted;
+ * - "Post to GL" (only when the ledger is the built-in one) groups pending entries per source document into
+ *   one balanced gl_journals row and marks them posted; every account must be ready (active, not a header);
  * - "Export CSV" puts pending entries in an export batch and marks them exported.
- * Both are final; amounts and accounts never change.
+ * Both are final; amounts and accounts never change. Purchasing entries are listed with them (Source filter) but
+ * are handed over from their own documents.
  *
- * @phpstan-type JournalFilters array{status: string, from: string, to: string, search: string}
+ * @phpstan-type JournalFilters array{status: string, from: string, to: string, search: string, source?: string}
  */
 class JournalService
 {
+    public const string SOURCE_INVENTORY = 'inventory';
+
+    public const string SOURCE_PURCHASING = 'purchasing';
+
     public function __construct(private readonly JournalSources $sources) {}
 
+    /**
+     * "Post to GL" follows the ledger mode (built-in ledger). INVENTORY_GL_DRIVER stays as an override for tests:
+     * "database" switches it on, "none" off.
+     */
     public static function glEnabled(): bool
     {
         $driver = config('inventory.gl_driver');
 
-        return is_string($driver) && $driver !== '';
+        if (is_string($driver) && $driver !== '') {
+            return $driver !== 'none';
+        }
+
+        return AccountingSetting::current()->ledger_mode === LedgerMode::BuiltIn;
     }
 
     /**
+     * Inventory and purchasing entries as one list (kind, id, entry_date, codes, amount, memo, status), filtered.
+     *
+     * @param  JournalFilters  $filters
+     */
+    public function listing(array $filters): QueryBuilder
+    {
+        $source = $filters['source'] ?? '';
+        $inventory = $this->query([...$filters, 'source' => ''])->toBase()
+            ->select(['id', 'entry_date', 'debit_account', 'credit_account', 'amount', 'memo', 'status'])
+            ->selectRaw("'inventory' as kind");
+        $purchasing = $this->purchaseQuery($filters)->toBase()
+            ->select(['id', 'entry_date', 'debit_account', 'credit_account', 'amount', 'memo', 'status'])
+            ->selectRaw("'purchasing' as kind");
+        $union = match ($source) {
+            self::SOURCE_INVENTORY => $inventory,
+            self::SOURCE_PURCHASING => $purchasing,
+            default => $inventory->unionAll($purchasing),
+        };
+
+        return DB::query()->fromSub($union, 'j');
+    }
+
+    /**
+     * @param  JournalFilters  $filters
+     * @return Builder<PurchaseJournalEntry>
+     */
+    public function purchaseQuery(array $filters): Builder
+    {
+        $search = $filters['search'];
+
+        return PurchaseJournalEntry::query()
+            ->where('company_id', Company::current()->id)
+            ->when($filters['status'] !== '', fn (Builder $query) => $query->where('status', $filters['status']))
+            ->when($filters['from'] !== '', fn (Builder $query) => $query->whereDate('entry_date', '>=', $filters['from']))
+            ->when($filters['to'] !== '', fn (Builder $query) => $query->whereDate('entry_date', '<=', $filters['to']))
+            ->when($search !== '', fn (Builder $query) => $query->where(function (Builder $inner) use ($search): void {
+                $like = '%'.str_replace(['%', '_'], ['\%', '\_'], $search).'%';
+                $inner->where('memo', 'like', $like)
+                    ->orWhere('debit_account', $search)
+                    ->orWhere('credit_account', $search);
+            }));
+    }
+
+    /**
+     * Inventory entries (the ones Post to GL and Export CSV hand over). The Purchasing source selects none.
+     *
      * @param  JournalFilters  $filters
      * @return Builder<InventoryJournalEntry>
      */
@@ -50,6 +115,7 @@ class JournalService
 
         return InventoryJournalEntry::query()
             ->where('company_id', Company::current()->id)
+            ->when(($filters['source'] ?? '') === self::SOURCE_PURCHASING, fn (Builder $query) => $query->whereRaw('1 = 0'))
             ->when($filters['status'] !== '', fn (Builder $query) => $query->where('status', $filters['status']))
             ->when($filters['from'] !== '', fn (Builder $query) => $query->whereDate('entry_date', '>=', $filters['from']))
             ->when($filters['to'] !== '', fn (Builder $query) => $query->whereDate('entry_date', '<=', $filters['to']))
@@ -74,7 +140,7 @@ class JournalService
         $totals = [];
 
         foreach (['debit_account' => 'debit', 'credit_account' => 'credit'] as $column => $side) {
-            $rows = $this->query($filters)->reorder()->groupBy($column)->selectRaw("{$column} as code, sum(amount) as total")->toBase()->get();
+            $rows = $this->listing($filters)->groupBy($column)->selectRaw("{$column} as code, sum(amount) as total")->get();
 
             foreach ($rows as $row) {
                 $code = (string) $row->code;
@@ -99,11 +165,12 @@ class JournalService
     public function postToGl(User $user, array $ids, array $filters): array
     {
         if (! self::glEnabled()) {
-            throw new StockRuleException('There is no general ledger module yet. Export the entries as CSV instead.', 'journals');
+            throw new StockRuleException('The ledger is set to external accounting software. Export the entries as CSV instead, or switch to the built-in general ledger in Accounting settings.', 'journals');
         }
 
         return DB::transaction(function () use ($user, $ids, $filters): array {
             $entries = $this->lockPending($ids, $filters);
+            $this->assertAccountsReady($entries);
             $groups = [];
 
             foreach ($entries as $entry) {
@@ -144,6 +211,32 @@ class JournalService
 
             return $journals;
         }, attempts: 3);
+    }
+
+    /**
+     * Every account of the entries must be in the chart, active and not a header. Needs-review accounts (codes
+     * found in old journals) wait until someone reviews them.
+     *
+     * @param  Collection<int, InventoryJournalEntry>  $entries
+     */
+    private function assertAccountsReady(Collection $entries): void
+    {
+        $codes = [];
+
+        foreach ($entries as $entry) {
+            $codes[$entry->debit_account] = true;
+            $codes[$entry->credit_account] = true;
+        }
+
+        $accounts = GlAccount::query()->where('company_id', Company::current()->id)->whereIn('code', array_map('strval', array_keys($codes)))->get()->keyBy('code');
+
+        foreach (array_keys($codes) as $code) {
+            $account = $accounts->get((string) $code);
+
+            if (! $account instanceof GlAccount || ! $account->isPostable()) {
+                throw AccountingException::notReady((string) $code);
+            }
+        }
     }
 
     /**
@@ -189,6 +282,7 @@ class JournalService
     {
         $entries = $batch->entries()->orderBy('entry_date')->orderBy('id')->get();
         $labels = $this->sources->labels($entries);
+        $names = $this->sources->accountNames($entries->flatMap(fn (InventoryJournalEntry $entry): array => [$entry->debit_account, $entry->credit_account])->all());
         $rows = [['Batch', 'Entry', 'Date', 'Source', 'Debit account', 'Debit name', 'Credit account', 'Credit name', 'Amount', 'Memo']];
 
         foreach ($entries as $entry) {
@@ -198,9 +292,9 @@ class JournalService
                 $entry->entry_date->toDateString(),
                 $labels[$entry->id]['label'] ?? '',
                 $entry->debit_account,
-                JournalSources::accountName($entry->debit_account),
+                $names[$entry->debit_account] ?? '',
                 $entry->credit_account,
-                JournalSources::accountName($entry->credit_account),
+                $names[$entry->credit_account] ?? '',
                 (string) BigDecimal::of($entry->amount)->toScale(2, RoundingMode::HalfUp),
                 (string) $entry->memo,
             ]);

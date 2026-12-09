@@ -3,13 +3,20 @@
 namespace App\Inventory\Journal;
 
 use App\Inventory\Enums\Feature;
+use App\Models\Company;
+use App\Models\DebitMemo;
+use App\Models\GlAccount;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\Item;
+use App\Models\LandedCost;
 use App\Models\ProductionOrder;
+use App\Models\PurchaseJournalEntry;
 use App\Models\StockDocument;
+use App\Models\SupplierInvoice;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -74,11 +81,65 @@ class JournalSources
         return $labels;
     }
 
+    /** Name of a code in the chart of accounts, or '' when the code is not in it. */
     public static function accountName(string $code): string
     {
-        $name = config("inventory.accounts.{$code}");
+        return (new self)->accountNames([$code])[$code] ?? '';
+    }
 
-        return is_string($name) ? $name : '';
+    /**
+     * Chart names of the codes (one query); codes not in the chart are left out.
+     *
+     * @param  iterable<string>  $codes
+     * @return array<string, string>
+     */
+    public function accountNames(iterable $codes): array
+    {
+        $list = [];
+
+        foreach ($codes as $code) {
+            $list[(string) $code] = true;
+        }
+
+        if ($list === []) {
+            return [];
+        }
+
+        $names = [];
+
+        foreach (GlAccount::query()->where('company_id', Company::current()->id)->whereIn('code', array_map('strval', array_keys($list)))->get(['code', 'name']) as $account) {
+            $names[$account->code] = $account->name;
+        }
+
+        return $names;
+    }
+
+    /**
+     * Source labels of purchasing journal entries: the document number and, for documents with a page, a link.
+     *
+     * @param  iterable<PurchaseJournalEntry>  $entries
+     * @return array<int, array{label: string, href: string|null}> keyed by entry id
+     */
+    public function purchaseLabels(iterable $entries): array
+    {
+        $labels = [];
+
+        foreach ($entries as $entry) {
+            $source = $entry->source;
+            $number = $source?->getAttribute('number');
+            $route = match (true) {
+                $source instanceof SupplierInvoice => 'purchasing.invoices.show',
+                $source instanceof DebitMemo => 'purchasing.debit-memos.show',
+                $source instanceof LandedCost => 'purchasing.landed-costs.show',
+                default => null,
+            };
+            $labels[$entry->id] = [
+                'label' => is_scalar($number) && (string) $number !== '' ? (string) $number : class_basename($entry->source_type)." #{$entry->source_id}",
+                'href' => $route !== null && Route::has($route) ? route($route, $source) : null,
+            ];
+        }
+
+        return $labels;
     }
 
     /**

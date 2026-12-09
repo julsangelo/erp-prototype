@@ -2,6 +2,7 @@
 
 namespace App\Inventory\Valuation;
 
+use App\Accounting\ChartResolver;
 use App\Inventory\AccountResolver;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\CostingMethod;
@@ -400,7 +401,11 @@ class ReceiptRevaluationService
         } else {
             $inventory = $amount->multipliedBy($onHand)->dividedBy($received, 4, RoundingMode::HalfUp);
             $buckets['to_inventory'] = $inventory;
-            $postings[] = [$this->accounts->code($item, AccountRole::Inventory), $inventory];
+
+            // Per-warehouse accounts: the stock still on hand is revalued in the warehouses that hold it.
+            foreach (app(ChartResolver::class)->inventorySplit($item, $inventory, $balances) as $posting) {
+                $postings[] = $posting;
+            }
 
             foreach ($this->splitConsumed($weights, $netOut, $amount->minus($inventory)) as [$role, $bucket, $share]) {
                 $account = $this->accounts->code($item, $role);

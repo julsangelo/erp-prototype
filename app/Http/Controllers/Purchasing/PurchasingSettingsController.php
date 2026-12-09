@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Purchasing;
 
+use App\Accounting\AccountRoles;
+use App\Accounting\ChartResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchasing\UpdatePurchasingSettingsRequest;
 use App\Models\ApprovalRule;
@@ -52,7 +54,24 @@ class PurchasingSettingsController extends Controller
                 ->get()
                 ->map(fn (Department $department): array => $department->toOption())
                 ->all(),
+            'accounts' => self::accounts(),
         ]);
+    }
+
+    /**
+     * Accounts section (read only): the accounts Purchasing posts to, from Accounting › Account mapping.
+     *
+     * @return list<array{role: string, label: string, code: string|null, name: string|null}>
+     */
+    public static function accounts(): array
+    {
+        $chart = app(ChartResolver::class);
+
+        return array_map(function (string $role) use ($chart): array {
+            $account = $chart->companyAccount($role);
+
+            return ['role' => $role, 'label' => AccountRoles::get($role)->label, 'code' => $account?->code, 'name' => $account?->name];
+        }, ['ap', 'grni', 'input_vat', 'ewt_payable', 'ppv', 'asset_clearing', 'accrued_landed_cost']);
     }
 
     public function update(UpdatePurchasingSettingsRequest $request): RedirectResponse

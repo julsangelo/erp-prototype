@@ -1,4 +1,9 @@
 import {
+    accountingNavIconPaths,
+    accountingNavItems,
+} from '@/lib/accounting-navigation';
+import type { AccountingNavIcon } from '@/lib/accounting-navigation';
+import {
     purchasingNavIconPaths,
     purchasingNavItems,
 } from '@/lib/purchasing-navigation';
@@ -29,6 +34,7 @@ export type NavGroup =
     | 'Inventory'
     | 'Manufacturing'
     | 'Purchasing'
+    | 'Accounting'
     | 'Reports'
     | 'Settings';
 
@@ -54,7 +60,8 @@ export type NavIcon =
     | 'users'
     | 'roles'
     | 'activity'
-    | PurchasingNavIcon;
+    | PurchasingNavIcon
+    | AccountingNavIcon;
 
 export type NavItem = {
     key: string;
@@ -79,6 +86,7 @@ export const navGroups: NavGroup[] = [
     'Inventory',
     'Manufacturing',
     'Purchasing',
+    'Accounting',
     'Reports',
     'Settings',
 ];
@@ -275,6 +283,7 @@ export const navItems: NavItem[] = [
         permission: 'inventory.audit.view',
     },
     ...purchasingNavItems,
+    ...accountingNavItems,
 ];
 
 export const navIconPaths: Record<NavIcon, string[]> = {
@@ -335,4 +344,5 @@ export const navIconPaths: Record<NavIcon, string[]> = {
         'M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',
     ],
     ...purchasingNavIconPaths,
+    ...accountingNavIconPaths,
 };
