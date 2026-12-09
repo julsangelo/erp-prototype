@@ -273,10 +273,17 @@ export default function JournalEntries({
                                         : (value as Filters['source']),
                             })
                         }
-                        options={[
-                            { value: ALL_SOURCES, label: 'All sources' },
-                            ...sources,
-                        ]}
+                        options={
+                            sources.length > 1
+                                ? [
+                                      {
+                                          value: ALL_SOURCES,
+                                          label: 'All sources',
+                                      },
+                                      ...sources,
+                                  ]
+                                : sources
+                        }
                     />
                 </div>
                 <label className="grid gap-1.5 text-xs text-muted-foreground">

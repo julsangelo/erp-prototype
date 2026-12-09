@@ -102,10 +102,10 @@ class JournalEntryController extends Controller
                     'status_label' => $status->label(),
                 ];
             }),
-            'sources' => [
+            'sources' => array_filter([
                 ['value' => JournalService::SOURCE_INVENTORY, 'label' => 'Inventory'],
-                ['value' => JournalService::SOURCE_PURCHASING, 'label' => 'Purchasing'],
-            ],
+                $this->purchaseRowsVisible() ? ['value' => JournalService::SOURCE_PURCHASING, 'label' => 'Purchasing'] : null,
+            ]),
             'totals' => $costs ? array_map(fn (array $row): array => [
                 'code' => $row['code'],
                 'name' => $names[$row['code']] ?? 'Not in chart',
@@ -185,11 +185,18 @@ class JournalEntryController extends Controller
         }, "journal-entries-{$batch->number}.csv", ['Content-Type' => 'text/csv']);
     }
 
+    private function purchaseRowsVisible(): bool
+    {
+        return Gate::allows('purchasing.prices.view');
+    }
+
     /** @return array{status: string, from: string, to: string, search: string, source: string, per_page: int, page: int} */
     private function filters(Request $request): array
     {
         $status = $this->value($request, 'status');
         $source = $this->value($request, 'source');
+        // Purchase entries carry purchase amounts: without purchasing.prices.view only inventory entries are listed.
+        $sources = $this->purchaseRowsVisible() ? [JournalService::SOURCE_INVENTORY, JournalService::SOURCE_PURCHASING] : [JournalService::SOURCE_INVENTORY];
         $page = filter_var($request->input('page'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $perPage = filter_var($request->input('per_page'), FILTER_VALIDATE_INT);
 
@@ -198,7 +205,7 @@ class JournalEntryController extends Controller
             'from' => $this->date($request, 'from'),
             'to' => $this->date($request, 'to'),
             'search' => mb_substr($this->value($request, 'search'), 0, 100),
-            'source' => in_array($source, [JournalService::SOURCE_INVENTORY, JournalService::SOURCE_PURCHASING], true) ? $source : '',
+            'source' => in_array($source, $sources, true) ? $source : (count($sources) === 1 ? JournalService::SOURCE_INVENTORY : ''),
             'per_page' => in_array($perPage, [20, 50, 100], true) ? $perPage : 20,
             'page' => $page ?: 1,
         ];

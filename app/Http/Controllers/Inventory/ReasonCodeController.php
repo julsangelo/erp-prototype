@@ -119,11 +119,15 @@ class ReasonCodeController extends Controller
     /** @return array<string, list<mixed>> */
     private function rules(int $companyId, ?ReasonCode $reason): array
     {
+        $affects = (string) request()->input('affects');
+        // The saved code is only exempt while the reason keeps its role (scrap → loss, others → adjustment).
+        $unchanged = $reason !== null && $reason->affects->value === $affects ? $reason->gl_account : null;
+
         return [
             'code' => ['required', 'string', 'max:20', 'regex:/^[A-Za-z0-9-]+$/', Rule::unique('reason_codes', 'code')->where('company_id', $companyId)->ignore($reason?->id)],
             'name' => ['required', 'string', 'max:255'],
             'affects' => ['required', Rule::enum(ReasonAffects::class)],
-            'gl_account' => ['nullable', 'string', 'max:30', new ChartAccountRule(ChartBootstrapper::reasonRole((string) request()->input('affects')))],
+            'gl_account' => ['nullable', 'string', 'max:30', new ChartAccountRule(ChartBootstrapper::reasonRole($affects), $unchanged)],
             'requires_approval' => ['boolean'],
             'required_attachments' => ['nullable', 'array', 'max:10'],
             'required_attachments.*' => ['nullable', 'string', 'max:60'],

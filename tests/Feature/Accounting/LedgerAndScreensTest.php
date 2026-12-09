@@ -11,6 +11,8 @@ use App\Models\GlAccount;
 use App\Models\GlJournal;
 use App\Models\InventoryJournalEntry;
 use App\Models\Item;
+use App\Models\ItemCategory;
+use App\Models\ReasonCode;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -175,5 +177,48 @@ class LedgerAndScreensTest extends TestCase
         $this->actingAs($admin)->get(route('inventory.reports.valuation'))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('kpis.gl_accounts', '1150, 1160'));
+    }
+
+    public function test_purchase_entries_need_the_purchase_price_key(): void
+    {
+        $this->receive(Item::factory()->create(), '2', '10');
+        $this->purchaseEntry('6420', '2120');
+        $clerk = User::factory()->create(['role_id' => $this->roleWith(['inventory.reports.view', 'inventory.costs.view'])->id]);
+
+        $this->actingAs($clerk)->get(route('accounting.journals.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('entries.data', 1)
+                ->where('entries.data.0.kind', 'inventory')
+                ->where('statusCounts.all', 1)
+                ->where('filters.source', 'inventory')
+                ->where('sources', [['value' => 'inventory', 'label' => 'Inventory']]));
+        $this->actingAs($clerk)->get(route('accounting.journals.index', ['source' => 'purchasing']))
+            ->assertInertia(fn (Assert $page) => $page->has('entries.data', 1)->where('entries.data.0.kind', 'inventory'));
+
+        // The accountant holds purchasing.prices.view and sees both.
+        $this->actingAs($this->accountant)->get(route('accounting.journals.index'))
+            ->assertInertia(fn (Assert $page) => $page->has('entries.data', 2)->has('sources', 2));
+    }
+
+    public function test_an_edit_only_validates_the_account_columns_that_changed(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin);
+        $category = ItemCategory::factory()->create(['code' => 'OLD']);
+        // A code saved before the chart pickers (wrong type for inventory).
+        DB::table('item_categories')->where('id', $category->id)->update(['inventory_account' => '5100']);
+
+        $this->put(route('inventory.categories.update', $category), ['name' => 'Renamed', 'code' => 'OLD', 'status' => 'active', 'inventory_account' => '5100'])->assertSessionHasNoErrors();
+        $this->assertSame('Renamed', $category->fresh()?->name);
+        $this->put(route('inventory.categories.update', $category), ['name' => 'Renamed', 'code' => 'OLD', 'status' => 'active', 'inventory_account' => '5190'])
+            ->assertSessionHasErrors(['inventory_account' => 'inventory needs a postable Asset account.']);
+
+        $reason = ReasonCode::factory()->create(['code' => 'OLDR', 'affects' => 'adjustment']);
+        DB::table('reason_codes')->where('id', $reason->id)->update(['gl_account' => '1150']);
+        $this->put(route('inventory.reason-codes.update', $reason), ['code' => 'OLDR', 'name' => 'Renamed', 'affects' => 'adjustment', 'gl_account' => '1150', 'status' => 'active'])->assertSessionHasNoErrors();
+        // A new role (scrap → loss) validates the code again.
+        $this->put(route('inventory.reason-codes.update', $reason), ['code' => 'OLDR', 'name' => 'Renamed', 'affects' => 'scrap', 'gl_account' => '1150', 'status' => 'active'])
+            ->assertSessionHasErrors(['gl_account' => 'loss needs a postable Cost of sales or Expense account.']);
     }
 }

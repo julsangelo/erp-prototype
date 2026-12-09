@@ -173,4 +173,16 @@ class ChartOfAccountsTest extends TestCase
         $this->assertSame('1150', $this->account('1150')->code);
         $this->account('1170');
     }
+
+    public function test_an_account_cannot_move_under_its_own_sub_account(): void
+    {
+        $this->add(['code' => '6500', 'name' => 'Travel', 'is_header' => true])->assertSessionHasNoErrors();
+        $this->add(['code' => '6510', 'name' => 'Local travel', 'is_header' => true, 'parent_id' => $this->account('6500')->id])->assertSessionHasNoErrors();
+        $travel = $this->account('6500');
+
+        $this->actingAs($this->accountant)->put(route('accounting.accounts.update', $travel), ['code' => '6500', 'name' => 'Travel', 'type' => 'expense', 'parent_id' => $this->account('6510')->id])
+            ->assertSessionHasErrors(['parent_id' => 'An account cannot sit under one of its own sub-accounts.']);
+        $this->actingAs($this->accountant)->put(route('accounting.accounts.update', $travel), ['code' => '6500', 'name' => 'Travel', 'type' => 'expense', 'parent_id' => $travel->id])
+            ->assertSessionHasErrors(['parent_id' => 'An account cannot be its own parent.']);
+    }
 }

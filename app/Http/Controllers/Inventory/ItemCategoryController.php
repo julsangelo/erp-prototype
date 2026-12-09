@@ -157,7 +157,8 @@ class ItemCategoryController extends Controller
         ];
 
         foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
-            $rules[$role.'_account'] = ['nullable', 'string', 'max:30', new ChartAccountRule($role)];
+            $saved = $category?->getAttribute($role.'_account');
+            $rules[$role.'_account'] = ['nullable', 'string', 'max:30', new ChartAccountRule($role, is_string($saved) ? $saved : null)];
         }
 
         return $rules;

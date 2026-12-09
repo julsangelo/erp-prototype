@@ -155,6 +155,10 @@ class ChartOfAccountsController extends Controller
                 $this->fail('parent_id', 'An account cannot be its own parent.');
             }
 
+            if ($parentId !== null && in_array($account->id, $this->ancestorIds($parentId), true)) {
+                $this->fail('parent_id', 'An account cannot sit under one of its own sub-accounts.');
+            }
+
             $this->assertTypeFitsRoles($account, $type);
             $parent = $parentId === null ? null : GlAccount::query()->find($parentId);
             $account->fill([
@@ -271,6 +275,25 @@ class ChartOfAccountsController extends Controller
             : "Added {$added} ".($added === 1 ? 'account' : 'accounts')." from the {$profile->label()} chart.");
 
         return back();
+    }
+
+    /**
+     * The account and its parents up to the top (cycle-safe).
+     *
+     * @return list<int>
+     */
+    private function ancestorIds(int $accountId): array
+    {
+        $ids = [];
+        $cursor = $accountId;
+
+        while ($cursor !== null && ! in_array($cursor, $ids, true)) {
+            $ids[] = $cursor;
+            $parent = GlAccount::query()->whereKey($cursor)->value('parent_id');
+            $cursor = $parent === null ? null : (int) $parent;
+        }
+
+        return $ids;
     }
 
     private function companyId(): int
