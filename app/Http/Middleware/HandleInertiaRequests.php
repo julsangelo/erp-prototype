@@ -12,6 +12,7 @@ use App\Models\Company;
 use App\Models\InventorySetting;
 use App\Models\ProductionOrder;
 use App\Models\PurchasingSetting;
+use App\Models\RecostJob;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -58,6 +59,7 @@ class HandleInertiaRequests extends Middleware
             'inventory' => fn () => $this->inventory($user),
             'purchasing' => fn () => $this->purchasing($user),
             'navBadges' => fn () => $this->badges($user),
+            'recostMenu' => fn () => $user !== null && RecostJob::menuVisible(),
         ];
     }
 

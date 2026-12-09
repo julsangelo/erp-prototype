@@ -26,6 +26,7 @@ use App\Models\OpeningBalanceImport;
 use App\Models\Permission;
 use App\Models\ProductionOrder;
 use App\Models\ReasonCode;
+use App\Models\RecostJob;
 use App\Models\Role;
 use App\Models\StockCount;
 use App\Models\StockDocument;
@@ -156,6 +157,13 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.families.attributes.store' => ['post', 'inventory.items.manage'],
             'inventory.families.attributes.values.store' => ['post', 'inventory.items.manage'],
             'inventory.families.variants.store' => ['post', 'inventory.items.manage'],
+            // Recost jobs (RC-1): viewing takes either key (costs masked without inventory.costs.view).
+            'accounting.recost.index' => ['get', ['inventory.costs.view', 'inventory.recost.run']],
+            'accounting.recost.show' => ['get', ['inventory.costs.view', 'inventory.recost.run']],
+            'accounting.recost.create' => ['get', 'inventory.recost.run'],
+            'accounting.recost.store' => ['post', 'inventory.recost.run'],
+            'accounting.recost.refresh' => ['post', 'inventory.recost.run'],
+            'accounting.recost.discard' => ['post', 'inventory.recost.run'],
             'manufacturing.boms.index' => ['get', 'manufacturing.view'],
             'manufacturing.boms.show' => ['get', 'manufacturing.view'],
             'manufacturing.boms.create' => ['get', 'manufacturing.bom.manage'],
@@ -378,6 +386,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.reason-codes.update' => route($name, ReasonCode::query()->where('code', 'EXP')->firstOrFail()),
             'inventory.opening-balances.show', 'inventory.opening-balances.errors', 'inventory.opening-balances.post' => route($name, $this->cleanImport()),
             'accounting.journals.batches.download' => route($name, $this->exportBatch()),
+            'accounting.recost.show', 'accounting.recost.refresh', 'accounting.recost.discard' => route($name, $this->recostJob()),
             default => null,
         };
 
@@ -592,6 +601,18 @@ class RoutePermissionMatrixTest extends TestCase
             'entry_count' => 0,
             'total' => '0',
             'exported_at' => now(),
+        ]);
+    }
+
+    private function recostJob(): RecostJob
+    {
+        return RecostJob::query()->create([
+            'company_id' => Company::current()->id,
+            'number' => 'RCJ-MATRIX-'.(RecostJob::query()->count() + 1),
+            'status' => 'preview',
+            'trigger' => 'manual',
+            'from_date' => now()->toDateString(),
+            'maker_id' => User::factory()->create()->id,
         ]);
     }
 
