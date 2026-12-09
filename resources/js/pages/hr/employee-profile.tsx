@@ -9,6 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
 import { activate, deactivate, edit, index } from '@/routes/hr/employees';
+import { show as payrollDetails } from '@/routes/hr/employees/payroll-details';
+import { show as privateRecords } from '@/routes/hr/employees/private';
 import { EmployeeStatus } from './employees';
 import type { EmployeeRow } from './employees';
 
@@ -105,11 +107,31 @@ export default function EmployeeProfile({
                 title={name}
                 subtitle={employee.employee_number}
                 actions={
-                    can('hr.employees.manage') && (
-                        <Button variant="outline" asChild>
-                            <Link href={edit(employee.id)}>Edit employee</Link>
-                        </Button>
-                    )
+                    <div className="flex flex-wrap gap-2">
+                        {(can('hr.employees.private.view') ||
+                            can('hr.employees.private.manage')) && (
+                            <Button variant="outline" asChild>
+                                <Link href={privateRecords(employee.id)}>
+                                    Private records
+                                </Link>
+                            </Button>
+                        )}
+                        {(can('hr.payroll.employee_details.view') ||
+                            can('hr.payroll.employee_details.manage')) && (
+                            <Button variant="outline" asChild>
+                                <Link href={payrollDetails(employee.id)}>
+                                    Payroll details
+                                </Link>
+                            </Button>
+                        )}
+                        {can('hr.employees.manage') && (
+                            <Button variant="outline" asChild>
+                                <Link href={edit(employee.id)}>
+                                    Edit employee
+                                </Link>
+                            </Button>
+                        )}
+                    </div>
                 }
             />
             <div className="grid items-start gap-4 lg:grid-cols-2">

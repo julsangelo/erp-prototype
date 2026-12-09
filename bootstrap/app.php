@@ -40,6 +40,27 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request): Response {
+            if ($request->routeIs('hr.employees.private.*', 'hr.employees.payroll-details.*')) {
+                if ($exception instanceof ValidationException && $request->hasSession()) {
+                    $request->session()->forget('_old_input');
+                }
+
+                if ($response->isClientError() || $response->isServerError()) {
+                    $response->headers->set('Cache-Control', 'private, no-store');
+
+                    if (! $exception instanceof ValidationException) {
+                        $status = $response->getStatusCode();
+                        $message = Response::$statusTexts[$status] ?? 'Request failed';
+
+                        return $request->expectsJson()
+                            ? response()->json(['message' => $message], $status, ['Cache-Control' => 'private, no-store'])
+                            : response($message, $status, ['Cache-Control' => 'private, no-store']);
+                    }
+                }
+
+                return $response;
+            }
+
             $action = match ($request->route()?->getName()) {
                 'users.store' => 'create',
                 'users.update' => 'update',
