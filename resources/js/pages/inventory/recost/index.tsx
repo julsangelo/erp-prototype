@@ -1,14 +1,18 @@
 import { Link, router } from '@inertiajs/react';
+import type { SubmitEvent } from 'react';
 import {
     cleanQuery,
     Kpi,
     numCell,
     PageHeader,
     PageNav,
+    SelectBox,
     TabBar,
 } from '@/components/inventory/shared';
 import StatusBadge from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
     Table,
     TableBody,
@@ -42,16 +46,20 @@ type JobRow = {
     failure_message: string | null;
 };
 
+type Filters = { status: string; trigger: string; search: string };
+
 export default function RecostJobsIndex({
     jobs,
     filters,
     statuses,
+    triggers,
     counts,
     settingOn,
 }: {
     jobs: Paginator<JobRow>;
-    filters: { status: string };
+    filters: Filters;
     statuses: Option[];
+    triggers: Option[];
     counts: {
         preview: number;
         queued: number;
@@ -63,6 +71,18 @@ export default function RecostJobsIndex({
     const can = useCan();
     const canRun = can('inventory.recost.run');
     const failed = jobs.data.find((job) => job.status === 'failed');
+    const go = (query: Partial<Filters>) =>
+        router.get(
+            index({ query: cleanQuery({ ...filters, ...query }) }).url,
+            {},
+            { preserveScroll: true },
+        );
+
+    function search(event: SubmitEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const value = new FormData(event.currentTarget).get('search');
+        go({ search: typeof value === 'string' ? value.trim() : '' });
+    }
 
     return (
         <AppLayout
@@ -131,16 +151,45 @@ export default function RecostJobsIndex({
                 tabs={[{ key: 'all', label: 'All statuses' }].concat(
                     statuses.map((s) => ({ key: s.value, label: s.label })),
                 )}
-                onChange={(key) =>
-                    router.get(
-                        index({
-                            query: cleanQuery({
-                                status: key === 'all' ? '' : key,
-                            }),
-                        }).url,
-                    )
-                }
+                onChange={(key) => go({ status: key === 'all' ? '' : key })}
             />
+            <form
+                onSubmit={search}
+                role="search"
+                className="flex flex-wrap items-end gap-3"
+            >
+                <div className="grid min-w-60 flex-1 gap-1">
+                    <Label htmlFor="recost-search" className="sr-only">
+                        Search job no., item or document
+                    </Label>
+                    <Input
+                        key={filters.search}
+                        type="search"
+                        id="recost-search"
+                        name="search"
+                        placeholder="Search job no., item or document"
+                        defaultValue={filters.search}
+                        className="h-10"
+                    />
+                </div>
+                <div className="w-48">
+                    <SelectBox
+                        label="Trigger"
+                        className="h-10"
+                        value={filters.trigger || 'all'}
+                        options={[
+                            { value: 'all', label: 'All triggers' },
+                            ...triggers,
+                        ]}
+                        onChange={(value) =>
+                            go({ trigger: value === 'all' ? '' : value })
+                        }
+                    />
+                </div>
+                <Button type="submit" size="sm" variant="outline">
+                    Search
+                </Button>
+            </form>
             <div className="min-w-0 rounded-md border border-border">
                 <Table>
                     <TableHeader className="bg-muted/60">
@@ -210,8 +259,10 @@ export default function RecostJobsIndex({
                                     colSpan={8}
                                     className="py-8 text-center text-muted-foreground"
                                 >
-                                    {filters.status
-                                        ? 'No recost jobs with this status.'
+                                    {filters.status ||
+                                    filters.trigger ||
+                                    filters.search
+                                        ? 'No recost jobs match these filters.'
                                         : 'No recost jobs. Jobs appear here when a back-dated posting changes the cost of later issues or sales.'}
                                 </TableCell>
                             </TableRow>
@@ -229,7 +280,7 @@ export default function RecostJobsIndex({
                 noun="jobs"
                 href={(page) =>
                     index({
-                        query: cleanQuery({ status: filters.status, page }),
+                        query: cleanQuery({ ...filters, page }),
                     }).url
                 }
             />

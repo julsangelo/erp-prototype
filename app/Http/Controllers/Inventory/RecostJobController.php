@@ -8,6 +8,7 @@ use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\ItemType;
 use App\Inventory\Enums\RecostMode;
 use App\Inventory\Enums\RecostStatus;
+use App\Inventory\Enums\RecostTrigger;
 use App\Inventory\Format;
 use App\Inventory\Recost\RecostService;
 use App\Inventory\Valuation\VarianceAccounts;
@@ -49,27 +50,36 @@ class RecostJobController extends Controller
         $companyId = Company::current()->id;
         $page = $this->pageFilters($request);
         $status = RecostStatus::tryFrom($this->queryString($request, 'status'))->value ?? '';
+        $trigger = RecostTrigger::tryFrom($this->queryString($request, 'trigger'))->value ?? '';
+        $search = $this->queryString($request, 'search');
+        $pattern = '%'.$search.'%';
         $costs = $this->canSeeCosts();
         $jobs = RecostJob::query()
             ->with(['maker:id,name', 'items.item:id,sku,name', 'triggerDocument:id,number'])
             ->withCount('lines')
             ->where('company_id', $companyId)
             ->when($status !== '', fn (Builder $query) => $query->where('status', $status))
+            ->when($trigger !== '', fn (Builder $query) => $query->where('trigger', $trigger))
+            ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                ->whereLike('number', $pattern)
+                ->orWhereHas('items.item', fn (Builder $item) => $item->whereLike('sku', $pattern)->orWhereLike('name', $pattern))
+                ->orWhereHas('triggerDocument', fn (Builder $document) => $document->whereLike('number', $pattern))
+                ->orWhereHas('lines.stockMove.document', fn (Builder $document) => $document->whereLike('number', $pattern))))
             ->orderByDesc('id')
             ->paginate($page['per_page'], ['*'], 'page', $page['page']);
         $counts = RecostJob::query()->where('company_id', $companyId)->selectRaw('status, count(*) as aggregate')->groupBy('status')->pluck('aggregate', 'status');
-        $settings = InventorySetting::current();
 
         return Inertia::render('inventory/recost/index', [
-            'filters' => ['status' => $status],
+            'filters' => ['status' => $status, 'trigger' => $trigger, 'search' => $search],
             'statuses' => array_map(fn (RecostStatus $case): array => ['value' => $case->value, 'label' => $case->label()], RecostStatus::cases()),
+            'triggers' => array_map(fn (RecostTrigger $case): array => ['value' => $case->value, 'label' => $case->label()], RecostTrigger::cases()),
             'counts' => [
                 'preview' => (int) ($counts[RecostStatus::Preview->value] ?? 0),
                 'queued' => (int) ($counts[RecostStatus::Queued->value] ?? 0),
                 'failed' => (int) ($counts[RecostStatus::Failed->value] ?? 0),
                 'cancelled' => (int) ($counts[RecostStatus::Cancelled->value] ?? 0),
             ],
-            'settingOn' => $settings->recost_mode === RecostMode::Queue,
+            'settingOn' => InventorySetting::recostMode() === RecostMode::Queue,
             'jobs' => $jobs->through(fn (RecostJob $job): array => [
                 'id' => $job->id,
                 'number' => $job->number,

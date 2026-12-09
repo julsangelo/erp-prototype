@@ -63,6 +63,14 @@ class InventorySetting extends Model
         );
     }
 
+    /** The company's recost mode, read-only: no settings row is created (the default applies until one exists). */
+    public static function recostMode(): RecostMode
+    {
+        $mode = self::query()->where('company_id', Company::current()->id)->toBase()->value('recost_mode');
+
+        return (is_string($mode) ? RecostMode::tryFrom($mode) : null) ?? RecostMode::defaultFor(self::purchasingProfile());
+    }
+
     /** Business profile stored in Purchasing settings (the only place a Services profile exists), if any. */
     private static function purchasingProfile(): ?string
     {

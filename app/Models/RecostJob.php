@@ -51,7 +51,7 @@ class RecostJob extends Model
     /** The Recost jobs menu shows when the setting is on or the company has any job. */
     public static function menuVisible(): bool
     {
-        return InventorySetting::current()->recost_mode === RecostMode::Queue
+        return InventorySetting::recostMode() === RecostMode::Queue
             || self::query()->where('company_id', Company::current()->id)->exists();
     }
 
