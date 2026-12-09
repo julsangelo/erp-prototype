@@ -69,6 +69,8 @@ class PermissionCatalogue
         'hr.settings.manage' => ['Manage HR settings', 'hr', 'Configure HR organization and employment policies', true, ['admin', 'hr_officer']],
         'hr.overview.view' => ['View HR overview', 'hr', 'See authorized HR setup and workforce summaries', true, ['admin', 'hr_officer']],
         'hr.audit.view' => ['View HR activity', 'hr', 'Read masked HR activity events', true, ['admin', 'hr_officer']],
+        'hr.employees.view' => ['View employee records', 'hr', 'See employment details and work contacts', true, ['admin', 'hr_officer', 'payroll_officer']],
+        'hr.employees.manage' => ['Manage employee records', 'hr', 'Create and maintain core employee records', true, ['admin', 'hr_officer']],
         'hr.positions.view' => ['View job positions', 'hr', 'See job titles and assigned departments', true, ['admin', 'hr_officer']],
         'hr.positions.manage' => ['Manage job positions', 'hr', 'Create and maintain departmental positions', true, ['admin', 'hr_officer']],
         'hr.worksites.view' => ['View worksites', 'hr', 'See employee workplace records', true, ['admin', 'hr_officer']],
