@@ -176,7 +176,12 @@ class EmployeeSensitiveRecordsTest extends TestCase
         $this->getJson(route('hr.employees.payroll-details.reveal', $employee))->assertOk();
 
         foreach (['hr.employee.private_updated', 'payroll.employee.details_updated', 'payroll.employee.details_revealed'] as $event) {
-            $this->assertDatabaseHas('activity_log', ['event' => $event, 'subject_id' => $employee->id, 'properties' => null]);
+            $this->assertDatabaseHas('activity_log', [
+                'event' => $event,
+                'subject_type' => null,
+                'subject_id' => null,
+                'properties' => null,
+            ]);
         }
 
         $csv = $this->get(route('activity.export'))->assertOk()->streamedContent();

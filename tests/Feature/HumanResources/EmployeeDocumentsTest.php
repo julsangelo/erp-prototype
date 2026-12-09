@@ -83,7 +83,8 @@ class EmployeeDocumentsTest extends TestCase
         $this->assertSame(self::PDF, $response->streamedContent());
         $this->assertDatabaseHas('activity_log', [
             'event' => 'hr.employee.document_received',
-            'subject_id' => $employee->id,
+            'subject_type' => null,
+            'subject_id' => null,
             'properties' => null,
         ]);
     }
