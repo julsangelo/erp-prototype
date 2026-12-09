@@ -215,10 +215,10 @@ class PurchasingSettingsTest extends TestCase
 
             $this->actingAs($user)->get(route('purchasing.settings.edit'))->assertForbidden();
             $this->actingAs($user)->put(route('purchasing.settings.update'), $this->validInput())->assertForbidden();
-            $this->actingAs($user)->post(route('settings.departments.store'), ['code' => 'X', 'name' => 'X'])->assertForbidden();
+            $this->actingAs($user)->put(route('settings.departments.update', Department::factory()->create()), ['cost_centre_code' => 'X'])->assertForbidden();
         }
 
-        $this->assertDatabaseCount('departments', 0);
+        $this->assertFalse(Department::query()->whereNotNull('cost_centre_code')->exists());
     }
 
     public function test_a_switched_off_feature_is_false_in_the_shared_props(): void
@@ -335,7 +335,7 @@ class PurchasingSettingsTest extends TestCase
         $this->assertSame(5, ApprovalRule::query()->where('document_type', ApprovalDocumentType::PurchaseOrder)->where('status', 'active')->count());
     }
 
-    public function test_departments_left_purchasing_settings_for_their_own_screen(): void
+    public function test_departments_left_purchasing_settings_for_hr_and_the_routing_screen(): void
     {
         $this->withoutVite();
 
@@ -346,6 +346,7 @@ class PurchasingSettingsTest extends TestCase
             ->get(route('purchasing.settings.edit'))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('canManageDepartments', true)
+                ->where('canViewHrDepartments', true)
                 ->has('approverTypes', 3)
                 ->where('approverTypes.1', ['value' => 'head_of_department', 'label' => 'Head of requesting department'])
                 ->has('approverUsers'));

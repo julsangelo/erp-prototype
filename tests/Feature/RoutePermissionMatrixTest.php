@@ -420,7 +420,7 @@ class RoutePermissionMatrixTest extends TestCase
             'users.store' => ['name' => 'New Person', 'email' => 'new.person@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
-            'settings.departments.store', 'settings.departments.update' => DepartmentRouteFixtures::payload($name),
+            'settings.departments.update' => DepartmentRouteFixtures::payload($name),
             'hr.worksites.store', 'hr.worksites.update' => ['code' => 'MATRIX', 'name' => 'Matrix worksites', 'address' => '10 Main Street', 'timezone' => 'Asia/Manila'],
             'hr.departments.store', 'hr.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'inventory.items.store' => ['sku' => 'MATRIX-1', 'name' => 'Matrix item', 'type' => 'stockable', 'item_class' => 'raw_material', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'costing_method' => 'moving_average', 'status' => 'active'],

@@ -533,9 +533,26 @@ class ApprovalStepTargetsTest extends TestCase
         $put(['approvers' => [['type' => 'head_of_department', 'fallback_role_id' => Role::forKey('buyer')->id]]])
             ->assertSessionHasErrors(['bands.0.approvers.0.fallback_role_id' => 'Buyer cannot approve purchase orders. Pick a role with the approve permission.']);
         $put(['department_id' => $archived->id, 'approvers' => [['type' => 'role', 'role_id' => Role::forKey('finance')->id]]])
-            ->assertSessionHasErrors(['bands.0.department_id' => 'This department is archived. Pick an active department.']);
+            ->assertSessionHasErrors(['bands.0.department_id' => 'Choose an active department.']);
 
         $this->assertSame($before, $active());
+    }
+
+    public function test_an_existing_band_may_keep_a_department_that_became_inactive(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $finance = Role::forKey('finance')->id;
+        $band = ['department_id' => $this->production->id, 'min_amount' => '0', 'max_amount' => '4999.99', 'approvers' => [['type' => 'role', 'role_id' => $finance]]];
+        $put = fn (array $bands) => $this->put(route('purchasing.approval-rules.update'), ['document_type' => 'purchase_order', 'bands' => $bands]);
+
+        $put([$band])->assertSessionHasNoErrors();
+        $this->production->update(['status' => 'archived']);
+
+        // Saving the matrix again keeps the band; a new band for the inactive department is refused.
+        $put([$band])->assertSessionHasNoErrors();
+        $this->assertSame(1, ApprovalRule::query()->where('department_id', $this->production->id)->where('status', 'active')->count());
+        $put([$band, [...$band, 'min_amount' => '5000', 'max_amount' => null]])
+            ->assertSessionHasErrors(['bands.1.department_id' => 'Choose an active department.']);
     }
 
     /** A fake document that names a requester other than its creator. */

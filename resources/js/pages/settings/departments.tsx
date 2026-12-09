@@ -1,4 +1,4 @@
-import { useForm } from '@inertiajs/react';
+import { Link, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { SubmitEvent } from 'react';
 import StatusBadge from '@/components/status-badge';
@@ -23,7 +23,8 @@ import {
 import AppLayout from '@/layouts/app-layout';
 import FieldError from '@/pages/purchasing/field-error';
 import { fieldStyle, invalidLabel } from '@/pages/purchasing/format';
-import { store, update } from '@/routes/settings/departments';
+import { index as hrDepartmentsIndex } from '@/routes/hr/departments';
+import { update } from '@/routes/settings/departments';
 
 type Person = { id: number; name: string };
 
@@ -45,10 +46,7 @@ type UserOption = {
     department_code: string | null;
 };
 
-type DepartmentForm = {
-    code: string;
-    name: string;
-    status: string;
+type RoutingForm = {
     head_user_id: string;
     deputy_user_id: string;
     cost_centre_code: string;
@@ -57,17 +55,12 @@ type DepartmentForm = {
 
 const NONE = 'none';
 
-function toForm(department: Department | null): DepartmentForm {
+function toForm(department: Department): RoutingForm {
     return {
-        code: department?.code ?? '',
-        name: department?.name ?? '',
-        status: department?.status ?? 'active',
-        head_user_id: department?.head ? String(department.head.id) : NONE,
-        deputy_user_id: department?.deputy
-            ? String(department.deputy.id)
-            : NONE,
-        cost_centre_code: department?.cost_centre_code ?? '',
-        user_ids: department?.members.map((member) => member.id) ?? [],
+        head_user_id: department.head ? String(department.head.id) : NONE,
+        deputy_user_id: department.deputy ? String(department.deputy.id) : NONE,
+        cost_centre_code: department.cost_centre_code ?? '',
+        user_ids: department.members.map((member) => member.id),
     };
 }
 
@@ -75,47 +68,51 @@ export default function Departments({
     departments,
     approvers,
     users,
+    canViewHrDepartments,
 }: {
     departments: Department[];
     approvers: Person[];
     users: UserOption[];
+    canViewHrDepartments: boolean;
 }) {
-    // null = list only, 0 = adding, otherwise the id being edited.
+    // null = list only, otherwise the id being edited.
     const [editing, setEditing] = useState<number | null>(null);
     const current =
         departments.find((department) => department.id === editing) ?? null;
 
     return (
         <AppLayout
-            title="Departments"
-            breadcrumbs={[{ label: 'Settings' }, { label: 'Departments' }]}
+            title="Department heads & routing"
+            breadcrumbs={[
+                { label: 'Settings' },
+                { label: 'Department heads & routing' },
+            ]}
         >
             <div className="grid max-w-5xl gap-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="grid gap-1">
                         <h1 className="text-2xl font-semibold tracking-tight">
-                            Departments
+                            Department heads &amp; routing
                         </h1>
                         <p className="text-sm text-muted-foreground">
                             Each department has a head and a deputy who approve
                             &quot;Head of requesting department&quot; steps, a
-                            cost centre and the people who work in it.
+                            cost centre and the people who work in it. HR adds,
+                            renames and deactivates departments.
                         </p>
                     </div>
-                    {editing === null && (
-                        <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => setEditing(0)}
-                        >
-                            Add department
+                    {canViewHrDepartments && (
+                        <Button asChild variant="outline" size="sm">
+                            <Link href={hrDepartmentsIndex().url}>
+                                HR departments
+                            </Link>
                         </Button>
                     )}
                 </div>
 
-                {editing !== null && (
+                {current !== null && (
                     <DepartmentEditor
-                        key={editing}
+                        key={current.id}
                         department={current}
                         approvers={approvers}
                         users={users}
@@ -176,23 +173,26 @@ export default function Departments({
                                         >
                                             {department.status === 'active'
                                                 ? 'Active'
-                                                : 'Archived'}
+                                                : 'Inactive'}
                                         </StatusBadge>
                                     </TableCell>
                                     <TableCell>
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="sm"
-                                            onClick={() =>
-                                                setEditing(department.id)
-                                            }
-                                            aria-label={
-                                                'Edit ' + department.name
-                                            }
-                                        >
-                                            Edit
-                                        </Button>
+                                        {/* Inactive departments are read-only: HR reactivates them first. */}
+                                        {department.status === 'active' && (
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="sm"
+                                                onClick={() =>
+                                                    setEditing(department.id)
+                                                }
+                                                aria-label={
+                                                    'Edit ' + department.name
+                                                }
+                                            >
+                                                Edit
+                                            </Button>
+                                        )}
                                     </TableCell>
                                 </TableRow>
                             ))}
@@ -202,7 +202,8 @@ export default function Departments({
                                         colSpan={8}
                                         className="py-6 text-center text-muted-foreground"
                                     >
-                                        No departments yet.
+                                        No departments yet. HR adds them in HR
+                                        &gt; Departments.
                                     </TableCell>
                                 </TableRow>
                             )}
@@ -220,21 +221,20 @@ function DepartmentEditor({
     users,
     onDone,
 }: {
-    department: Department | null;
+    department: Department;
     approvers: Person[];
     users: UserOption[];
     onDone: () => void;
 }) {
-    const form = useForm<DepartmentForm>(toForm(department));
+    const form = useForm<RoutingForm>(toForm(department));
     const errors = form.errors as Record<string, string | undefined>;
     const [filter, setFilter] = useState('');
     // Inactive or set-up-pending heads stay selectable so the current value shows.
     const people = [
         ...approvers,
-        ...[department?.head, department?.deputy].filter(
+        ...[department.head, department.deputy].filter(
             (person): person is Person =>
                 person !== null &&
-                person !== undefined &&
                 !approvers.some((approver) => approver.id === person.id),
         ),
     ];
@@ -242,10 +242,7 @@ function DepartmentEditor({
         user.name.toLowerCase().includes(filter.trim().toLowerCase()),
     );
 
-    function set<K extends keyof DepartmentForm>(
-        key: K,
-        value: DepartmentForm[K],
-    ) {
+    function set<K extends keyof RoutingForm>(key: K, value: RoutingForm[K]) {
         form.setData((data) => ({ ...data, [key]: value }));
         form.clearErrors(key);
     }
@@ -275,7 +272,7 @@ function DepartmentEditor({
                     ? null
                     : data.cost_centre_code,
         }));
-        form.submit(department ? update(department.id) : store(), {
+        form.submit(update(department.id), {
             preserveScroll: true,
             onSuccess: () => onDone(),
         });
@@ -286,32 +283,18 @@ function DepartmentEditor({
             onSubmit={save}
             noValidate
             className="grid gap-4 rounded-lg border border-border p-4"
-            aria-label={
-                department ? 'Edit ' + department.name : 'Add department'
-            }
+            aria-label={'Edit routing of ' + department.name}
         >
-            <h2 className="text-[15px] font-semibold">
-                {department ? 'Edit ' + department.name : 'Add department'}
-            </h2>
+            <div className="grid gap-1">
+                <h2 className="text-[15px] font-semibold">
+                    {department.code} · {department.name}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                    Code, name and status are maintained in HR &gt; Departments.
+                </p>
+                <FieldError id="department-error" message={errors.department} />
+            </div>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4">
-                <TextField
-                    id="department-code"
-                    label="Code"
-                    value={form.data.code}
-                    maxLength={20}
-                    placeholder="PROD"
-                    error={errors.code}
-                    onChange={(value) => set('code', value)}
-                />
-                <TextField
-                    id="department-name"
-                    label="Name"
-                    value={form.data.name}
-                    maxLength={255}
-                    placeholder="Production"
-                    error={errors.name}
-                    onChange={(value) => set('name', value)}
-                />
                 <TextField
                     id="department-cost-centre"
                     label="Cost centre"
@@ -321,32 +304,6 @@ function DepartmentEditor({
                     error={errors.cost_centre_code}
                     onChange={(value) => set('cost_centre_code', value)}
                 />
-                {department && (
-                    <div className="grid content-start gap-1.5">
-                        <Label htmlFor="department-status">Status</Label>
-                        <Select
-                            value={form.data.status}
-                            onValueChange={(value) => set('status', value)}
-                        >
-                            <SelectTrigger
-                                id="department-status"
-                                className="w-full"
-                            >
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent position="popper">
-                                <SelectItem value="active">Active</SelectItem>
-                                <SelectItem value="archived">
-                                    Archived
-                                </SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <FieldError
-                            id="department-status-error"
-                            message={errors.status}
-                        />
-                    </div>
-                )}
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
                 <PersonField
@@ -394,7 +351,7 @@ function DepartmentEditor({
                         const checked = form.data.user_ids.includes(user.id);
                         const elsewhere =
                             user.department_id !== null &&
-                            user.department_id !== department?.id;
+                            user.department_id !== department.id;
 
                         return (
                             <label
@@ -451,11 +408,7 @@ function DepartmentEditor({
                     Cancel
                 </Button>
                 <Button type="submit" size="sm" disabled={form.processing}>
-                    {form.processing
-                        ? 'Saving…'
-                        : department
-                          ? 'Save'
-                          : 'Add department'}
+                    {form.processing ? 'Saving…' : 'Save'}
                 </Button>
             </div>
         </form>

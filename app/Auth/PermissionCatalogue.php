@@ -59,7 +59,7 @@ class PermissionCatalogue
         'purchasing.returns.manage' => ['Manage returns to vendor', 'purchasing', 'Create and approve returns to vendor', true, ['admin', 'buyer', 'inventory_manager']],
         'purchasing.settings.manage' => ['Manage purchasing settings', 'purchasing', 'Change purchasing features, approvals and departments', true, ['admin']],
         'purchasing.requests.view' => ['View purchase requests', 'purchasing', 'See purchase requests', true, ['admin', 'inventory_manager', 'warehouse_clerk', 'production_planner', 'buyer', 'department_head', 'ops_head', 'finance', 'accountant', 'viewer']],
-        'settings.departments.manage' => ['Manage departments', 'administration', 'Add and edit departments, heads, deputies and cost centres', true, ['admin']],
+        'settings.departments.manage' => ['Manage department heads & routing', 'administration', 'Set department heads, deputies, cost centres and members', true, ['admin']],
         'hr.settings.manage' => ['Manage HR settings', 'hr', 'Configure HR organization and employment policies', true, ['admin', 'hr_officer']],
         'hr.overview.view' => ['View HR overview', 'hr', 'See authorized HR setup and workforce summaries', true, ['admin', 'hr_officer']],
         'hr.organization.view' => ['View HR organization', 'hr', 'See worksites and shared departments', true, ['admin', 'hr_officer']],

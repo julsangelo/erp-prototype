@@ -156,7 +156,7 @@ export const purchasingNavItems: NavItem[] = [
     },
     {
         key: 'settings-departments',
-        label: 'Departments',
+        label: 'Department heads & routing',
         group: 'Settings',
         href: () => departments().url,
         icon: 'departments',

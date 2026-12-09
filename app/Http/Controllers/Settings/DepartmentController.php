@@ -4,24 +4,22 @@ namespace App\Http\Controllers\Settings;
 
 use App\Approvals\ApproverDirectory;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Settings\SaveDepartmentRequest;
+use App\Http\Requests\Settings\SaveDepartmentRoutingRequest;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\User;
-use App\Purchasing\Enums\RecordStatus;
 use App\Support\ActivityLogger;
 use App\UserStatus;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Settings > Departments: departments shared by every module, with a named head and deputy (they approve
- * "Head of requesting department" steps), a cost centre code and the users assigned to each department.
+ * Settings > Department heads & routing: for the departments HR maintains (HR > Departments owns code,
+ * name and status), a named head and deputy (they approve "Head of requesting department" steps), a cost
+ * centre code and the users assigned to each department. Inactive departments are listed, not editable.
  */
 class DepartmentController extends Controller
 {
@@ -56,41 +54,16 @@ class DepartmentController extends Controller
                     'department_code' => $user->department_id === null ? null : ($codes[$user->department_id] ?? null),
                 ])
                 ->all(),
+            'canViewHrDepartments' => Gate::allows('hr.organization.view'),
         ]);
     }
 
-    public function store(SaveDepartmentRequest $request): RedirectResponse
+    /**
+     * Save the routing fields only. Department records are created, renamed and deactivated through
+     * HR's SaveDepartment, which never touches these fields.
+     */
+    public function update(SaveDepartmentRoutingRequest $request, Department $department): RedirectResponse
     {
-        $actor = $request->user();
-
-        DB::transaction(function () use ($request, $actor): void {
-            $department = new Department([
-                'code' => $request->string('code')->value(),
-                'name' => $request->string('name')->trim()->value(),
-                'status' => RecordStatus::Active,
-                'head_user_id' => $request->headUserId(),
-                'deputy_user_id' => $request->deputyUserId(),
-                'cost_centre_code' => $request->costCentreCode(),
-            ]);
-            $department->company_id = Company::current()->id;
-            $department->created_by = $actor instanceof User ? $actor->id : null;
-            $department->updated_by = $department->created_by;
-            $this->save($department);
-            $this->assignMembers($department, $request->userIds());
-
-            ActivityLogger::record('department.created', $department, "Created department {$department->code}.", [
-                'after' => $this->snapshot($department),
-            ]);
-        }, attempts: 3);
-
-        Inertia::flash('message', 'Department added.');
-
-        return to_route('settings.departments.index');
-    }
-
-    public function update(SaveDepartmentRequest $request, Department $department): RedirectResponse
-    {
-        abort_unless($department->company_id === Company::current()->id, 404);
         $actor = $request->user();
 
         DB::transaction(function () use ($request, $department, $actor): void {
@@ -98,28 +71,25 @@ class DepartmentController extends Controller
             $before = $this->snapshot($department);
 
             $department->fill([
-                'code' => $request->string('code')->value(),
-                'name' => $request->string('name')->trim()->value(),
-                'status' => RecordStatus::from($request->string('status')->value()),
                 'head_user_id' => $request->headUserId(),
                 'deputy_user_id' => $request->deputyUserId(),
                 'cost_centre_code' => $request->costCentreCode(),
             ]);
             $department->updated_by = $actor instanceof User ? $actor->id : null;
-            $this->save($department);
+            $department->save();
             $this->assignMembers($department, $request->userIds());
 
             $after = $this->snapshot($department);
 
             if ($before !== $after) {
-                ActivityLogger::record('department.updated', $department, "Updated department {$department->code}.", [
+                ActivityLogger::record('department.routing_updated', $department, "Updated the heads and routing of department {$department->code}.", [
                     'before' => $before,
                     'after' => $after,
                 ]);
             }
         }, attempts: 3);
 
-        Inertia::flash('message', 'Department saved.');
+        Inertia::flash('message', 'Department routing saved.');
 
         return to_route('settings.departments.index');
     }
@@ -127,8 +97,8 @@ class DepartmentController extends Controller
     /**
      * Make the given users the department's members: users listed move here from any other department
      * (a user belongs to one department at most), members left out lose their department. The head and
-     * deputy are always members, even when the list leaves them out. Last write wins: saving another
-     * department later can move a person (even this department's head) away again.
+     * deputy are always members, even when the list leaves them out. A head or deputy of another active
+     * department cannot be moved here (the request refuses it).
      *
      * @param  list<int>|null  $userIds  null = members unchanged (apart from the head and deputy)
      */
@@ -153,29 +123,17 @@ class DepartmentController extends Controller
     }
 
     /**
-     * @return array{code: string, name: string, status: string, head_user_id: int|null, deputy_user_id: int|null, cost_centre_code: string|null, user_ids: list<int>}
+     * @return array{head_user_id: int|null, deputy_user_id: int|null, cost_centre_code: string|null, user_ids: list<int>}
      */
     private function snapshot(Department $department): array
     {
         $userIds = User::query()->where('department_id', $department->id)->orderBy('id')->pluck('id')->all();
 
         return [
-            'code' => $department->code,
-            'name' => $department->name,
-            'status' => $department->status->value,
             'head_user_id' => $department->head_user_id,
             'deputy_user_id' => $department->deputy_user_id,
             'cost_centre_code' => $department->cost_centre_code,
             'user_ids' => array_values(array_map(intval(...), $userIds)),
         ];
-    }
-
-    private function save(Department $department): void
-    {
-        try {
-            $department->save();
-        } catch (UniqueConstraintViolationException) {
-            throw ValidationException::withMessages(['code' => 'Another department already uses this code.']);
-        }
     }
 }

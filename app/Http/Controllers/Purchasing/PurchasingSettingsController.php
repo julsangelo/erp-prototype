@@ -58,6 +58,7 @@ class PurchasingSettingsController extends Controller
             'approverTypes' => array_map(fn (ApproverType $type): array => ['value' => $type->value, 'label' => $type->label()], ApproverType::cases()),
             'approverUsers' => ApproverDirectory::approvers(),
             'canManageDepartments' => Gate::allows('settings.departments.manage'),
+            'canViewHrDepartments' => Gate::allows('hr.organization.view'),
         ]);
     }
 

@@ -4,11 +4,9 @@ namespace App\Http\Requests\Purchasing;
 
 use App\Approvals\ApproverType;
 use App\Models\Company;
-use App\Models\Department;
 use App\Models\Role;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalDocumentType;
-use App\Purchasing\Enums\RecordStatus;
 use App\UserStatus;
 use Brick\Math\BigDecimal;
 use Closure;
@@ -73,13 +71,7 @@ class UpdateApprovalRulesRequest extends FormRequest
                     $roles = [];
                     $users = [];
 
-                    if ($band['department_id'] !== null
-                        && Department::query()->whereKey($band['department_id'])->value('status') === RecordStatus::Archived) {
-                        $validator->errors()->add("bands.{$index}.department_id", 'This department is archived. Pick an active department.');
-
-                        return;
-                    }
-
+                    // Inactive departments are checked once, in ApprovalRuleController (an existing band may keep one).
                     foreach ($band['approvers'] as $step => $approver) {
                         if ($approver['fallback_role_id'] !== null && ! in_array($approver['fallback_role_id'], $approverRoleIds, true)) {
                             $roleName = Role::query()->whereKey($approver['fallback_role_id'])->value('name');

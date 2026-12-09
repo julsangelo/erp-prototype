@@ -23,6 +23,7 @@ import {
 import AppLayout from '@/layouts/app-layout';
 import { update as updateApprovalRules } from '@/routes/purchasing/approval-rules';
 import { update } from '@/routes/purchasing/settings';
+import { index as hrDepartmentsIndex } from '@/routes/hr/departments';
 import { index as departmentsIndex } from '@/routes/settings/departments';
 import FieldError from './field-error';
 import { fieldStyle, invalidLabel, peso } from './format';
@@ -102,6 +103,7 @@ export default function PurchasingSettings({
     approverTypes,
     approverUsers,
     canManageDepartments,
+    canViewHrDepartments,
 }: {
     settings: Settings;
     profiles: Profile[];
@@ -113,6 +115,7 @@ export default function PurchasingSettings({
     approverTypes: ApproverTypeOption[];
     approverUsers: ApproverUser[];
     canManageDepartments: boolean;
+    canViewHrDepartments: boolean;
 }) {
     const form = useForm<Settings>(settings);
     const errors = form.errors as Record<string, string | undefined>;
@@ -468,7 +471,10 @@ export default function PurchasingSettings({
                     </dl>
                 </section>
 
-                <DepartmentsLink canManage={canManageDepartments} />
+                <DepartmentsLink
+                    canManage={canManageDepartments}
+                    canViewHr={canViewHrDepartments}
+                />
             </div>
         </AppLayout>
     );
@@ -1269,7 +1275,13 @@ function AmountField({
     );
 }
 
-function DepartmentsLink({ canManage }: { canManage: boolean }) {
+function DepartmentsLink({
+    canManage,
+    canViewHr,
+}: {
+    canManage: boolean;
+    canViewHr: boolean;
+}) {
     return (
         <section
             aria-labelledby="departments"
@@ -1280,14 +1292,28 @@ function DepartmentsLink({ canManage }: { canManage: boolean }) {
                     Departments
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                    Departments, their heads, deputies and members are kept in
-                    Settings &gt; Departments.
+                    HR maintains the departments. Their heads, deputies, cost
+                    centres and members are set in Settings &gt; Department
+                    heads &amp; routing.
                 </p>
             </div>
-            {canManage && (
-                <Button asChild variant="outline" size="sm">
-                    <Link href={departmentsIndex().url}>Open Departments</Link>
-                </Button>
+            {(canViewHr || canManage) && (
+                <div className="flex flex-wrap gap-2">
+                    {canViewHr && (
+                        <Button asChild variant="outline" size="sm">
+                            <Link href={hrDepartmentsIndex().url}>
+                                HR departments
+                            </Link>
+                        </Button>
+                    )}
+                    {canManage && (
+                        <Button asChild variant="outline" size="sm">
+                            <Link href={departmentsIndex().url}>
+                                Department heads &amp; routing
+                            </Link>
+                        </Button>
+                    )}
+                </div>
             )}
         </section>
     );

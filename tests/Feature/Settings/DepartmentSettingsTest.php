@@ -4,7 +4,6 @@ namespace Tests\Feature\Settings;
 
 use App\Auth\PermissionCatalogue;
 use App\Models\ActivityLog;
-use App\Models\Company;
 use App\Models\Department;
 use App\Models\Permission;
 use App\Models\Role;
@@ -12,11 +11,13 @@ use App\Models\User;
 use App\UserStatus;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 /**
- * Departments 1: Settings > Departments with head, deputy, cost centre and assigned users.
+ * Departments 1: Settings > Department heads & routing (head, deputy, cost centre and assigned users) for
+ * the departments HR maintains.
  */
 class DepartmentSettingsTest extends TestCase
 {
@@ -24,7 +25,7 @@ class DepartmentSettingsTest extends TestCase
 
     public function test_the_key_is_in_the_catalogue_for_administrators(): void
     {
-        $this->assertSame(['label' => 'Manage departments', 'group' => 'administration'], PermissionCatalogue::permissions()['settings.departments.manage']);
+        $this->assertSame(['label' => 'Manage department heads & routing', 'group' => 'administration'], PermissionCatalogue::permissions()['settings.departments.manage']);
         $this->assertContains('settings.departments.manage', PermissionCatalogue::roles()['admin']['permissions']);
         $this->assertTrue(User::factory()->admin()->create()->hasPermission('settings.departments.manage'));
         $this->assertFalse(User::factory()->withRole('department_head')->create()->hasPermission('settings.departments.manage'));
@@ -79,28 +80,41 @@ class DepartmentSettingsTest extends TestCase
         $this->withoutVite();
         $department = Department::factory()->create();
 
-        foreach (['buyer', 'department_head', 'ops_head', 'finance', 'inventory_manager', 'viewer'] as $role) {
+        foreach (['buyer', 'department_head', 'ops_head', 'finance', 'inventory_manager', 'viewer', 'hr_officer'] as $role) {
             $user = User::factory()->withRole($role)->create();
 
             $this->actingAs($user)->get(route('settings.departments.index'))->assertForbidden();
-            $this->actingAs($user)->post(route('settings.departments.store'), ['code' => 'X', 'name' => 'X'])->assertForbidden();
-            $this->actingAs($user)->put(route('settings.departments.update', $department), ['code' => 'X', 'name' => 'X', 'status' => 'active'])->assertForbidden();
+            $this->actingAs($user)->put(route('settings.departments.update', $department), ['cost_centre_code' => 'X'])->assertForbidden();
         }
 
-        $this->assertDatabaseCount('departments', 1);
+        $this->assertNull($department->fresh()?->cost_centre_code);
     }
 
-    public function test_departments_are_added_with_head_deputy_cost_centre_and_people(): void
+    public function test_hr_owns_the_records_so_there_is_no_create_and_no_code_name_or_status_edit(): void
+    {
+        $this->assertFalse(Route::has('settings.departments.store'));
+        $this->assertFalse(Route::has('purchasing.departments.store'));
+        $this->assertFalse(Route::has('purchasing.departments.update'));
+
+        $this->actingAs(User::factory()->admin()->create());
+        $production = Department::factory()->create(['code' => 'PROD', 'name' => 'Production']);
+        $message = 'Department code, name and status are maintained in HR > Departments.';
+
+        $this->put(route('settings.departments.update', $production), ['code' => 'NEW', 'name' => 'Renamed', 'status' => 'archived'])
+            ->assertSessionHasErrors(['code' => $message, 'name' => $message, 'status' => $message]);
+        $this->assertSame(['PROD', 'Production', 'active'], [$production->fresh()?->code, $production->fresh()?->name, $production->fresh()?->status->value]);
+    }
+
+    public function test_the_routing_of_a_department_is_saved_and_logged(): void
     {
         $admin = User::factory()->admin()->create();
+        $production = Department::factory()->create(['code' => 'PROD', 'name' => 'Production']);
         $head = User::factory()->withRole('department_head')->create();
         $deputy = User::factory()->withRole('ops_head')->create();
         $clerk = User::factory()->withRole('warehouse_clerk')->create();
 
         $this->actingAs($admin)
-            ->post(route('settings.departments.store'), [
-                'code' => ' prod ',
-                'name' => 'Production',
+            ->put(route('settings.departments.update', $production), [
                 'head_user_id' => $head->id,
                 'deputy_user_id' => $deputy->id,
                 'cost_centre_code' => ' cc-100 ',
@@ -109,30 +123,38 @@ class DepartmentSettingsTest extends TestCase
             ->assertSessionHasNoErrors()
             ->assertRedirectToRoute('settings.departments.index');
 
-        $department = Department::query()->sole();
-        $this->assertSame('PROD', $department->code);
-        $this->assertSame(Company::current()->id, $department->company_id);
-        $this->assertSame($admin->id, $department->created_by);
-        $this->assertSame($head->id, $department->head_user_id);
-        $this->assertSame($deputy->id, $department->deputy_user_id);
-        $this->assertSame('CC-100', $department->cost_centre_code);
-        $this->assertSame($department->id, $clerk->fresh()?->department_id);
-        $this->assertSame($department->id, $head->fresh()?->department_id);
+        $department = $production->fresh();
+        $this->assertSame($head->id, $department?->head_user_id);
+        $this->assertSame($deputy->id, $department?->deputy_user_id);
+        $this->assertSame('CC-100', $department?->cost_centre_code);
+        $this->assertSame($admin->id, $department?->updated_by);
+        $this->assertSame($production->id, $clerk->fresh()?->department_id);
+        $this->assertSame($production->id, $head->fresh()?->department_id);
         // The deputy was left out of the list but always belongs to the department.
-        $this->assertSame($department->id, $deputy->fresh()?->department_id);
+        $this->assertSame($production->id, $deputy->fresh()?->department_id);
 
-        $log = ActivityLog::query()->where('event', 'department.created')->sole();
+        $log = ActivityLog::query()->where('event', 'department.routing_updated')->sole();
+        $this->assertNull($log->properties['before']['head_user_id'] ?? null);
         $this->assertSame($head->id, $log->properties['after']['head_user_id'] ?? null);
+    }
 
-        $this->post(route('settings.departments.store'), ['code' => 'PROD', 'name' => 'Again'])
-            ->assertSessionHasErrors(['code' => 'Another department already uses this code.']);
-        $this->post(route('settings.departments.store'), ['code' => 'A B', 'name' => ''])
-            ->assertSessionHasErrors(['code' => 'Use letters, numbers and dashes only.', 'name' => 'Enter the department name.']);
+    public function test_an_inactive_department_is_listed_but_not_editable(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->admin()->create());
+        $archived = Department::factory()->archived()->create(['code' => 'OLD']);
+
+        $this->get(route('settings.departments.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('departments.0.status', 'archived')->where('canViewHrDepartments', true));
+        $this->put(route('settings.departments.update', $archived), ['cost_centre_code' => 'CC-1'])
+            ->assertSessionHasErrors(['department' => 'OLD is inactive. Reactivate it in HR > Departments before changing its routing.']);
+        $this->assertNull($archived->fresh()?->cost_centre_code);
     }
 
     public function test_a_head_or_deputy_must_be_an_active_user_who_can_approve_requests_or_orders(): void
     {
         $this->actingAs(User::factory()->admin()->create());
+        $production = Department::factory()->create(['code' => 'PROD']);
         $clerk = User::factory()->withRole('warehouse_clerk')->create(['name' => 'M. Reyes']);
         $inactive = User::factory()->withRole('department_head')->create(['name' => 'R. Lim', 'status' => UserStatus::Inactive]);
         $head = User::factory()->withRole('department_head')->create();
@@ -140,80 +162,116 @@ class DepartmentSettingsTest extends TestCase
         $inventory = User::factory()->withRole('inventory_manager')->create(['name' => 'S. Tan']);
         // Approving purchase orders alone is enough.
         $finance = User::factory()->withRole('finance')->create();
+        $put = fn (array $data) => $this->put(route('settings.departments.update', $production), $data);
 
-        $this->post(route('settings.departments.store'), ['code' => 'PROD', 'name' => 'Production', 'head_user_id' => $clerk->id, 'deputy_user_id' => $inactive->id])
+        $put(['head_user_id' => $clerk->id, 'deputy_user_id' => $inactive->id])
             ->assertSessionHasErrors([
                 'head_user_id' => 'M. Reyes cannot approve purchase requests or orders. Pick someone with an approve permission.',
                 'deputy_user_id' => 'R. Lim is not an active user. Pick someone else.',
             ]);
-        $this->post(route('settings.departments.store'), ['code' => 'PROD', 'name' => 'Production', 'head_user_id' => $inventory->id])
+        $put(['head_user_id' => $inventory->id])
             ->assertSessionHasErrors(['head_user_id' => 'S. Tan cannot approve purchase requests or orders. Pick someone with an approve permission.']);
-        $this->post(route('settings.departments.store'), ['code' => 'PROD', 'name' => 'Production', 'head_user_id' => $head->id, 'deputy_user_id' => $head->id])
+        $put(['head_user_id' => $head->id, 'deputy_user_id' => $head->id])
             ->assertSessionHasErrors(['deputy_user_id' => 'The deputy must be someone other than the head.']);
-        $this->post(route('settings.departments.store'), ['code' => 'PROD', 'name' => 'Production', 'head_user_id' => 999999])
+        $put(['head_user_id' => 999999])
             ->assertSessionHasErrors(['head_user_id' => 'Select a valid user.']);
-        $this->assertDatabaseCount('departments', 0);
+        $this->assertNull($production->fresh()?->head_user_id);
 
-        $this->post(route('settings.departments.store'), ['code' => 'WH', 'name' => 'Warehouse', 'head_user_id' => $finance->id, 'deputy_user_id' => $head->id])
-            ->assertSessionHasNoErrors();
-        $this->assertSame($finance->id, Department::query()->sole()->head_user_id);
+        $put(['head_user_id' => $finance->id, 'deputy_user_id' => $head->id])->assertSessionHasNoErrors();
+        $this->assertSame($finance->id, $production->fresh()?->head_user_id);
+    }
+
+    public function test_a_person_leads_one_active_department_only(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+        $reyes = User::factory()->withRole('department_head')->create(['name' => 'M. Reyes']);
+        $tan = User::factory()->withRole('ops_head')->create(['name' => 'S. Tan']);
+        Department::factory()->create(['code' => 'PROD', 'head_user_id' => $reyes->id, 'deputy_user_id' => $tan->id]);
+        $warehouse = Department::factory()->create(['code' => 'WH']);
+
+        $this->put(route('settings.departments.update', $warehouse), ['head_user_id' => $reyes->id, 'deputy_user_id' => $tan->id])
+            ->assertSessionHasErrors([
+                'head_user_id' => 'M. Reyes already heads PROD.',
+                'deputy_user_id' => 'S. Tan already is the deputy of PROD.',
+            ]);
+        // Nor can a member list pull them out of the department they lead.
+        $this->put(route('settings.departments.update', $warehouse), ['user_ids' => [$reyes->id]])
+            ->assertSessionHasErrors(['user_ids' => "M. Reyes heads PROD, so they stay in PROD. Change PROD's head or deputy first."]);
+        $this->assertNull($warehouse->fresh()?->head_user_id);
+
+        // Leading an inactive department does not count.
+        $old = User::factory()->withRole('department_head')->create();
+        Department::factory()->archived()->create(['head_user_id' => $old->id]);
+        $this->put(route('settings.departments.update', $warehouse), ['head_user_id' => $old->id])->assertSessionHasNoErrors();
     }
 
     public function test_the_head_and_deputy_always_belong_to_their_department(): void
     {
         $this->actingAs(User::factory()->admin()->create());
         $warehouse = Department::factory()->create(['code' => 'WH']);
+        $production = Department::factory()->create(['code' => 'PROD']);
         $head = User::factory()->withRole('department_head')->create(['department_id' => $warehouse->id]);
         $deputy = User::factory()->withRole('ops_head')->create();
 
-        $this->post(route('settings.departments.store'), ['code' => 'PROD', 'name' => 'Production', 'head_user_id' => $head->id, 'deputy_user_id' => $deputy->id, 'user_ids' => []])
+        $this->put(route('settings.departments.update', $production), ['head_user_id' => $head->id, 'deputy_user_id' => $deputy->id, 'user_ids' => []])
             ->assertSessionHasNoErrors();
-        $production = Department::query()->where('code', 'PROD')->sole();
         $this->assertSame($production->id, $head->fresh()?->department_id);
         $this->assertSame($production->id, $deputy->fresh()?->department_id);
 
         // Without a user list, the head and deputy still join; the other members stay.
         $member = User::factory()->create(['department_id' => $warehouse->id]);
         $newHead = User::factory()->withRole('department_head')->create();
-        $this->put(route('settings.departments.update', $warehouse), ['code' => 'WH', 'name' => 'Warehouse', 'status' => 'active', 'head_user_id' => $newHead->id])
+        $this->put(route('settings.departments.update', $warehouse), ['head_user_id' => $newHead->id])
             ->assertSessionHasNoErrors();
         $this->assertSame($warehouse->id, $newHead->fresh()?->department_id);
         $this->assertSame($warehouse->id, $member->fresh()?->department_id);
     }
 
-    public function test_editing_moves_people_between_departments_and_archives(): void
+    public function test_editing_moves_people_between_departments(): void
     {
         $this->actingAs(User::factory()->admin()->create());
-        $production = Department::factory()->create(['code' => 'PROD', 'name' => 'Production']);
+        $production = Department::factory()->create(['code' => 'PROD', 'name' => 'Production', 'cost_centre_code' => 'CC-1']);
         $warehouse = Department::factory()->create(['code' => 'WH', 'name' => 'Warehouse']);
         $stays = User::factory()->create(['department_id' => $production->id]);
         $leaves = User::factory()->create(['department_id' => $production->id]);
         $moves = User::factory()->create(['department_id' => $warehouse->id]);
 
         $this->put(route('settings.departments.update', $production), [
-            'code' => 'PROD',
-            'name' => 'Production floor',
-            'status' => 'archived',
             'head_user_id' => null,
             'deputy_user_id' => null,
             'cost_centre_code' => '',
             'user_ids' => [$stays->id, $moves->id],
         ])->assertSessionHasNoErrors()->assertRedirectToRoute('settings.departments.index');
 
-        $this->assertSame('Production floor', $production->fresh()?->name);
-        $this->assertSame('archived', $production->fresh()?->status->value);
         $this->assertNull($production->fresh()?->cost_centre_code);
         $this->assertSame($production->id, $stays->fresh()?->department_id);
         $this->assertSame($production->id, $moves->fresh()?->department_id);
         $this->assertNull($leaves->fresh()?->department_id);
 
-        $log = ActivityLog::query()->where('event', 'department.updated')->sole();
+        $log = ActivityLog::query()->where('event', 'department.routing_updated')->sole();
         $this->assertSame([$stays->id, $leaves->id], $log->properties['before']['user_ids'] ?? null);
 
         // Without user_ids the members stay as they are.
-        $this->put(route('settings.departments.update', $warehouse), ['code' => 'WH', 'name' => 'Warehouse', 'status' => 'active'])
-            ->assertSessionHasNoErrors();
+        $this->put(route('settings.departments.update', $warehouse), [])->assertSessionHasNoErrors();
         $this->assertSame($production->id, $moves->fresh()?->department_id);
+    }
+
+    public function test_hr_saves_leave_the_routing_fields_alone(): void
+    {
+        $head = User::factory()->withRole('department_head')->create();
+        $deputy = User::factory()->withRole('ops_head')->create();
+        $production = Department::factory()->create(['code' => 'PROD', 'name' => 'Production', 'head_user_id' => $head->id, 'deputy_user_id' => $deputy->id, 'cost_centre_code' => 'CC-100']);
+        $member = User::factory()->create(['department_id' => $production->id]);
+
+        $this->actingAs(User::factory()->withRole('hr_officer')->create())
+            ->patch(route('hr.departments.update', $production), ['code' => 'PRD', 'name' => 'Plant production', 'status' => 'active'])
+            ->assertSessionHasNoErrors();
+        $this->patch(route('hr.departments.deactivate', $production))->assertSessionHasNoErrors();
+
+        $department = $production->fresh();
+        $this->assertSame(['PRD', 'Plant production', 'archived'], [$department?->code, $department?->name, $department?->status->value]);
+        $this->assertSame([$head->id, $deputy->id, 'CC-100'], [$department?->head_user_id, $department?->deputy_user_id, $department?->cost_centre_code]);
+        $this->assertSame($production->id, $member->fresh()?->department_id);
     }
 
     public function test_a_new_purchase_request_defaults_to_the_users_department(): void

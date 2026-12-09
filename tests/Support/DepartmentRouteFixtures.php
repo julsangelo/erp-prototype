@@ -5,8 +5,8 @@ namespace Tests\Support;
 use App\Models\Department;
 
 /**
- * Route permission matrix rows for Settings > Departments (routes/purchasing.php), with the URL and
- * payload each route needs. Hooked into RoutePermissionMatrixTest right after the purchasing rows.
+ * Route permission matrix rows for Settings > Department heads & routing (routes/purchasing.php), with the
+ * URL and payload each route needs. Hooked into RoutePermissionMatrixTest right after the purchasing rows.
  */
 final class DepartmentRouteFixtures
 {
@@ -15,7 +15,6 @@ final class DepartmentRouteFixtures
     {
         return [
             'settings.departments.index' => ['get', 'settings.departments.manage'],
-            'settings.departments.store' => ['post', 'settings.departments.manage'],
             'settings.departments.update' => ['put', 'settings.departments.manage'],
         ];
     }
@@ -36,8 +35,7 @@ final class DepartmentRouteFixtures
     public static function payload(string $name): array
     {
         return match ($name) {
-            'settings.departments.store' => ['code' => 'MATRIX', 'name' => 'Matrix department'],
-            'settings.departments.update' => ['code' => 'MTX-DEPT', 'name' => 'Matrix department', 'status' => 'active'],
+            'settings.departments.update' => ['cost_centre_code' => 'CC-MATRIX'],
             default => [],
         };
     }

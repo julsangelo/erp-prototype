@@ -12,47 +12,47 @@ use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Enum;
 use Illuminate\Validation\Rules\Exists;
-use Illuminate\Validation\Rules\Unique;
 use Illuminate\Validation\Validator;
 
 /**
- * Add or edit a department: code, name, status, head, deputy, cost centre and the users assigned to it.
- * A head or deputy must be an active user who can approve purchase requests or orders.
+ * Set a department's approval routing: head, deputy, cost centre and the users assigned to it. The
+ * department record itself (code, name, status) belongs to HR > Departments and cannot change here.
+ *
+ * A head or deputy must be an active user who can approve purchase requests or orders, and may lead one
+ * active department only (they are always members of the department they lead, and a user belongs to one
+ * department).
  */
-class SaveDepartmentRequest extends FormRequest
+class SaveDepartmentRoutingRequest extends FormRequest
 {
+    public const string HR_OWNED_MESSAGE = 'Department code, name and status are maintained in HR > Departments.';
+
     public function authorize(): bool
     {
-        return Gate::allows('settings.departments.manage');
+        Gate::authorize('settings.departments.manage');
+
+        $department = $this->route('department');
+        abort_if($department instanceof Department && $department->company_id !== Company::current()->id, 404);
+
+        return true;
     }
 
     protected function prepareForValidation(): void
     {
-        $code = $this->input('code');
         $costCentre = $this->input('cost_centre_code');
 
         $this->merge([
-            'code' => is_string($code) ? strtoupper(trim($code)) : $code,
             'cost_centre_code' => is_string($costCentre) && trim($costCentre) !== '' ? strtoupper(trim($costCentre)) : null,
         ]);
     }
 
-    /** @return array<string, list<string|Unique|Enum|Exists>> */
+    /** @return array<string, list<string|Exists>> */
     public function rules(): array
     {
-        $department = $this->route('department');
-
         return [
-            'code' => [
-                'required', 'string', 'max:20', 'regex:/^[A-Z0-9][A-Z0-9-]*$/',
-                Rule::unique('departments', 'code')
-                    ->where('company_id', Company::current()->id)
-                    ->ignore($department instanceof Department ? $department->id : null),
-            ],
-            'name' => ['required', 'string', 'max:255'],
-            'status' => [$department instanceof Department ? 'required' : 'sometimes', Rule::enum(RecordStatus::class)],
+            'code' => ['prohibited'],
+            'name' => ['prohibited'],
+            'status' => ['prohibited'],
             'head_user_id' => ['nullable', 'integer', Rule::exists('users', 'id')],
             'deputy_user_id' => ['nullable', 'integer', Rule::exists('users', 'id'), 'different:head_user_id'],
             'cost_centre_code' => ['nullable', 'string', 'max:30'],
@@ -66,6 +66,16 @@ class SaveDepartmentRequest extends FormRequest
     {
         return [
             function (Validator $validator): void {
+                $department = $this->department();
+
+                if ($department->status !== RecordStatus::Active) {
+                    $validator->errors()->add('department', "{$department->code} is inactive. Reactivate it in HR > Departments before changing its routing.");
+
+                    return;
+                }
+
+                $leaders = $this->leadersElsewhere($department);
+
                 foreach (['head_user_id', 'deputy_user_id'] as $field) {
                     if ($validator->errors()->has($field)) {
                         continue;
@@ -82,6 +92,17 @@ class SaveDepartmentRequest extends FormRequest
                         $validator->errors()->add($field, "{$user->name} is not an active user. Pick someone else.");
                     } elseif (! ApproverDirectory::canHeadDepartment($user)) {
                         $validator->errors()->add($field, "{$user->name} cannot approve purchase requests or orders. Pick someone with an approve permission.");
+                    } elseif (isset($leaders[$user->id])) {
+                        [$role, $code] = $leaders[$user->id];
+                        $validator->errors()->add($field, "{$user->name} already {$role} {$code}.");
+                    }
+                }
+
+                foreach ($this->userIds() ?? [] as $userId) {
+                    if (isset($leaders[$userId]) && ! $validator->errors()->has('user_ids')) {
+                        [$role, $code] = $leaders[$userId];
+                        $name = User::query()->whereKey($userId)->value('name');
+                        $validator->errors()->add('user_ids', "{$name} {$role} {$code}, so they stay in {$code}. Change {$code}'s head or deputy first.");
                     }
                 }
             },
@@ -92,13 +113,9 @@ class SaveDepartmentRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'code.required' => 'Enter a department code.',
-            'code.max' => 'Use a code with 20 characters or fewer.',
-            'code.regex' => 'Use letters, numbers and dashes only.',
-            'code.unique' => 'Another department already uses this code.',
-            'name.required' => 'Enter the department name.',
-            'name.max' => 'Use a name with 255 characters or fewer.',
-            'status.*' => 'Select active or archived.',
+            'code.prohibited' => self::HR_OWNED_MESSAGE,
+            'name.prohibited' => self::HR_OWNED_MESSAGE,
+            'status.prohibited' => self::HR_OWNED_MESSAGE,
             'head_user_id.*' => 'Select a valid user.',
             'deputy_user_id.different' => 'The deputy must be someone other than the head.',
             'deputy_user_id.*' => 'Select a valid user.',
@@ -106,6 +123,14 @@ class SaveDepartmentRequest extends FormRequest
             'cost_centre_code.*' => 'Enter a valid cost centre code.',
             'user_ids.*' => 'Select valid users.',
         ];
+    }
+
+    public function department(): Department
+    {
+        $department = $this->route('department');
+        abort_unless($department instanceof Department, 404);
+
+        return $department;
     }
 
     public function headUserId(): ?int
@@ -139,6 +164,36 @@ class SaveDepartmentRequest extends FormRequest
         $ids = $this->input('user_ids');
 
         return array_values(array_unique(array_map(intval(...), is_array($ids) ? array_filter($ids, is_numeric(...)) : [])));
+    }
+
+    /**
+     * Heads and deputies of the company's other active departments.
+     *
+     * @return array<int, array{string, string}> user id => [role verb, department code]
+     */
+    private function leadersElsewhere(Department $department): array
+    {
+        $leaders = [];
+
+        $others = Department::query()
+            ->where('company_id', Company::current()->id)
+            ->where('status', RecordStatus::Active)
+            ->whereKeyNot($department->id)
+            ->where(fn ($query) => $query->whereNotNull('head_user_id')->orWhereNotNull('deputy_user_id'))
+            ->orderBy('code')
+            ->get(['id', 'code', 'head_user_id', 'deputy_user_id']);
+
+        foreach ($others as $other) {
+            if ($other->head_user_id !== null) {
+                $leaders[$other->head_user_id] ??= ['heads', $other->code];
+            }
+
+            if ($other->deputy_user_id !== null) {
+                $leaders[$other->deputy_user_id] ??= ['is the deputy of', $other->code];
+            }
+        }
+
+        return $leaders;
     }
 
     private function optionalId(string $field): ?int
