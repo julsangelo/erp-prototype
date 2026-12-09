@@ -2,8 +2,7 @@
 
 namespace App\Inventory\Valuation;
 
-use App\Inventory\AccountResolver;
-use App\Inventory\Enums\AccountRole;
+use App\Accounting\ChartResolver;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\JournalStatus;
 use App\Inventory\Exceptions\StockRuleException;
@@ -31,7 +30,7 @@ use Illuminate\Support\Facades\DB;
 class StandardCostService
 {
     public function __construct(
-        private readonly AccountResolver $accounts,
+        private readonly ChartResolver $chart,
         private readonly PostingService $posting,
     ) {}
 
@@ -96,10 +95,15 @@ class StandardCostService
             CostLayer::query()->where('item_id', $item->id)->where('qty_remaining', '>', 0)->update(['unit_cost' => (string) $new]);
             Item::query()->whereKey($item->id)->update(['average_cost' => (string) $new]);
 
-            if (! $difference->isZero()) {
-                $inventory = $this->accounts->code($item, AccountRole::Inventory);
-                $revaluation = VarianceAccounts::code(VarianceAccounts::STANDARD_REVALUATION);
-                [$debit, $credit] = $difference->isPositive() ? [$inventory, $revaluation] : [$revaluation, $inventory];
+            $revaluation = VarianceAccounts::code(VarianceAccounts::STANDARD_REVALUATION);
+
+            // Per-warehouse accounts: one entry per warehouse inventory account, by quantity on hand.
+            foreach ($difference->isZero() ? [] : $this->chart->inventorySplit($item, $difference, $balances) as [$inventory, $part]) {
+                if ($part->isZero()) {
+                    continue;
+                }
+
+                [$debit, $credit] = $part->isPositive() ? [$inventory, $revaluation] : [$revaluation, $inventory];
 
                 InventoryJournalEntry::query()->create([
                     'company_id' => $item->company_id,
@@ -110,7 +114,7 @@ class StandardCostService
                     'entry_date' => CarbonImmutable::today()->toDateString(),
                     'debit_account' => $debit,
                     'credit_account' => $credit,
-                    'amount' => (string) $difference->abs()->toScale(4),
+                    'amount' => (string) $part->abs()->toScale(4),
                     'memo' => mb_substr("Standard cost {$item->sku} ".Format::cost($oldCost ?? '0').' → '.Format::cost($new), 0, 250),
                     'status' => JournalStatus::Pending,
                 ]);

@@ -7,7 +7,12 @@ use App\Models\AccountingSetting;
 use App\Models\AccountRoleMapping;
 use App\Models\Company;
 use App\Models\GlAccount;
+use App\Models\Item;
 use App\Models\ItemCategory;
+use App\Models\Location;
+use App\Models\StockBalance;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 
 /**
  * The one chart-of-accounts resolver: role → account through account_role_mappings.
@@ -101,6 +106,74 @@ class ChartResolver
             ->map(fn ($code): string => (string) $code)
             ->unique()
             ->all());
+    }
+
+    /** The item's inventory account for a warehouse (the warehouse counts only while per-warehouse accounts are on). */
+    public function inventoryCode(Item $item, ?int $warehouseId): string
+    {
+        return $this->code('inventory', $this->categoryOf($item), null, $warehouseId);
+    }
+
+    /**
+     * Splits an inventory amount of an item over the inventory accounts of the warehouses holding its stock, in
+     * proportion to the quantity on hand there. One account when per-warehouse accounts are off or every warehouse
+     * maps to the same account; the last account takes the rounding so the parts add up to the amount.
+     *
+     * @param  iterable<StockBalance>  $balances
+     * @return non-empty-list<array{0: string, 1: BigDecimal}> [code, amount] pairs
+     */
+    public function inventorySplit(Item $item, BigDecimal $amount, iterable $balances): array
+    {
+        $category = $this->categoryOf($item);
+        $default = $this->code('inventory', $category);
+
+        if (! $this->perWarehouse()) {
+            return [[$default, $amount]];
+        }
+
+        $byLocation = [];
+
+        foreach ($balances as $balance) {
+            $byLocation[$balance->location_id] = ($byLocation[$balance->location_id] ?? BigDecimal::zero())->plus($balance->qty_on_hand);
+        }
+
+        $warehouses = Location::query()->whereIn('id', array_keys($byLocation))->pluck('warehouse_id', 'id');
+        $byCode = [];
+
+        foreach ($byLocation as $locationId => $qty) {
+            if (! $qty->isPositive()) {
+                continue;
+            }
+
+            $warehouseId = $warehouses->get($locationId);
+            // Keyed with a prefix: digit-only codes would become integer keys.
+            $code = 'c'.$this->code('inventory', $category, null, $warehouseId === null ? null : (int) $warehouseId);
+            $byCode[$code] = ($byCode[$code] ?? BigDecimal::zero())->plus($qty);
+        }
+
+        if (count($byCode) <= 1) {
+            $only = array_key_first($byCode);
+
+            return [[$only === null ? $default : substr((string) $only, 1), $amount]];
+        }
+
+        $total = array_reduce($byCode, fn (BigDecimal $sum, BigDecimal $qty): BigDecimal => $sum->plus($qty), BigDecimal::zero());
+        $last = array_key_last($byCode);
+        $left = $amount;
+        $parts = [];
+
+        foreach ($byCode as $code => $qty) {
+            $share = $code === $last ? $left : $amount->multipliedBy($qty)->dividedBy($total, 4, RoundingMode::HalfUp);
+            $parts[] = [substr((string) $code, 1), $share];
+            $left = $left->minus($share);
+        }
+
+        return $parts;
+    }
+
+    private function categoryOf(Item $item): ?ItemCategory
+    {
+        return $item->category_id === null ? null : ($item->category ?? ItemCategory::query()->find($item->category_id));
     }
 
     public function accountByCode(string $code): ?GlAccount

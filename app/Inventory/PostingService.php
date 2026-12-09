@@ -922,7 +922,8 @@ class PostingService
             return;
         }
 
-        $inventory = $this->accounts->code($leg->item, AccountRole::Inventory);
+        // The residual sits in the stock this leg moved, so it uses that warehouse's inventory account.
+        $inventory = app(ChartResolver::class)->inventoryCode($leg->item, ($leg->isInbound() ? $leg->to : $leg->from)->warehouse_id);
         $adjustment = $this->accounts->code($leg->item, AccountRole::Adjustment);
         [$debit, $credit] = $residual->isPositive() ? [$adjustment, $inventory] : [$inventory, $adjustment];
 
@@ -1164,7 +1165,8 @@ class PostingService
             $returnCost = BigDecimal::of($line->qty)->multipliedBy($lineCost)->toScale(4, RoundingMode::HalfUp);
         }
 
-        $inventory = $this->accounts->code($item, AccountRole::Inventory);
+        // Clears the inventory account the receipt debited: the warehouse the goods leave from.
+        $inventory = app(ChartResolver::class)->inventoryCode($item, $leg->from->warehouse_id);
         $grni = $this->accounts->code($item, AccountRole::Grni);
         $ppv = VarianceAccounts::code(VarianceAccounts::PPV);
         $matched = $returnCost->isLessThan($value) ? $returnCost : $value;
