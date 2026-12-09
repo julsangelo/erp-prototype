@@ -2,6 +2,7 @@
 
 namespace App\Inventory;
 
+use App\Accounting\BooksLock;
 use App\Accounting\ChartResolver;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\CostingMethod;
@@ -1218,6 +1219,9 @@ class PostingService
         if ($day > CarbonImmutable::today()->toDateString()) {
             throw new PostingDateException('The posting date cannot be in the future.', 'posting_date');
         }
+
+        // Closed books win over back-dating permission.
+        app(BooksLock::class)->assertOpen($date, 'posting_date');
 
         $frozen = $settings->stock_frozen_until;
 

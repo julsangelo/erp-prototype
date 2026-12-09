@@ -120,6 +120,7 @@ final class AccountRoles
             new RoleDefinition('asset_clearing', 'Purchasing', 'Asset clearing', $asset, '1590'),
             new RoleDefinition('accrued_landed_cost', 'Purchasing', 'Accrued freight / import costs', $liability, '2120', mergedFrom: 'was freight + accrued_import'),
             // Payables, banking
+            new RoleDefinition('cash_on_hand', 'Payables', 'Cash on hand', $asset, '1000'),
             new RoleDefinition('supplier_advances', 'Payables', 'Advances to suppliers', $asset, '1430'),
             new RoleDefinition('bank_charges', 'Payables', 'Bank charges', $expense, '6300'),
             new RoleDefinition('fx_gain', 'Payables', 'Foreign exchange gain', $income, '4120'),

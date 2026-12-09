@@ -96,6 +96,15 @@ class ChartBootstrapper
         }, attempts: 3);
     }
 
+    /**
+     * Maps roles that have no company account yet (a role added after the chart was seeded, e.g. cash_on_hand) to
+     * their profile default, creating the account when missing. Returns the number of roles mapped.
+     */
+    public function mapMissingRoles(int $companyId): int
+    {
+        return DB::transaction(fn (): int => $this->companyMappings($companyId, $this->profile($companyId), existing: false), attempts: 3);
+    }
+
     /** Accounts of the profile chart that are missing, parents first. Returns the number added. */
     public function seedProfile(int $companyId, PurchasingProfile $profile): int
     {

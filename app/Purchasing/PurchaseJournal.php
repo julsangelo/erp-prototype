@@ -2,11 +2,13 @@
 
 namespace App\Purchasing;
 
+use App\Accounting\BooksLock;
 use App\Inventory\Enums\JournalStatus;
 use App\Models\Company;
 use App\Models\PurchaseJournalEntry;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -22,6 +24,8 @@ class PurchaseJournal
         if ($value->isZero()) {
             return null;
         }
+
+        app(BooksLock::class)->assertOpen(CarbonImmutable::parse($date), 'journals');
 
         if ($value->isNegative()) {
             [$debit, $credit] = [$credit, $debit];

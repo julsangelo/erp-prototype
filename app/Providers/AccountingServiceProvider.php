@@ -2,14 +2,18 @@
 
 namespace App\Providers;
 
+use App\Accounting\BooksLock;
 use App\Accounting\ChartResolver;
 use App\Accounting\LegacyAccountSync;
+use App\Models\AccountingJournalEntry;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\ItemCategory;
 use App\Models\PurchaseJournalEntry;
 use App\Models\PurchasingSetting;
 use App\Models\ReasonCode;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -31,5 +35,11 @@ class AccountingServiceProvider extends ServiceProvider
         PurchasingSetting::saved(fn (PurchasingSetting $settings) => app(LegacyAccountSync::class)->settings($settings));
         InventoryJournalEntry::creating(fn (InventoryJournalEntry $entry) => LegacyAccountSync::linkJournal($entry));
         PurchaseJournalEntry::creating(fn (PurchaseJournalEntry $entry) => LegacyAccountSync::linkJournal($entry));
+
+        // The books-closed lock on every journal line, whatever path writes it.
+        $lock = fn (Model $entry) => app(BooksLock::class)->assertOpen(CarbonImmutable::parse((string) $entry->getAttribute('entry_date')), 'journals');
+        InventoryJournalEntry::creating($lock);
+        PurchaseJournalEntry::creating($lock);
+        AccountingJournalEntry::creating($lock);
     }
 }

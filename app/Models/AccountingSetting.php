@@ -15,7 +15,8 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $company_id
  * @property LedgerMode $ledger_mode
  * @property int $fiscal_year_start_month
- * @property CarbonInterface|null $books_closed_until Not used in phase 1.
+ * @property CarbonInterface|null $books_closed_until Nothing posts on or before it (BooksLock).
+ * @property int|null $default_bank_account_id
  * @property bool $per_warehouse_accounts
  * @property string|null $chart_profile Profile the chart was last seeded from.
  * @property CarbonInterface|null $chart_seeded_at
@@ -24,7 +25,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  */
-#[Fillable(['company_id', 'ledger_mode', 'fiscal_year_start_month', 'books_closed_until', 'per_warehouse_accounts', 'chart_profile', 'chart_seeded_at'])]
+#[Fillable(['company_id', 'ledger_mode', 'fiscal_year_start_month', 'books_closed_until', 'default_bank_account_id', 'per_warehouse_accounts', 'chart_profile', 'chart_seeded_at'])]
 class AccountingSetting extends Model
 {
     public static function current(): self
@@ -48,6 +49,7 @@ class AccountingSetting extends Model
             'ledger_mode' => LedgerMode::class,
             'fiscal_year_start_month' => 'integer',
             'books_closed_until' => 'date',
+            'default_bank_account_id' => 'integer',
             'per_warehouse_accounts' => 'boolean',
             'chart_seeded_at' => 'datetime',
             'legacy_review' => 'array',
