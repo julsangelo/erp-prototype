@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Accounting\ChartResolver;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\BusinessProfile;
 use App\Inventory\Enums\CostingMethod;
@@ -20,7 +21,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonInterface|null $stock_frozen_until
  * @property string $over_receipt_tolerance_pct
  * @property int $retention_years
- * @property array<string, string>|null $default_accounts Company default GL account codes keyed by AccountRole value.
+ * @property array<string, string>|null $default_accounts Legacy company default codes keyed by role (seed source for the chart mapping).
  * @property int|null $updated_by
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
@@ -60,18 +61,18 @@ class InventorySetting extends Model
     }
 
     /**
-     * Company default account codes, falling back to the chart defaults for roles not set.
+     * Company default account codes per AccountRole, from the chart of accounts mapping ('' when a role has no
+     * account). default_accounts itself is a legacy seed source only.
      *
      * @return array<string, string>
      */
     public function defaultAccounts(): array
     {
-        $stored = $this->default_accounts ?? [];
+        $chart = app(ChartResolver::class);
         $accounts = [];
 
-        foreach (AccountRole::defaults() as $role => $code) {
-            $value = $stored[$role] ?? null;
-            $accounts[$role] = is_string($value) && $value !== '' ? $value : $code;
+        foreach (AccountRole::cases() as $role) {
+            $accounts[$role->value] = $chart->companyAccount($role->value)->code ?? '';
         }
 
         return $accounts;

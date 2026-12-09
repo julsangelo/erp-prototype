@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Accounting\AccountRoles;
+use App\Accounting\ChartResolver;
 use App\Purchasing\Enums\MatchMode;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\PurchasingProfile;
@@ -56,7 +58,7 @@ class PurchasingSetting extends Model
         );
     }
 
-    /** Default GL account codes until a chart of accounts exists. */
+    /** Legacy default codes: a seed source for the chart of accounts mapping, no longer read for postings. */
     public const array DEFAULT_ACCOUNTS = [
         'grni' => '2110',
         'ap' => '2100',
@@ -67,16 +69,17 @@ class PurchasingSetting extends Model
         'accrued_import' => '2120',
     ];
 
-    /** Account code for a role such as `grni` or `ap`, from the company's overrides or the defaults. */
+    /**
+     * Account code for a role such as `grni` or `ap`, from the chart of accounts mapping (`accrued_import` is an
+     * alias of `accrued_landed_cost`). A role with no account throws "No account is mapped to <role>…".
+     */
     public function account(string $role): string
     {
-        $code = ($this->default_accounts ?? [])[$role] ?? self::DEFAULT_ACCOUNTS[$role] ?? null;
-
-        if ($code === null) {
+        if (! AccountRoles::exists($role)) {
             throw new \InvalidArgumentException("Unknown purchasing account role [{$role}].");
         }
 
-        return $code;
+        return app(ChartResolver::class)->code($role);
     }
 
     public function enabled(PurchasingFeature $feature): bool

@@ -2,6 +2,7 @@
 
 namespace App\Inventory;
 
+use App\Accounting\ChartResolver;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\DocumentStatus;
@@ -27,6 +28,7 @@ use App\Models\CostLayer;
 use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\Item;
+use App\Models\ItemCategory;
 use App\Models\ItemValuation;
 use App\Models\Location;
 use App\Models\Lot;
@@ -375,7 +377,7 @@ class PostingService
         $balances = $this->lockBalances($document->company_id, $legs);
         $this->consumeReservations($document, $legs, $balances);
         $lots = Lot::query()->whereIn('id', array_filter(array_map(fn (Leg $leg): ?int => $leg->lotId, $legs)))->get()->keyBy('id');
-        $reasonAccount = $document->reasonCode?->gl_account;
+        $reasonCodeId = $document->reason_code_id;
         $originalJournals = $this->originalJournals($legs);
 
         foreach ($legs as $leg) {
@@ -431,7 +433,7 @@ class PostingService
             ]);
 
             $this->costLayers($document, $leg, $move, $unitCost);
-            $this->journal($document, $leg, $move, $totalCost, $reasonAccount, $originalJournals, $postedAt);
+            $this->journal($document, $leg, $move, $totalCost, $reasonCodeId, $originalJournals, $postedAt);
             $this->purchasePriceVariance($document, $leg, $move, $totalCost, $postedAt);
             $this->residualJournal($document, $leg, $move, $residual, $postedAt);
         }
@@ -1049,11 +1051,13 @@ class PostingService
         Leg $leg,
         StockMove $move,
         BigDecimal $amount,
-        ?string $reasonAccount,
+        ?int $reasonCodeId,
         array $originalJournals,
         CarbonInterface $postedAt,
     ): void {
         if (! $leg->crossesBoundary()) {
+            $this->warehouseTransferJournal($document, $leg, $move, $amount, $originalJournals, $postedAt);
+
             return;
         }
 
@@ -1080,19 +1084,61 @@ class PostingService
         }
 
         $item = $leg->item;
-        $inventory = $this->accounts->code($item, AccountRole::Inventory);
+        $chart = app(ChartResolver::class);
+        $category = $this->categoryOf($item);
+        $inventory = $chart->code(AccountRole::Inventory->value, $category, null, ($leg->isInbound() ? $leg->to : $leg->from)->warehouse_id);
         $type = $document->doc_type;
         $other = match (true) {
             $type === DocumentType::Receipt => $this->accounts->code($item, AccountRole::Grni),
             $type === DocumentType::Delivery => $this->accounts->code($item, AccountRole::Cogs),
-            $type === DocumentType::Scrap => $reasonAccount ?: $this->accounts->code($item, AccountRole::Loss),
+            $type === DocumentType::Scrap => $chart->code(AccountRole::Loss->value, $category, $reasonCodeId),
             $type === DocumentType::OpeningBalance => $this->openingBalanceAccount($document),
             in_array($type, [DocumentType::ProductionIssue, DocumentType::ProductionOutput, DocumentType::ProductionReturn], true) => $this->accounts->code($item, AccountRole::Wip),
-            default => $reasonAccount ?: $this->accounts->code($item, AccountRole::Adjustment),
+            default => $chart->code(AccountRole::Adjustment->value, $category, $reasonCodeId),
         };
 
         [$debit, $credit] = $leg->isInbound() ? [$inventory, $other] : [$other, $inventory];
         $this->writeJournal($document, $move, $debit, $credit, (string) $amount->toScale(4), $postedAt, "{$document->number} {$item->sku}");
+    }
+
+    /**
+     * With accounts per warehouse, a move between two stock-holding locations whose warehouses map to different
+     * inventory accounts moves the value between them (Dr destination, Cr source). A reversal mirrors it.
+     *
+     * @param  array<int, list<InventoryJournalEntry>>  $originalJournals
+     */
+    private function warehouseTransferJournal(StockDocument $document, Leg $leg, StockMove $move, BigDecimal $amount, array $originalJournals, CarbonInterface $postedAt): void
+    {
+        if (! $leg->from->holdsStock() || ! $leg->to->holdsStock()) {
+            return;
+        }
+
+        if ($leg->isReversal) {
+            foreach ($originalJournals[(int) $leg->costFrom?->id] ?? [] as $entry) {
+                $this->writeJournal($document, $move, $entry->credit_account, $entry->debit_account, $entry->amount, $postedAt, "Reversal of {$entry->memo}");
+            }
+
+            return;
+        }
+
+        $chart = app(ChartResolver::class);
+
+        if ($amount->isZero() || ! $chart->perWarehouse()) {
+            return;
+        }
+
+        $category = $this->categoryOf($leg->item);
+        $from = $chart->code(AccountRole::Inventory->value, $category, null, $leg->from->warehouse_id);
+        $to = $chart->code(AccountRole::Inventory->value, $category, null, $leg->to->warehouse_id);
+
+        if ($from !== $to) {
+            $this->writeJournal($document, $move, $to, $from, (string) $amount->abs()->toScale(4), $postedAt, "{$document->number} {$leg->item->sku} warehouse transfer");
+        }
+    }
+
+    private function categoryOf(Item $item): ?ItemCategory
+    {
+        return $item->category_id === null ? null : ($item->category ?? ItemCategory::query()->find($item->category_id));
     }
 
     /**
@@ -1160,7 +1206,7 @@ class PostingService
             }
         }
 
-        return InventorySetting::current()->defaultAccounts()[AccountRole::OpeningBalance->value];
+        return app(ChartResolver::class)->code(AccountRole::OpeningBalance->value);
     }
 
     public function assertPostingDate(CarbonInterface $date, User $user, InventorySetting $settings): void
