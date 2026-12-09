@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\HumanResources\EmployeeController;
 use App\Http\Controllers\HumanResources\EmploymentClassificationController;
 use App\Http\Controllers\HumanResources\JobPositionController;
 use App\Http\Controllers\HumanResources\OrganizationController;
@@ -9,6 +10,21 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('hr')->name('hr.')->group(function (): void {
     Route::get('overview', OverviewController::class)->middleware('can:hr.overview.view')->name('overview');
+
+    Route::controller(EmployeeController::class)->prefix('employees')->name('employees.')->group(function (): void {
+        Route::get('/', 'index')->middleware('can:hr.employees.view')->name('index');
+
+        Route::middleware('can:hr.employees.manage')->group(function (): void {
+            Route::get('create', 'create')->name('create');
+            Route::post('/', 'store')->name('store');
+            Route::get('{employeeRecord}/edit', 'edit')->name('edit');
+            Route::patch('{employeeRecord}', 'update')->name('update');
+            Route::patch('{employeeRecord}/activate', 'activate')->name('activate');
+            Route::patch('{employeeRecord}/deactivate', 'deactivate')->name('deactivate');
+        });
+
+        Route::get('{employeeRecord}', 'show')->middleware('can:hr.employees.view')->name('show');
+    });
 
     Route::controller(OrganizationController::class)->group(function (): void {
         Route::get('worksites', 'worksites')->middleware('can:hr.worksites.view')->name('worksites.index');

@@ -15,6 +15,7 @@ use App\Manufacturing\ProductionOrderService;
 use App\Models\Bom;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\Employee;
 use App\Models\EmploymentClassification;
 use App\Models\InventorySetting;
 use App\Models\Item;
@@ -130,6 +131,14 @@ class RoutePermissionMatrixTest extends TestCase
             'accounting.journals.export-csv' => ['post', 'accounting.journals.post'],
             'accounting.journals.batches.download' => ['get', 'accounting.journals.post'],
             'hr.overview' => ['get', 'hr.overview.view'],
+            'hr.employees.index' => ['get', 'hr.employees.view'],
+            'hr.employees.show' => ['get', 'hr.employees.view'],
+            'hr.employees.create' => ['get', 'hr.employees.manage'],
+            'hr.employees.store' => ['post', 'hr.employees.manage'],
+            'hr.employees.edit' => ['get', 'hr.employees.manage'],
+            'hr.employees.update' => ['patch', 'hr.employees.manage'],
+            'hr.employees.activate' => ['patch', 'hr.employees.manage'],
+            'hr.employees.deactivate' => ['patch', 'hr.employees.manage'],
             'hr.worksites.index' => ['get', 'hr.worksites.view'],
             'hr.departments.index' => ['get', 'hr.departments.view'],
             'hr.worksites.store' => ['post', 'hr.worksites.manage'],
@@ -416,6 +425,9 @@ class RoutePermissionMatrixTest extends TestCase
         }
 
         $setup = match ($name) {
+            'hr.employees.show', 'hr.employees.edit', 'hr.employees.update' => route($name, Employee::factory()->create()),
+            'hr.employees.activate' => route($name, Employee::factory()->readyForActivation()->create()),
+            'hr.employees.deactivate' => route($name, Employee::factory()->active()->create()),
             'hr.worksites.update', 'hr.worksites.deactivate' => route($name, Worksite::factory()->create()),
             'hr.departments.update', 'hr.departments.deactivate' => route($name, Department::factory()->create()),
             'hr.positions.update', 'hr.positions.deactivate' => route($name, JobPosition::factory()->create()),
@@ -457,6 +469,7 @@ class RoutePermissionMatrixTest extends TestCase
             'users.store' => ['name' => 'New Person', 'email' => 'new.person@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
+            'hr.employees.store', 'hr.employees.update' => ['legal_name' => 'Matrix employee'],
             'hr.worksites.store', 'hr.worksites.update' => ['code' => 'MATRIX', 'name' => 'Matrix worksites', 'address' => '10 Main Street', 'timezone' => 'Asia/Manila'],
             'hr.departments.store', 'hr.departments.update' => ['code' => 'MATRIX', 'name' => 'Matrix department', 'status' => 'active'],
             'hr.positions.store' => ['code' => 'MATRIX', 'title' => 'Matrix position', 'department_id' => Department::factory()->create()->id],
