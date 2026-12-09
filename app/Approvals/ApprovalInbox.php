@@ -35,13 +35,19 @@ class ApprovalInbox
         }
 
         $steps = ApprovalStep::query()
-            ->with('approverRole:id,name')
+            ->with(['approverRole:id,name', 'fallbackRole:id,name', 'assignedUser:id,name'])
             ->where('company_id', Company::current()->id)
             ->where('status', ApprovalStepStatus::Waiting)
             ->whereIn('document_type', $types)
-            ->when(! $user->hasPermission(self::ADMIN_FALLBACK), fn (Builder $query) => $query->where(
-                fn (Builder $query) => $query->whereNull('approver_role_id')->orWhere('approver_role_id', $user->role_id),
-            ))
+            // Steps assigned to me, plus unassigned steps for my role (or any role for users.manage holders);
+            // canAct() below has the final say (fallback roles, maker-checker).
+            ->where(fn (Builder $query) => $query
+                ->where('assigned_user_id', $user->id)
+                ->orWhere(fn (Builder $query) => $query
+                    ->whereNull('assigned_user_id')
+                    ->when(! $user->hasPermission(self::ADMIN_FALLBACK), fn (Builder $query) => $query->where(
+                        fn (Builder $query) => $query->whereNull('approver_role_id')->orWhere('approver_role_id', $user->role_id),
+                    ))))
             ->orderBy('id')
             ->get();
 

@@ -17,6 +17,7 @@ use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\PurchasingProfile;
 use App\Purchasing\EwtCode;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
@@ -214,7 +215,7 @@ class PurchasingSettingsTest extends TestCase
 
             $this->actingAs($user)->get(route('purchasing.settings.edit'))->assertForbidden();
             $this->actingAs($user)->put(route('purchasing.settings.update'), $this->validInput())->assertForbidden();
-            $this->actingAs($user)->post(route('purchasing.departments.store'), ['code' => 'X', 'name' => 'X'])->assertForbidden();
+            $this->actingAs($user)->post(route('settings.departments.store'), ['code' => 'X', 'name' => 'X'])->assertForbidden();
         }
 
         $this->assertDatabaseCount('departments', 0);
@@ -252,9 +253,9 @@ class PurchasingSettingsTest extends TestCase
         $this->actingAs($admin)->put(route('purchasing.approval-rules.update'), [
             'document_type' => 'purchase_order',
             'bands' => [
-                ['department_id' => null, 'min_amount' => '0', 'max_amount' => '100000', 'approver_role_ids' => [$head]],
-                ['department_id' => null, 'min_amount' => '100000.01', 'max_amount' => null, 'approver_role_ids' => [$head, $finance]],
-                ['department_id' => $production->id, 'min_amount' => '0', 'max_amount' => null, 'approver_role_ids' => [$finance]],
+                ['department_id' => null, 'min_amount' => '0', 'max_amount' => '100000', 'approvers' => $this->roleSteps($head)],
+                ['department_id' => null, 'min_amount' => '100000.01', 'max_amount' => null, 'approvers' => $this->roleSteps($head, $finance)],
+                ['department_id' => $production->id, 'min_amount' => '0', 'max_amount' => null, 'approvers' => $this->roleSteps($finance)],
             ],
         ])->assertSessionHasNoErrors()->assertRedirectToRoute('purchasing.settings.edit');
 
@@ -284,7 +285,7 @@ class PurchasingSettingsTest extends TestCase
 
         $input = [
             'document_type' => 'purchase_order',
-            'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, 'approver_role_ids' => [Role::forKey('finance')->id]]],
+            'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, 'approvers' => $this->roleSteps(Role::forKey('finance')->id)]],
         ];
 
         $this->putJson(route('purchasing.approval-rules.update'), $input)
@@ -305,60 +306,59 @@ class PurchasingSettingsTest extends TestCase
 
         $this->put(route('purchasing.approval-rules.update'), [
             'document_type' => 'vendor_return',
-            'bands' => [['min_amount' => '-1', 'approver_role_ids' => [], 'department_id' => 999]],
-        ])->assertSessionHasErrors(['document_type', 'bands.0.min_amount', 'bands.0.approver_role_ids', 'bands.0.department_id']);
+            'bands' => [['min_amount' => '-1', 'approvers' => $this->roleSteps(), 'department_id' => 999]],
+        ])->assertSessionHasErrors(['document_type', 'bands.0.min_amount', 'bands.0.approvers', 'bands.0.department_id']);
 
         $this->put(route('purchasing.approval-rules.update'), [
             'document_type' => 'purchase_order',
-            'bands' => [['min_amount' => '100', 'max_amount' => '50', 'approver_role_ids' => [$head]]],
+            'bands' => [['min_amount' => '100', 'max_amount' => '50', 'approvers' => $this->roleSteps($head)]],
         ])->assertSessionHasErrors(['bands.0.max_amount' => 'The upper amount must be at least the lower amount.']);
 
         $this->put(route('purchasing.approval-rules.update'), [
             'document_type' => 'purchase_order',
             'bands' => [
-                ['min_amount' => '0', 'max_amount' => '1000', 'approver_role_ids' => [$head]],
-                ['min_amount' => '1000', 'max_amount' => null, 'approver_role_ids' => [$ops]],
+                ['min_amount' => '0', 'max_amount' => '1000', 'approvers' => $this->roleSteps($head)],
+                ['min_amount' => '1000', 'max_amount' => null, 'approvers' => $this->roleSteps($ops)],
             ],
         ])->assertSessionHasErrors(['bands.1.min_amount' => 'This band overlaps another band for the same department.']);
 
         $this->put(route('purchasing.approval-rules.update'), [
             'document_type' => 'purchase_order',
-            'bands' => [['min_amount' => '0', 'approver_role_ids' => [$head, $head]]],
-        ])->assertSessionHasErrors(['bands.0.approver_role_ids' => 'Pick a different role for each step.']);
+            'bands' => [['min_amount' => '0', 'approvers' => $this->roleSteps($head, $head)]],
+        ])->assertSessionHasErrors(['bands.0.approvers' => 'Pick a different role for each step.']);
 
         $this->put(route('purchasing.approval-rules.update'), [
             'document_type' => 'purchase_order',
-            'bands' => [['min_amount' => '0', 'approver_role_ids' => [$head, $ops, Role::forKey('finance')->id, Role::forKey('admin')->id]]],
-        ])->assertSessionHasErrors(['bands.0.approver_role_ids' => 'Use at most 3 approvers.']);
+            'bands' => [['min_amount' => '0', 'approvers' => $this->roleSteps($head, $ops, Role::forKey('finance')->id, Role::forKey('admin')->id)]],
+        ])->assertSessionHasErrors(['bands.0.approvers' => 'Use at most 3 approvers.']);
 
         $this->assertSame(5, ApprovalRule::query()->where('document_type', ApprovalDocumentType::PurchaseOrder)->where('status', 'active')->count());
     }
 
-    public function test_departments_can_be_added_edited_and_archived(): void
+    public function test_departments_left_purchasing_settings_for_their_own_screen(): void
     {
-        $admin = User::factory()->admin()->create();
+        $this->withoutVite();
 
-        $this->actingAs($admin)
-            ->post(route('purchasing.departments.store'), ['code' => ' prod ', 'name' => 'Production'])
-            ->assertSessionHasNoErrors()
-            ->assertRedirectToRoute('purchasing.settings.edit');
+        $this->assertFalse(Route::has('purchasing.departments.store'));
+        $this->assertFalse(Route::has('purchasing.departments.update'));
 
-        $department = Department::query()->sole();
-        $this->assertSame('PROD', $department->code);
-        $this->assertSame(Company::current()->id, $department->company_id);
-        $this->assertSame($admin->id, $department->created_by);
+        $this->actingAs(User::factory()->admin()->create())
+            ->get(route('purchasing.settings.edit'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('canManageDepartments', true)
+                ->has('approverTypes', 3)
+                ->where('approverTypes.1', ['value' => 'department_head', 'label' => 'Head of requesting department'])
+                ->has('approverUsers'));
+    }
 
-        $this->post(route('purchasing.departments.store'), ['code' => 'PROD', 'name' => 'Again'])
-            ->assertSessionHasErrors(['code' => 'Another department already uses this code.']);
-        $this->post(route('purchasing.departments.store'), ['code' => 'A B', 'name' => ''])
-            ->assertSessionHasErrors(['code' => 'Use letters, numbers and dashes only.', 'name' => 'Enter the department name.']);
-
-        $this->put(route('purchasing.departments.update', $department), ['code' => 'PROD', 'name' => 'Production floor', 'status' => 'archived'])
-            ->assertSessionHasNoErrors();
-        $this->assertSame('Production floor', $department->fresh()?->name);
-        $this->assertSame('archived', $department->fresh()?->status->value);
-
-        $this->assertSame(['department.created', 'department.updated'], ActivityLog::query()->orderBy('id')->pluck('event')->all());
+    /**
+     * Role steps for the approval matrix input.
+     *
+     * @return list<array{type: string, role_id: int}>
+     */
+    private function roleSteps(int ...$roleIds): array
+    {
+        return array_map(fn (int $roleId): array => ['type' => 'role', 'role_id' => $roleId], array_values($roleIds));
     }
 
     /** @return array<string, mixed> */

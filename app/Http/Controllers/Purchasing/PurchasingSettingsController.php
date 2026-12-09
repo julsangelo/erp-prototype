@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Purchasing;
 
+use App\Approvals\ApproverDirectory;
+use App\Approvals\ApproverType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchasing\UpdatePurchasingSettingsRequest;
 use App\Models\ApprovalRule;
@@ -52,6 +54,10 @@ class PurchasingSettingsController extends Controller
                 ->get()
                 ->map(fn (Department $department): array => $department->toOption())
                 ->all(),
+            // Departments are kept in Settings > Departments; the approval matrix picks step targets.
+            'approverTypes' => array_map(fn (ApproverType $type): array => ['value' => $type->value, 'label' => $type->label()], ApproverType::cases()),
+            'approverUsers' => ApproverDirectory::approvers(),
+            'canManageDepartments' => Gate::allows('settings.departments.manage'),
         ]);
     }
 
@@ -97,12 +103,15 @@ class PurchasingSettingsController extends Controller
     /**
      * Active approval rules of each matrix document type, grouped into amount bands.
      *
-     * @return list<array{document_type: string, label: string, bands: list<array{department_id: int|null, department_name: string|null, min_amount: string, max_amount: string|null, approvers: list<array{role_id: int, role_name: string}>}>}>
+     * Each approver is one step: its target type, role (role steps), user (named-user steps), fallback role
+     * (head and named-user steps) and a display label.
+     *
+     * @return list<array{document_type: string, label: string, bands: list<array{department_id: int|null, department_name: string|null, min_amount: string, max_amount: string|null, approvers: list<array{type: string, role_id: int|null, role_name: string|null, user_id: int|null, user_name: string|null, fallback_role_id: int|null, fallback_role_name: string|null, label: string}>}>}>
      */
     public static function approvalMatrix(): array
     {
         $rules = ApprovalRule::query()
-            ->with(['approverRole:id,name', 'department:id,code,name'])
+            ->with(['approverRole:id,name', 'approverUser:id,name', 'fallbackRole:id,name', 'department:id,code,name'])
             ->where('company_id', Company::current()->id)
             ->where('status', RecordStatus::Active)
             ->orderBy('step')
@@ -126,7 +135,7 @@ class PurchasingSettingsController extends Controller
                     'max_amount' => Decimal::trim($rule->max_amount),
                     'approvers' => [],
                 ];
-                $bands[$key]['approvers'][] = ['role_id' => $rule->approver_role_id, 'role_name' => $rule->approverRole->name ?? ''];
+                $bands[$key]['approvers'][] = self::approverPayload($rule);
             }
 
             $bands = array_values($bands);
@@ -137,6 +146,30 @@ class PurchasingSettingsController extends Controller
         }
 
         return $matrix;
+    }
+
+    /**
+     * @return array{type: string, role_id: int|null, role_name: string|null, user_id: int|null, user_name: string|null, fallback_role_id: int|null, fallback_role_name: string|null, label: string}
+     */
+    private static function approverPayload(ApprovalRule $rule): array
+    {
+        $roleName = $rule->approverRole?->name;
+        $userName = $rule->approverUser?->name;
+
+        return [
+            'type' => $rule->approver_type->value,
+            'role_id' => $rule->approver_role_id,
+            'role_name' => $roleName,
+            'user_id' => $rule->approver_user_id,
+            'user_name' => $userName,
+            'fallback_role_id' => $rule->fallback_role_id,
+            'fallback_role_name' => $rule->fallbackRole?->name,
+            'label' => match ($rule->approver_type) {
+                ApproverType::Role => $roleName ?? '',
+                ApproverType::DepartmentHead => 'Head of requesting department',
+                ApproverType::User => 'Named: '.($userName ?? 'former user'),
+            },
+        ];
     }
 
     /**

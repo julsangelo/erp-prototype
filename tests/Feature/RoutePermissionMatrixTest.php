@@ -40,6 +40,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\DepartmentRouteFixtures;
 use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
 
@@ -149,6 +150,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.opening-balances.errors' => ['get', 'inventory.settings.manage'],
             'inventory.opening-balances.post' => ['post', 'inventory.settings.manage'],
             ...PurchasingRouteFixtures::matrix(),
+            ...DepartmentRouteFixtures::matrix(),
             'inventory.families.index' => ['get', 'inventory.items.view'],
             'inventory.families.show' => ['get', 'inventory.items.view'],
             'inventory.families.store' => ['post', 'inventory.items.manage'],
@@ -393,6 +395,7 @@ class RoutePermissionMatrixTest extends TestCase
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
             str_starts_with($name, 'purchasing.') => PurchasingRouteFixtures::url($name),
+            DepartmentRouteFixtures::handles($name) => DepartmentRouteFixtures::url($name),
             default => route($name),
         };
     }
@@ -404,6 +407,7 @@ class RoutePermissionMatrixTest extends TestCase
             'users.store' => ['name' => 'New Person', 'email' => 'new.person@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
+            'settings.departments.store', 'settings.departments.update' => DepartmentRouteFixtures::payload($name),
             'inventory.items.store' => ['sku' => 'MATRIX-1', 'name' => 'Matrix item', 'type' => 'stockable', 'item_class' => 'raw_material', 'base_uom_id' => $this->inventoryFixtures()['item']->base_uom_id, 'tracking' => 'none', 'costing_method' => 'moving_average', 'status' => 'active'],
             'inventory.items.update' => ['sku' => 'MATRIX-2', 'name' => 'Renamed item'],
             'inventory.documents.store' => $this->documentPayload() + ['doc_type' => 'adjustment'],

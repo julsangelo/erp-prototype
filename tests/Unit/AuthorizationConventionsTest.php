@@ -17,7 +17,9 @@ class AuthorizationConventionsTest extends TestCase
     public function test_app_code_never_compares_against_role_keys(): void
     {
         $roleKeys = array_merge(array_keys(PermissionCatalogue::roles()), ['member']);
-        $allowed = ['Auth/PermissionCatalogue.php', 'Models/Role.php'];
+        // ApproverType's 'department_head' is an approval-step target type (the head of the requesting
+        // department), not the Department head role; it is never compared with a user's role.
+        $allowed = ['Auth/PermissionCatalogue.php', 'Models/Role.php', 'Approvals/ApproverType.php'];
         $offenders = [];
 
         foreach ($this->files(dirname(__DIR__, 2).'/app', 'php') as $path => $relative) {
