@@ -1,7 +1,6 @@
-import { useForm } from '@inertiajs/react';
+import { Link, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { SubmitEvent } from 'react';
-import StatusBadge from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -23,11 +22,9 @@ import {
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
 import { update as updateApprovalRules } from '@/routes/purchasing/approval-rules';
-import {
-    store as storeDepartment,
-    update as updateDepartment,
-} from '@/routes/purchasing/departments';
 import { update } from '@/routes/purchasing/settings';
+import { index as hrDepartmentsIndex } from '@/routes/hr/departments';
+import { index as departmentsIndex } from '@/routes/settings/departments';
 import FieldError from './field-error';
 import { fieldStyle, invalidLabel, peso } from './format';
 
@@ -45,7 +42,20 @@ type Feature = { key: string; label: string; help: string };
 
 type MatchModeOption = { value: string; label: string; short_label: string };
 
-type Approver = { role_id: number; role_name: string };
+type Approver = {
+    type: string;
+    role_id: number | null;
+    role_name: string | null;
+    user_id: number | null;
+    user_name: string | null;
+    fallback_role_id: number | null;
+    fallback_role_name: string | null;
+    label: string;
+};
+
+type ApproverTypeOption = { value: string; label: string };
+
+type ApproverUser = { id: number; name: string; approves: string[] };
 
 type Band = {
     department_id: number | null;
@@ -90,6 +100,10 @@ export default function PurchasingSettings({
     approvalMatrix,
     roles,
     departments,
+    approverTypes,
+    approverUsers,
+    canManageDepartments,
+    canViewHrDepartments,
 }: {
     settings: Settings;
     profiles: Profile[];
@@ -98,6 +112,10 @@ export default function PurchasingSettings({
     approvalMatrix: Matrix[];
     roles: RoleOption[];
     departments: Department[];
+    approverTypes: ApproverTypeOption[];
+    approverUsers: ApproverUser[];
+    canManageDepartments: boolean;
+    canViewHrDepartments: boolean;
 }) {
     const form = useForm<Settings>(settings);
     const errors = form.errors as Record<string, string | undefined>;
@@ -374,6 +392,8 @@ export default function PurchasingSettings({
                         matrices={approvalMatrix}
                         roles={roles}
                         departments={departments}
+                        approverTypes={approverTypes}
+                        approverUsers={approverUsers}
                     />
                 )}
 
@@ -451,7 +471,10 @@ export default function PurchasingSettings({
                     </dl>
                 </section>
 
-                <DepartmentsSection departments={departments} />
+                <DepartmentsLink
+                    canManage={canManageDepartments}
+                    canViewHr={canViewHrDepartments}
+                />
             </div>
         </AppLayout>
     );
@@ -562,24 +585,57 @@ function bandLabel(band: { min_amount: string; max_amount: string | null }) {
         : peso(min) + ' – ' + peso(band.max_amount);
 }
 
+type StepForm = {
+    type: string;
+    role: string;
+    user: string;
+    fallback: string;
+};
+
 type BandForm = {
     department_id: string;
     min_amount: string;
     max_amount: string;
-    approvers: string[];
+    approvers: StepForm[];
 };
 
 const ANY = 'any';
 const NONE = 'none';
 const MAX_STEPS = 3;
+const ROLE = 'role';
+const HEAD = 'head_of_department';
+const USER = 'user';
+
+/** The approve permission a named user needs, per matrix document type. */
+const approvePermissions: Record<string, string> = {
+    purchase_request: 'purchasing.requests.approve',
+    purchase_order: 'purchasing.orders.approve',
+};
+
+const emptyStep: StepForm = {
+    type: NONE,
+    role: NONE,
+    user: NONE,
+    fallback: NONE,
+};
+
+function toStepForm(approver: Approver): StepForm {
+    return {
+        type: approver.type,
+        role: approver.role_id === null ? NONE : String(approver.role_id),
+        user: approver.user_id === null ? NONE : String(approver.user_id),
+        fallback:
+            approver.fallback_role_id === null
+                ? NONE
+                : String(approver.fallback_role_id),
+    };
+}
 
 function toBandForm(band: Band): BandForm {
-    const approvers = band.approvers.map((approver) =>
-        String(approver.role_id),
-    );
+    const approvers = band.approvers.map(toStepForm);
 
     while (approvers.length < MAX_STEPS) {
-        approvers.push(NONE);
+        approvers.push({ ...emptyStep });
     }
 
     return {
@@ -591,14 +647,22 @@ function toBandForm(band: Band): BandForm {
     };
 }
 
+function optionalId(value: string): number | null {
+    return value === NONE ? null : Number(value);
+}
+
 function ApprovalMatrixSection({
     matrices,
     roles,
     departments,
+    approverTypes,
+    approverUsers,
 }: {
     matrices: Matrix[];
     roles: RoleOption[];
     departments: Department[];
+    approverTypes: ApproverTypeOption[];
+    approverUsers: ApproverUser[];
 }) {
     const [type, setType] = useState(matrices[1]?.document_type ?? '');
     const [editing, setEditing] = useState(false);
@@ -612,6 +676,10 @@ function ApprovalMatrixSection({
     const stepCount = Math.max(
         2,
         ...(matrix?.bands ?? []).map((band) => band.approvers.length),
+    );
+    const permission = approvePermissions[matrix?.document_type ?? ''] ?? '';
+    const users = approverUsers.filter((user) =>
+        user.approves.includes(permission),
     );
 
     function startEditing(next: Matrix | undefined) {
@@ -636,6 +704,20 @@ function ApprovalMatrixSection({
         form.clearErrors();
     }
 
+    function setStep(index: number, step: number, patch: Partial<StepForm>) {
+        const band = form.data.bands[index];
+
+        if (!band) {
+            return;
+        }
+
+        setBand(index, {
+            approvers: band.approvers.map((current, position) =>
+                position === step ? { ...current, ...patch } : current,
+            ),
+        });
+    }
+
     function save(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
         form.clearErrors();
@@ -648,9 +730,19 @@ function ApprovalMatrixSection({
                         : Number(band.department_id),
                 min_amount: band.min_amount === '' ? '0' : band.min_amount,
                 max_amount: band.max_amount === '' ? null : band.max_amount,
-                approver_role_ids: band.approvers
-                    .filter((role) => role !== NONE)
-                    .map(Number),
+                approvers: band.approvers
+                    .filter((step) => step.type !== NONE)
+                    .map((step) => ({
+                        type: step.type,
+                        role_id:
+                            step.type === ROLE ? optionalId(step.role) : null,
+                        user_id:
+                            step.type === USER ? optionalId(step.user) : null,
+                        fallback_role_id:
+                            step.type === ROLE
+                                ? null
+                                : optionalId(step.fallback),
+                    })),
             })),
         }));
         form.submit(updateApprovalRules(), {
@@ -677,7 +769,9 @@ function ApprovalMatrixSection({
                         Approval matrix
                     </h2>
                     <p className="text-xs text-muted-foreground">
-                        Per department; requester can never approve.
+                        Per department; requester can never approve. A step goes
+                        to a role, the head of the requesting department or a
+                        named person, with a fallback role.
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -755,9 +849,15 @@ function ApprovalMatrixSection({
                                     {Array.from(
                                         { length: stepCount },
                                         (_, step) => (
-                                            <TableCell key={step}>
-                                                {band.approvers[step]
-                                                    ?.role_name ?? '—'}
+                                            <TableCell
+                                                key={step}
+                                                className="whitespace-normal"
+                                            >
+                                                <ApproverCell
+                                                    approver={
+                                                        band.approvers[step]
+                                                    }
+                                                />
                                             </TableCell>
                                         ),
                                     )}
@@ -870,68 +970,40 @@ function ApprovalMatrixSection({
                                     }
                                 />
                             </div>
-                            <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
-                                {band.approvers.map((role, step) => (
-                                    <div
-                                        key={step}
-                                        className="grid content-start gap-1.5"
-                                    >
-                                        <Label
-                                            htmlFor={`band-${index}-step-${step}`}
-                                        >
-                                            Approver {step + 1}
-                                        </Label>
-                                        <Select
-                                            value={role}
-                                            onValueChange={(value) =>
-                                                setBand(index, {
-                                                    approvers:
-                                                        band.approvers.map(
-                                                            (
-                                                                current,
-                                                                position,
-                                                            ) =>
-                                                                position ===
-                                                                step
-                                                                    ? value
-                                                                    : current,
-                                                        ),
-                                                })
-                                            }
-                                        >
-                                            <SelectTrigger
-                                                id={`band-${index}-step-${step}`}
-                                                className="w-full"
-                                            >
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent position="popper">
-                                                <SelectItem value={NONE}>
-                                                    —
-                                                </SelectItem>
-                                                {roles.map((option) => (
-                                                    <SelectItem
-                                                        key={option.id}
-                                                        value={String(
-                                                            option.id,
-                                                        )}
-                                                    >
-                                                        {option.name}
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
+                            <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+                                {band.approvers.map((step, position) => (
+                                    <StepEditor
+                                        key={position}
+                                        id={`band-${index}-step-${position}`}
+                                        label={'Approver ' + (position + 1)}
+                                        step={step}
+                                        roles={roles}
+                                        users={users}
+                                        approverTypes={approverTypes}
+                                        errors={{
+                                            type: errors[
+                                                `bands.${index}.approvers.${position}.type`
+                                            ],
+                                            role: errors[
+                                                `bands.${index}.approvers.${position}.role_id`
+                                            ],
+                                            user: errors[
+                                                `bands.${index}.approvers.${position}.user_id`
+                                            ],
+                                            fallback:
+                                                errors[
+                                                    `bands.${index}.approvers.${position}.fallback_role_id`
+                                                ],
+                                        }}
+                                        onChange={(patch) =>
+                                            setStep(index, position, patch)
+                                        }
+                                    />
                                 ))}
                             </div>
                             <FieldError
                                 id={'band-roles-error-' + index}
-                                message={
-                                    errors[
-                                        `bands.${index}.approver_role_ids`
-                                    ] ??
-                                    errors[`bands.${index}.approver_role_ids.0`]
-                                }
+                                message={errors[`bands.${index}.approvers`]}
                             />
                             <div>
                                 <Button
@@ -965,7 +1037,11 @@ function ApprovalMatrixSection({
                                         department_id: ANY,
                                         min_amount: '',
                                         max_amount: '',
-                                        approvers: [NONE, NONE, NONE],
+                                        approvers: [
+                                            { ...emptyStep },
+                                            { ...emptyStep },
+                                            { ...emptyStep },
+                                        ],
                                     },
                                 ])
                             }
@@ -998,6 +1074,165 @@ function ApprovalMatrixSection({
                 </form>
             )}
         </section>
+    );
+}
+
+function ApproverCell({ approver }: { approver: Approver | undefined }) {
+    if (!approver) {
+        return <>—</>;
+    }
+
+    return (
+        <div className="grid">
+            <span>{approver.label || '—'}</span>
+            {approver.type !== ROLE && approver.fallback_role_name && (
+                <span className="text-xs text-muted-foreground">
+                    Fallback: {approver.fallback_role_name}
+                </span>
+            )}
+        </div>
+    );
+}
+
+function StepEditor({
+    id,
+    label,
+    step,
+    roles,
+    users,
+    approverTypes,
+    errors,
+    onChange,
+}: {
+    id: string;
+    label: string;
+    step: StepForm;
+    roles: RoleOption[];
+    users: ApproverUser[];
+    approverTypes: ApproverTypeOption[];
+    errors: {
+        type?: string;
+        role?: string;
+        user?: string;
+        fallback?: string;
+    };
+    onChange: (patch: Partial<StepForm>) => void;
+}) {
+    return (
+        <div className="grid content-start gap-1.5">
+            <Label
+                htmlFor={id}
+                data-invalid={Boolean(errors.type) || undefined}
+                className={invalidLabel}
+            >
+                {label}
+            </Label>
+            <Select
+                value={step.type}
+                onValueChange={(value) => onChange({ type: value })}
+            >
+                <SelectTrigger
+                    id={id}
+                    className="w-full"
+                    aria-invalid={Boolean(errors.type)}
+                >
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                    <SelectItem value={NONE}>—</SelectItem>
+                    {approverTypes.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <FieldError id={id + '-type-error'} message={errors.type} />
+
+            {step.type === ROLE && (
+                <PickField
+                    id={id + '-role'}
+                    label="Role"
+                    value={step.role}
+                    error={errors.role}
+                    options={roles}
+                    onChange={(value) => onChange({ role: value })}
+                />
+            )}
+            {step.type === USER && (
+                <PickField
+                    id={id + '-user'}
+                    label="Person"
+                    value={step.user}
+                    error={errors.user}
+                    options={users}
+                    empty="Nobody with the approve permission"
+                    onChange={(value) => onChange({ user: value })}
+                />
+            )}
+            {(step.type === HEAD || step.type === USER) && (
+                <PickField
+                    id={id + '-fallback'}
+                    label="Fallback role"
+                    value={step.fallback}
+                    error={errors.fallback}
+                    options={roles}
+                    onChange={(value) => onChange({ fallback: value })}
+                />
+            )}
+        </div>
+    );
+}
+
+function PickField({
+    id,
+    label,
+    value,
+    error,
+    options,
+    empty,
+    onChange,
+}: {
+    id: string;
+    label: string;
+    value: string;
+    error?: string;
+    options: { id: number; name: string }[];
+    empty?: string;
+    onChange: (value: string) => void;
+}) {
+    return (
+        <div className="grid gap-1">
+            <Label
+                htmlFor={id}
+                data-invalid={Boolean(error) || undefined}
+                className={'text-xs text-muted-foreground ' + invalidLabel}
+            >
+                {label}
+            </Label>
+            <Select value={value} onValueChange={onChange}>
+                <SelectTrigger
+                    id={id}
+                    size="sm"
+                    className="w-full"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? id + '-error' : undefined}
+                >
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                    <SelectItem value={NONE}>
+                        {options.length === 0 && empty ? empty : '—'}
+                    </SelectItem>
+                    {options.map((option) => (
+                        <SelectItem key={option.id} value={String(option.id)}>
+                            {option.name}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <FieldError id={id + '-error'} message={error} />
+        </div>
     );
 }
 
@@ -1040,242 +1275,46 @@ function AmountField({
     );
 }
 
-function DepartmentsSection({ departments }: { departments: Department[] }) {
-    const form = useForm({ code: '', name: '' });
-
-    function add(event: SubmitEvent<HTMLFormElement>) {
-        event.preventDefault();
-        form.clearErrors();
-        form.submit(storeDepartment(), {
-            preserveScroll: true,
-            onSuccess: () => form.reset(),
-        });
-    }
-
+function DepartmentsLink({
+    canManage,
+    canViewHr,
+}: {
+    canManage: boolean;
+    canViewHr: boolean;
+}) {
     return (
         <section
             aria-labelledby="departments"
-            className="grid gap-3 rounded-lg border border-border p-4"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"
         >
             <div>
                 <h2 id="departments" className="text-[15px] font-semibold">
                     Departments
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                    Requests and purchase orders carry a department; the
-                    approval matrix can have rules per department.
+                    HR maintains the departments. Their heads, deputies, cost
+                    centres and members are set in Settings &gt; Department
+                    heads &amp; routing.
                 </p>
             </div>
-            <div className="min-w-0 overflow-x-auto rounded-md border border-border">
-                <Table>
-                    <TableHeader className="bg-muted/60">
-                        <TableRow>
-                            <TableHead scope="col">Code</TableHead>
-                            <TableHead scope="col">Name</TableHead>
-                            <TableHead scope="col">Status</TableHead>
-                            <TableHead scope="col">Actions</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        {departments.map((department) => (
-                            <DepartmentRow
-                                key={department.id}
-                                department={department}
-                            />
-                        ))}
-                        {departments.length === 0 && (
-                            <TableRow>
-                                <TableCell
-                                    colSpan={4}
-                                    className="py-6 text-center text-muted-foreground"
-                                >
-                                    No departments yet.
-                                </TableCell>
-                            </TableRow>
-                        )}
-                    </TableBody>
-                </Table>
-            </div>
-            <form
-                onSubmit={add}
-                noValidate
-                className="grid gap-3 sm:grid-cols-[10rem_1fr_auto] sm:items-start"
-                aria-label="Add department"
-            >
-                <div className="grid gap-1.5">
-                    <Label htmlFor="new-department-code">Code</Label>
-                    <Input
-                        id="new-department-code"
-                        value={form.data.code}
-                        maxLength={20}
-                        placeholder="PROD"
-                        className={fieldStyle}
-                        onChange={(event) => {
-                            form.setData('code', event.target.value);
-                            form.clearErrors('code');
-                        }}
-                        aria-invalid={Boolean(form.errors.code)}
-                    />
-                    <FieldError
-                        id="new-department-code-error"
-                        message={form.errors.code}
-                    />
+            {(canViewHr || canManage) && (
+                <div className="flex flex-wrap gap-2">
+                    {canViewHr && (
+                        <Button asChild variant="outline" size="sm">
+                            <Link href={hrDepartmentsIndex().url}>
+                                HR departments
+                            </Link>
+                        </Button>
+                    )}
+                    {canManage && (
+                        <Button asChild variant="outline" size="sm">
+                            <Link href={departmentsIndex().url}>
+                                Department heads &amp; routing
+                            </Link>
+                        </Button>
+                    )}
                 </div>
-                <div className="grid gap-1.5">
-                    <Label htmlFor="new-department-name">Name</Label>
-                    <Input
-                        id="new-department-name"
-                        value={form.data.name}
-                        maxLength={255}
-                        placeholder="Production"
-                        className={fieldStyle}
-                        onChange={(event) => {
-                            form.setData('name', event.target.value);
-                            form.clearErrors('name');
-                        }}
-                        aria-invalid={Boolean(form.errors.name)}
-                    />
-                    <FieldError
-                        id="new-department-name-error"
-                        message={form.errors.name}
-                    />
-                </div>
-                <Button
-                    type="submit"
-                    size="sm"
-                    variant="outline"
-                    className="sm:mt-6"
-                    disabled={form.processing}
-                >
-                    Add department
-                </Button>
-            </form>
+            )}
         </section>
-    );
-}
-
-function DepartmentRow({ department }: { department: Department }) {
-    const [editing, setEditing] = useState(false);
-    const form = useForm({
-        code: department.code,
-        name: department.name,
-        status: department.status,
-    });
-
-    function save(event: SubmitEvent<HTMLFormElement>) {
-        event.preventDefault();
-        form.clearErrors();
-        form.submit(updateDepartment(department.id), {
-            preserveScroll: true,
-            onSuccess: () => setEditing(false),
-        });
-    }
-
-    if (!editing) {
-        return (
-            <TableRow>
-                <TableCell className="font-medium">{department.code}</TableCell>
-                <TableCell>{department.name}</TableCell>
-                <TableCell>
-                    <StatusBadge
-                        tone={
-                            department.status === 'active' ? 'success' : 'muted'
-                        }
-                    >
-                        {department.status === 'active' ? 'Active' : 'Archived'}
-                    </StatusBadge>
-                </TableCell>
-                <TableCell>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setEditing(true)}
-                        aria-label={'Edit ' + department.name}
-                    >
-                        Edit
-                    </Button>
-                </TableCell>
-            </TableRow>
-        );
-    }
-
-    return (
-        <TableRow>
-            <TableCell colSpan={4}>
-                <form
-                    onSubmit={save}
-                    noValidate
-                    className="grid gap-3 sm:grid-cols-[8rem_1fr_9rem_auto] sm:items-start"
-                    aria-label={'Edit ' + department.name}
-                >
-                    <div className="grid gap-1">
-                        <Input
-                            aria-label="Code"
-                            value={form.data.code}
-                            maxLength={20}
-                            className={fieldStyle}
-                            onChange={(event) =>
-                                form.setData('code', event.target.value)
-                            }
-                            aria-invalid={Boolean(form.errors.code)}
-                        />
-                        <FieldError
-                            id={'department-code-error-' + department.id}
-                            message={form.errors.code}
-                        />
-                    </div>
-                    <div className="grid gap-1">
-                        <Input
-                            aria-label="Name"
-                            value={form.data.name}
-                            maxLength={255}
-                            className={fieldStyle}
-                            onChange={(event) =>
-                                form.setData('name', event.target.value)
-                            }
-                            aria-invalid={Boolean(form.errors.name)}
-                        />
-                        <FieldError
-                            id={'department-name-error-' + department.id}
-                            message={form.errors.name}
-                        />
-                    </div>
-                    <Select
-                        value={form.data.status}
-                        onValueChange={(value) => form.setData('status', value)}
-                    >
-                        <SelectTrigger aria-label="Status" className="w-full">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent position="popper">
-                            <SelectItem value="active">Active</SelectItem>
-                            <SelectItem value="archived">Archived</SelectItem>
-                        </SelectContent>
-                    </Select>
-                    <div className="flex gap-2">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                                form.reset();
-                                form.clearErrors();
-                                setEditing(false);
-                            }}
-                        >
-                            Cancel
-                        </Button>
-                        <Button
-                            type="submit"
-                            size="sm"
-                            disabled={form.processing}
-                        >
-                            Save
-                        </Button>
-                    </div>
-                </form>
-            </TableCell>
-        </TableRow>
     );
 }

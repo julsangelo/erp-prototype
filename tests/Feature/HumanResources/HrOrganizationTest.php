@@ -56,21 +56,23 @@ class HrOrganizationTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('records.total', 0));
     }
 
+    // Since Departments 1–2 (#17), Purchasing no longer edits department records: HR does, and Purchasing
+    // keeps only the routing fields (head, deputy, cost centre, members) under settings.departments.manage.
     public function test_hr_and_purchasing_maintain_the_same_departments_with_independent_permissions(): void
     {
         $this->withoutVite();
         $admin = User::factory()->admin()->create();
         $officer = User::factory()->withRole('hr_officer')->create();
 
-        $this->actingAs($admin)->post(route('purchasing.departments.store'), ['code' => 'OPS', 'name' => 'Operations'])
-            ->assertSessionHasNoErrors()->assertRedirectToRoute('purchasing.settings.edit');
+        $this->actingAs($admin)->post(route('hr.departments.store'), ['code' => 'OPS', 'name' => 'Operations'])
+            ->assertSessionHasNoErrors()->assertRedirectToRoute('hr.departments.index');
         $department = Department::query()->where('code', 'OPS')->sole();
 
         $this->actingAs($officer)->get(route('hr.departments.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('records.data.0.id', $department->id));
         $this->get(route('purchasing.settings.edit'))->assertForbidden();
-        $this->post(route('purchasing.departments.store'), ['code' => 'FORBIDDEN', 'name' => 'Forbidden'])->assertForbidden();
-        $this->put(route('purchasing.departments.update', $department), ['code' => 'OPS', 'name' => 'Forbidden', 'status' => 'active'])->assertForbidden();
+        // The purchasing-side editor is Settings > Department heads & routing (settings.departments.manage).
+        $this->put(route('settings.departments.update', $department), ['cost_centre_code' => 'CC-1'])->assertForbidden();
 
         $this->post(route('hr.departments.store'), ['code' => ' FIN ', 'name' => 'Finance'])
             ->assertSessionHasNoErrors()->assertRedirectToRoute('hr.departments.index');
@@ -125,7 +127,7 @@ class HrOrganizationTest extends TestCase
         $url = route('purchasing.approval-rules.update');
         $band = [
             'department_id' => $department->id, 'min_amount' => '0', 'max_amount' => '100',
-            'approver_role_ids' => [Role::forKey('admin')->id],
+            'approvers' => [['type' => 'role', 'role_id' => Role::forKey('admin')->id]],
         ];
         $payload = ['document_type' => 'purchase_order', 'bands' => [$band]];
 

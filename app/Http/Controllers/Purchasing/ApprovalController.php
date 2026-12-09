@@ -135,6 +135,8 @@ class ApprovalController extends Controller
         $step = $entry->step;
         $document = $entry->document;
         $departmentId = $document->approvalDepartmentId();
+        $steps = $approvals->steps($document);
+        $target = $steps->firstWhere('id', $step->id) ?? $step;
 
         return [
             'step_id' => $step->id,
@@ -146,8 +148,8 @@ class ApprovalController extends Controller
             'amount' => $showAmounts ? (string) Decimal::trim($document->approvalAmount()) : null,
             'revision' => $step->revision,
             'step' => $step->step,
-            'steps_total' => $approvals->steps($document)->count(),
-            'approver_role' => $step->approverRole?->name,
+            'steps_total' => $steps->count(),
+            'approver_role' => $target->targetLabel(),
             'requested_by' => $names['users'][$this->requesterId($document) ?? 0] ?? null,
             'department' => $departmentId === null ? null : ($names['departments'][$departmentId] ?? null),
             'waiting_since' => $step->updated_at?->toIso8601String(),
@@ -165,7 +167,7 @@ class ApprovalController extends Controller
     {
         return array_values($approvals->steps($document)->map(fn (ApprovalStep $step): array => [
             'step' => $step->step,
-            'role_name' => $step->approverRole?->name,
+            'role_name' => $step->targetLabel(),
             'approver_name' => $step->approver?->name,
             'status' => $step->status->value,
             'status_label' => $step->status->label(),

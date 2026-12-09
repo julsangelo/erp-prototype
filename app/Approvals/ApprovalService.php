@@ -5,12 +5,15 @@ namespace App\Approvals;
 use App\Models\ApprovalRule;
 use App\Models\ApprovalStep;
 use App\Models\Company;
+use App\Models\Department;
 use App\Models\PurchasingSetting;
+use App\Models\Role;
 use App\Models\User;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\PurchasingFeature;
 use App\Purchasing\Enums\RecordStatus;
 use App\Support\ActivityLogger;
+use App\UserStatus;
 use Brick\Math\BigDecimal;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -30,9 +33,16 @@ class ApprovalService
     public const string SECOND_STEP_MESSAGE = 'You already approved an earlier step of this document. Another person must approve this step.';
 
     /**
-     * Holders of this permission may act on any step regardless of its approver role (never on their own documents).
+     * Holders of this permission may act on any ROLE step regardless of its approver role (never on their own
+     * documents). Steps assigned to a person (department head, named user) wait for that person only.
      */
     private const string ADMIN_FALLBACK = 'users.manage';
+
+    /** Assignee columns needed to tell whether the assignee can still act (see assigneeAvailable()). */
+    public const string ASSIGNEE_COLUMNS = 'id,name,status,setup_pending,role_id';
+
+    /** @var array<int, Department> departments for step labels, by id */
+    private array $labelDepartments = [];
 
     /**
      * Create the approval steps of a document: the first step waits, later steps are pending.
@@ -54,13 +64,21 @@ class ApprovalService
             $companyId = Company::current()->id;
             $steps = [];
 
-            foreach ($this->approverRoleIds($document) as $position => $roleId) {
+            $assigned = [];
+
+            foreach ($this->stepRules($document) as $position => $rule) {
+                $target = $this->resolveTarget($document, $rule, $assigned);
+
+                if ($target['assigned_user_id'] !== null) {
+                    $assigned[] = $target['assigned_user_id'];
+                }
+
                 $step = new ApprovalStep([
                     'document_type' => $document->approvalDocumentType(),
                     'document_id' => $document->approvalDocumentId(),
                     'revision' => $document->approvalRevision(),
                     'step' => $position + 1,
-                    'approver_role_id' => $roleId,
+                    ...$target,
                     'status' => $position === 0 ? ApprovalStepStatus::Waiting : ApprovalStepStatus::Pending,
                 ]);
                 $step->company_id = $companyId;
@@ -79,12 +97,27 @@ class ApprovalService
     }
 
     /**
-     * Approver role of each step, in order. One step with no role when the approval matrix
-     * is switched off or no rule covers the amount.
+     * Role of each step, in order: the approver role of role steps, the fallback role of head and
+     * named-user steps. One step with no role when the approval matrix is switched off or no rule
+     * covers the amount.
      *
      * @return list<int|null>
      */
     public function approverRoleIds(Approvable $document): array
+    {
+        return array_map(
+            fn (?ApprovalRule $rule): ?int => $rule === null ? null : ($rule->approver_type === ApproverType::Role ? $rule->approver_role_id : $rule->fallback_role_id),
+            $this->stepRules($document),
+        );
+    }
+
+    /**
+     * The matrix rule of each step, in order. One step without a rule (anyone with the approve
+     * permission) when the approval matrix is switched off or no rule covers the amount.
+     *
+     * @return list<ApprovalRule|null>
+     */
+    public function stepRules(Approvable $document): array
     {
         if (! PurchasingSetting::current()->enabled(PurchasingFeature::ApprovalMatrix)) {
             return [null];
@@ -117,12 +150,123 @@ class ApprovalService
         $byStep = [];
 
         foreach ($rules->sort(fn (ApprovalRule $a, ApprovalRule $b): int => BigDecimal::of($b->min_amount)->compareTo($a->min_amount)) as $rule) {
-            $byStep[$rule->step] ??= $rule->approver_role_id;
+            $byStep[$rule->step] ??= $rule;
         }
 
         ksort($byStep);
 
         return array_values($byStep);
+    }
+
+    /**
+     * Resolve the target of one step at submit.
+     *
+     * Head of requesting department: the head of the document's department (the requester's department when
+     * the document has none; an archived department has no head); the deputy when there is no head or the head
+     * may not approve it (requester, creator, inactive, no approve permission, already assigned an earlier step
+     * of this round); the fallback role when the deputy cannot either. Named user: that user, else the fallback
+     * role.
+     *
+     * @param  list<int>  $alreadyAssigned  users assigned to earlier steps of the round (one person, one step)
+     * @return array{approver_type: ApproverType, approver_role_id: int|null, assigned_user_id: int|null, assigned_as: string|null, fallback_role_id: int|null}
+     */
+    private function resolveTarget(Approvable $document, ?ApprovalRule $rule, array $alreadyAssigned): array
+    {
+        if ($rule === null || $rule->approver_type === ApproverType::Role) {
+            return ['approver_type' => ApproverType::Role, 'approver_role_id' => $rule?->approver_role_id, 'assigned_user_id' => null, 'assigned_as' => null, 'fallback_role_id' => null];
+        }
+
+        $candidates = [ApprovalStep::ASSIGNED_AS_USER => $rule->approver_user_id];
+
+        if ($rule->approver_type === ApproverType::DepartmentHead) {
+            $department = $this->departmentFor($document);
+            $active = $department !== null && $department->status === RecordStatus::Active;
+            $candidates = $active
+                ? [ApprovalStep::ASSIGNED_AS_HEAD => $department->head_user_id, ApprovalStep::ASSIGNED_AS_DEPUTY => $department->deputy_user_id]
+                : [];
+        }
+
+        $blocked = [...$this->blockedUserIds($document), ...$alreadyAssigned];
+
+        foreach ($candidates as $as => $userId) {
+            if ($userId !== null && ! in_array($userId, $blocked, true) && $this->mayApprove(User::query()->find($userId), $document)) {
+                return ['approver_type' => $rule->approver_type, 'approver_role_id' => null, 'assigned_user_id' => $userId, 'assigned_as' => $as, 'fallback_role_id' => $rule->fallback_role_id];
+            }
+        }
+
+        return ['approver_type' => $rule->approver_type, 'approver_role_id' => $rule->fallback_role_id, 'assigned_user_id' => null, 'assigned_as' => null, 'fallback_role_id' => $rule->fallback_role_id];
+    }
+
+    /** Active and holding the document type's approve permission. */
+    private function mayApprove(?User $user, Approvable $document): bool
+    {
+        return $user !== null
+            && $user->status === UserStatus::Active
+            && $user->hasPermission($document->approvalDocumentType()->approvePermission());
+    }
+
+    /**
+     * People who may never approve the document: its blocked users plus its requester.
+     *
+     * @return list<int>
+     */
+    private function blockedUserIds(Approvable $document): array
+    {
+        $requesterId = $this->requesterId($document);
+
+        return $requesterId === null ? $document->approvalBlockedUserIds() : [...$document->approvalBlockedUserIds(), $requesterId];
+    }
+
+    private function requesterId(Approvable $document): ?int
+    {
+        return $document instanceof HasApprovalRequester
+            ? $document->approvalRequesterId()
+            : ($document->approvalBlockedUserIds()[0] ?? null);
+    }
+
+    /**
+     * Whether the assignee of an assigned step can still act on it: active, holding the approve permission,
+     * not the document's creator or requester, and not the approver of an earlier step of this round. When
+     * not, the step is treated as a step of its fallback role (anyone with the permission without one).
+     */
+    public function assigneeAvailable(ApprovalStep $step, Approvable $document): bool
+    {
+        if ($step->assigned_user_id === null) {
+            return false;
+        }
+
+        if (in_array($step->assigned_user_id, $this->blockedUserIds($document), true) || ! $this->mayApprove($step->assignedUser, $document)) {
+            return false;
+        }
+
+        return ! $this->roundQuery($step)
+            ->where('id', '!=', $step->id)
+            ->where('status', ApprovalStepStatus::Approved)
+            ->where('approver_id', $step->assigned_user_id)
+            ->exists();
+    }
+
+    /**
+     * The department whose head approves "Head of requesting department" steps: the document's own
+     * department, else the requester's department.
+     */
+    public function departmentFor(Approvable $document): ?Department
+    {
+        $departmentId = $document->approvalDepartmentId();
+
+        if ($departmentId === null) {
+            $requesterId = $this->requesterId($document);
+            $departmentId = $requesterId === null ? null : User::query()->whereKey($requesterId)->value('department_id');
+        }
+
+        if ($departmentId === null) {
+            return null;
+        }
+
+        return Department::query()
+            ->where('company_id', Company::current()->id)
+            ->whereKey((int) $departmentId)
+            ->first();
     }
 
     public function canAct(User $user, ApprovalStep $step, Approvable $document): bool
@@ -153,12 +297,21 @@ class ApprovalService
             throw new AuthorizationException('You do not have permission to approve this document.');
         }
 
-        if ($step->approver_role_id !== null
-            && $step->approver_role_id !== $user->role_id
-            && ! $user->hasPermission(self::ADMIN_FALLBACK)) {
-            $roleName = $step->approverRole->name ?? 'different role';
+        if ($step->assigned_user_id !== null && $this->assigneeAvailable($step, $document)) {
+            if ($step->assigned_user_id !== $user->id) {
+                $name = $step->assignedUser->name ?? 'another person';
 
-            throw new AuthorizationException("This step must be approved by a {$roleName}.");
+                throw new AuthorizationException("This step is assigned to {$name}.");
+            }
+        } else {
+            // Role steps, fallen-back steps, and assigned steps whose assignee can no longer act (fallback role).
+            $roleId = $step->assigned_user_id !== null ? $step->fallback_role_id : $step->effectiveRoleId();
+
+            if ($roleId !== null && $roleId !== $user->role_id && ! $user->hasPermission(self::ADMIN_FALLBACK)) {
+                $roleName = Role::query()->whereKey($roleId)->value('name') ?? 'different role';
+
+                throw new AuthorizationException("This step must be approved by a {$roleName}.");
+            }
         }
 
         $alreadyApproved = $this->roundQuery($step)
@@ -261,11 +414,46 @@ class ApprovalService
             return new Collection;
         }
 
-        return $this->documentQuery($document)
+        $steps = $this->documentQuery($document)
             ->where('id', '>=', $roundStart)
-            ->with(['approverRole:id,name', 'approver:id,name'])
+            ->with(['approverRole:id,name', 'fallbackRole:id,name', 'assignedUser:'.self::ASSIGNEE_COLUMNS, 'approver:id,name'])
             ->orderBy('step')
             ->get();
+
+        $department = $steps->contains(fn (ApprovalStep $step): bool => $step->approver_type === ApproverType::DepartmentHead)
+            ? $this->labelDepartment($document)
+            : null;
+
+        foreach ($steps as $step) {
+            $step->targetDepartment = $department;
+
+            if ($step->assigned_user_id !== null && in_array($step->status, [ApprovalStepStatus::Waiting, ApprovalStepStatus::Pending], true)) {
+                $step->assigneeAvailable = $this->assigneeAvailable($step, $document);
+            }
+        }
+
+        return $steps;
+    }
+
+    /**
+     * The department for "Head of PROD" labels, remembered per department for the life of this service
+     * (one request), so an inbox page does not load the same department once per entry.
+     */
+    private function labelDepartment(Approvable $document): ?Department
+    {
+        $departmentId = $document->approvalDepartmentId();
+
+        if ($departmentId !== null && array_key_exists($departmentId, $this->labelDepartments)) {
+            return $this->labelDepartments[$departmentId];
+        }
+
+        $department = $this->departmentFor($document);
+
+        if ($department !== null) {
+            $this->labelDepartments[$department->id] = $department;
+        }
+
+        return $department;
     }
 
     /**
