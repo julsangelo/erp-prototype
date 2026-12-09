@@ -191,6 +191,30 @@ class RecostJobTest extends TestCase
         $this->assertSame([[$this->moveOf($delivery)->id, '-166.6666', '1150', '5100', $this->day(2), false, '6.666667']], $this->lines($job));
     }
 
+    public function test_moves_before_the_from_date_posted_out_of_date_order_replay_as_posted(): void
+    {
+        $item = Item::factory()->create();
+        $this->receiveOn($item, '100', '10', $this->day(10));
+        $this->deliverOn($item, '50', $this->day(5)); // 500
+        $this->receiveOn($item, '100', '4', $this->day(7)); // back-dated before the from-date: posted average 6
+        $this->deliverOn($item, '10', $this->day(3)); // 60
+        $this->deliverOn($item, '10', $this->day(1)); // 60
+
+        $locationTypes = Location::query()->get()->mapWithKeys(fn (Location $location): array => [$location->id => $location->type])->all();
+        $replayer = app(RecostReplayer::class);
+        $opening = $replayer->opening($item, $this->day(2), $locationTypes, []);
+        $full = $replayer->replay($item, $this->day(2), $locationTypes);
+
+        $this->assertNotNull($opening);
+        $this->assertEquals($full, $replayer->replay($item, $this->day(2), $locationTypes, [], $opening));
+        $this->assertSame(['780.0000', '6.000000', []], [$full->value, $full->average, $full->changes]);
+
+        $job = $this->job([$item->id], $this->day(2));
+
+        $this->assertSame([], $this->lines($job));
+        $this->assertSame('0.0000', $job->value_difference);
+    }
+
     public function test_a_reversed_recosted_issue_and_its_reversal_cancel_out(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-12-20'));

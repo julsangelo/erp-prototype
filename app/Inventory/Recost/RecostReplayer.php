@@ -13,17 +13,19 @@ use App\Models\PostingRequest;
 use App\Models\StockMove;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Generator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Replays one moving-average item's company-wide moves in DATE order (tie-break: move id, i.e. posting order),
+ * Replays one moving-average item's company-wide moves from the from-date in DATE order (tie-break: move id),
  * in memory, with the exact arithmetic of PostingService::costOf() and ::revalue():
  *
  * - inbound value moves keep their own posted cost and re-average (or reset the average after short stock);
  * - outbound moves that cross the company boundary (customer, production, scrap, adjustment, supplier) dated
  *   on or after the from-date get a new cost: the replayed average, or the remaining value for the last units;
- * - outbound moves before the from-date keep their posted cost;
+ * - moves before the from-date keep their posted cost and are replayed in POSTING order (move id), which
+ *   reproduces the posted valuation the window starts from;
  * - a reversal copies the cost of the move it reverses (PostingService::costOf() with costFrom), so it takes the
  *   original's REPLAYED cost; a reversed recosted issue therefore gets an offsetting change;
  * - transfers between stock-holding locations (internal, transit, subcontractor) and drop-ship moves do not
@@ -217,14 +219,20 @@ class RecostReplayer
         $lastDate = null;
 
         // Eloquent casts read the decimals as strings on every driver (SQLite hands back floats otherwise).
-        $moves = StockMove::query()
+        $moves = fn (): Builder => StockMove::query()
             ->where('item_id', $item->id)
             ->when($opening !== null, fn (Builder $query) => $query->where('id', '>', $opening?->afterMoveId))
-            ->orderBy('posted_at')
-            ->orderBy('id')
             ->select(['id', 'from_location_id', 'to_location_id', 'qty_base', 'unit_cost', 'total_cost', 'posted_at', 'reversal_of_id']);
 
-        foreach ($moves->lazy(1000) as $move) {
+        // Before the from-date nothing is recosted: POSTING order reproduces the posted state the window starts
+        // from (as an Opening does). From the from-date on, DATE order.
+        /** @return Generator<int, StockMove> */
+        $stream = function () use ($moves, $fromDate): Generator {
+            yield from $moves()->where('posted_at', '<', $fromDate)->orderBy('id')->lazy(1000);
+            yield from $moves()->where('posted_at', '>=', $fromDate)->orderBy('posted_at')->orderBy('id')->lazy(1000);
+        };
+
+        foreach ($stream() as $move) {
             $date = $move->posted_at->toDateString();
             $inWindow = $date >= $fromDate;
 
