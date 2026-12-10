@@ -2,14 +2,17 @@
 
 use App\Http\Controllers\HumanResources\EmployeeController;
 use App\Http\Controllers\HumanResources\EmployeeDocumentController;
+use App\Http\Controllers\HumanResources\EmployeeScheduleController;
 use App\Http\Controllers\HumanResources\EmployeeSensitiveRecordController;
 use App\Http\Controllers\HumanResources\EmploymentClassificationController;
 use App\Http\Controllers\HumanResources\EmploymentHistoryController;
+use App\Http\Controllers\HumanResources\HolidayCalendarController;
 use App\Http\Controllers\HumanResources\JobPositionController;
 use App\Http\Controllers\HumanResources\OrganizationController;
 use App\Http\Controllers\HumanResources\OverviewController;
 use App\Http\Controllers\HumanResources\PayrollGroupController;
 use App\Http\Controllers\HumanResources\ReportingLineController;
+use App\Http\Controllers\HumanResources\WorkScheduleController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('hr')->name('hr.')->group(function (): void {
@@ -41,6 +44,14 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
     Route::prefix('employees/{employeeRecord}')->name('employees.')
         ->whereNumber('employeeRecord')->middleware('cache.headers:private;no_store')
         ->group(function (): void {
+            Route::controller(EmployeeScheduleController::class)->prefix('schedule')->name('schedule.')->group(function (): void {
+                Route::get('/', 'show')->middleware('can:hr.schedules.view')->name('show');
+                Route::middleware('can:hr.schedules.manage')->group(function (): void {
+                    Route::post('/', 'store')->name('store');
+                    Route::patch('{scheduleAssignment}', 'update')->whereNumber('scheduleAssignment')->name('update');
+                });
+            });
+
             Route::controller(EmploymentHistoryController::class)->group(function (): void {
                 Route::middleware('can:hr.employees.manage')->group(function (): void {
                     Route::get('assignments/create', 'createAssignment')->name('assignments.create');
@@ -83,6 +94,29 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
             Route::post('departments', 'storeDepartment')->name('departments.store');
             Route::patch('departments/{department}', 'updateDepartment')->name('departments.update');
             Route::patch('departments/{department}/deactivate', 'deactivateDepartment')->name('departments.deactivate');
+        });
+    });
+
+    Route::controller(WorkScheduleController::class)->prefix('work-schedules')->name('work-schedules.')->group(function (): void {
+        Route::middleware(['can:hr.schedules.view', 'cache.headers:private;no_store'])->group(function (): void {
+            Route::get('/', 'index')->name('index');
+            Route::get('{workShift}', 'show')->whereNumber('workShift')->name('show');
+        });
+        Route::middleware('can:hr.schedules.manage')->group(function (): void {
+            Route::post('/', 'store')->name('store');
+            Route::patch('{workShift}', 'update')->whereNumber('workShift')->name('update');
+            Route::patch('{workShift}/status', 'status')->whereNumber('workShift')->name('status');
+        });
+    });
+
+    Route::controller(HolidayCalendarController::class)->prefix('holiday-calendars')->name('holiday-calendars.')->group(function (): void {
+        Route::middleware('can:hr.schedules.view')->group(function (): void {
+            Route::get('/', 'index')->name('index');
+            Route::get('{holidayCalendarEntry}', 'show')->whereNumber('holidayCalendarEntry')->name('show');
+        });
+        Route::middleware('can:hr.schedules.manage')->group(function (): void {
+            Route::post('/', 'store')->name('store');
+            Route::patch('{holidayCalendarEntry}', 'update')->whereNumber('holidayCalendarEntry')->name('update');
         });
     });
 
