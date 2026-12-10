@@ -117,6 +117,8 @@ class PermissionsTest extends TestCase
             'hr.overview.view',
             'hr.positions.manage',
             'hr.positions.view',
+            'hr.schedules.manage',
+            'hr.schedules.view',
             'hr.settings.manage',
             'hr.worksites.manage',
             'hr.worksites.view',
@@ -129,6 +131,7 @@ class PermissionsTest extends TestCase
             'hr.payroll.employee_details.manage',
             'hr.payroll.employee_details.view',
             'hr.payroll.settings.manage',
+            'hr.schedules.view',
         ], User::factory()->withRole('payroll_officer')->create()->permissionKeys());
         $this->assertTrue(User::factory()->withRole('department_head')->create()->can('hr.employees.team.view'));
         $this->assertSame([], User::factory()->withRole('employee')->create()->permissionKeys());

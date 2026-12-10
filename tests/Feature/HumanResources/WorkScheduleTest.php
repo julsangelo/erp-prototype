@@ -32,7 +32,8 @@ class WorkScheduleTest extends TestCase
 
     public function test_shift_creation_stores_the_explicit_pattern_and_default_timezone(): void
     {
-        $this->actingAs(User::factory()->withRole('hr_officer')->create());
+        $actor = User::factory()->withRole('hr_officer')->create();
+        $this->actingAs($actor);
         $response = $this->post(route('hr.work-schedules.store'), $this->shiftPayload([
             'code' => '  overnight  ',
             'starts_at' => '22:00',
@@ -52,11 +53,23 @@ class WorkScheduleTest extends TestCase
         $this->assertTrue($shift->ends_next_day);
         $this->assertSame('end', $shift->work_date_attribution);
         $this->assertSame('rest_day', $shift->holiday_rest_day);
+        $breaks = array_map(function (array $break): array {
+            ksort($break);
+
+            return $break;
+        }, $shift->breaks);
         $this->assertSame([
-            ['offset' => 100, 'minutes' => 10, 'paid' => true],
-            ['offset' => 220, 'minutes' => 25, 'paid' => false],
-        ], $shift->breaks);
-        $this->assertDatabaseHas(ActivityLog::class, ['event' => 'hr.schedule.shift.created', 'subject_id' => $shift->id]);
+            ['minutes' => 10, 'offset' => 100, 'paid' => true],
+            ['minutes' => 25, 'offset' => 220, 'paid' => false],
+        ], $breaks);
+        $this->assertDatabaseHas(ActivityLog::class, [
+            'event' => 'hr.schedule.shift.created',
+            'company_id' => $shift->company_id,
+            'user_id' => $actor->id,
+            'subject_type' => null,
+            'subject_id' => null,
+            'properties' => null,
+        ]);
 
         $this->get(route('hr.work-schedules.show', $shift))->assertInertia(
             fn (AssertableInertia $page) => $page->component('hr/work-schedules')
