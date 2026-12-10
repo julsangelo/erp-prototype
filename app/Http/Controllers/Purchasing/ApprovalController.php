@@ -22,16 +22,15 @@ use Inertia\Response;
 
 class ApprovalController extends Controller
 {
-    public function index(Request $request, ApprovalInbox $inbox, ApprovalRegistry $registry, ApprovalService $approvals): Response
+    public function index(Request $request, ApprovalInbox $inbox, ApprovalService $approvals): Response
     {
         Gate::allowIf(Gate::any(['purchasing.requests.approve', 'purchasing.orders.approve', 'purchasing.returns.manage']));
 
         $user = $request->user();
         abort_unless($user instanceof User, 403);
 
-        $entries = $inbox->for($user, [ApprovalDocumentType::LeaveRequest]);
+        $entries = $inbox->for($user);
         $counts = $inbox->counts($entries);
-        unset($counts[ApprovalDocumentType::LeaveRequest->value]);
         $type = $request->query('type');
         $type = is_string($type) && array_key_exists($type, $counts) ? $type : 'all';
         $visible = array_values(array_filter(
@@ -54,11 +53,8 @@ class ApprovalController extends Controller
 
         $tabs = [['value' => 'all', 'label' => 'All', 'count' => count($entries)]];
 
-        foreach ($registry->types() as $documentType) {
-            if ($documentType === ApprovalDocumentType::LeaveRequest) {
-                continue;
-            }
-            $tabs[] = ['value' => $documentType->value, 'label' => $documentType->pluralLabel(), 'count' => $counts[$documentType->value] ?? 0];
+        foreach ($counts as $typeKey => $count) {
+            $tabs[] = ['value' => $typeKey, 'label' => ApprovalDocumentType::from($typeKey)->pluralLabel(), 'count' => $count];
         }
 
         return Inertia::render('purchasing/approvals/index', [

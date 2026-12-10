@@ -395,7 +395,7 @@ final readonly class LeaveRequests
         $leave->history = [...$leave->history, $entry];
         $leave->save();
 
-        ActivityLogger::record("hr.leave.request.{$event}", $leave, 'Leave request status recorded.', ['revision' => $leave->revision]);
+        ActivityLogger::record("hr.leave.request.{$event}", $leave, 'Leave request status recorded.');
     }
 
     private function authorizeRequester(LeaveRequest $leave, User $actor): void

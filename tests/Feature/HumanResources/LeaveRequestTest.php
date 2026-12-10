@@ -228,8 +228,10 @@ class LeaveRequestTest extends TestCase
         $this->assertSame($reason, $step->refresh()->comment);
         $this->assertSame([2, 0, 0], $this->totals($leave));
         $this->assertDatabaseCount('leave_balance_entries', 3);
-        $activity = ActivityLog::query()->where('event', 'hr.leave.request.rejected')->sole();
-        $this->assertSame(['revision' => 1], $activity->properties);
+        $this->assertDatabaseHas(ActivityLog::class, [
+            'event' => 'hr.leave.request.rejected', 'company_id' => $leave->company_id, 'user_id' => $this->manager->id,
+            'properties' => null, 'subject_id' => null,
+        ]);
     }
 
     public function test_cancellation_releases_submitted_leave_and_approved_leave_requires_recorded_reversal(): void
@@ -307,7 +309,7 @@ class LeaveRequestTest extends TestCase
 
     public function test_foreign_company_identifiers_are_not_found(): void
     {
-        $foreign = Company::factory()->create();
+        $foreign = Company::create(['name' => 'Other company']);
         $leave = LeaveRequest::factory()->create(['company_id' => $foreign->id, 'requested_by' => $this->requester->id]);
         $this->actingAs($this->requester)->get(route('hr.leave-requests.show', $leave))->assertNotFound();
         $this->post(route('hr.leave-requests.submit', $leave))->assertNotFound();
