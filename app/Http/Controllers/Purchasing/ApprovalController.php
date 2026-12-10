@@ -13,6 +13,7 @@ use App\Models\Company;
 use App\Models\Department;
 use App\Models\User;
 use App\Purchasing\Decimal;
+use App\Purchasing\Enums\ApprovalDocumentType;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -28,8 +29,9 @@ class ApprovalController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 403);
 
-        $entries = $inbox->for($user);
+        $entries = $inbox->for($user, [ApprovalDocumentType::LeaveRequest]);
         $counts = $inbox->counts($entries);
+        unset($counts[ApprovalDocumentType::LeaveRequest->value]);
         $type = $request->query('type');
         $type = is_string($type) && array_key_exists($type, $counts) ? $type : 'all';
         $visible = array_values(array_filter(
@@ -53,6 +55,9 @@ class ApprovalController extends Controller
         $tabs = [['value' => 'all', 'label' => 'All', 'count' => count($entries)]];
 
         foreach ($registry->types() as $documentType) {
+            if ($documentType === ApprovalDocumentType::LeaveRequest) {
+                continue;
+            }
             $tabs[] = ['value' => $documentType->value, 'label' => $documentType->pluralLabel(), 'count' => $counts[$documentType->value] ?? 0];
         }
 
@@ -101,7 +106,7 @@ class ApprovalController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 403);
-        abort_unless($step->company_id === Company::current()->id, 404);
+        abort_unless($step->company_id === Company::current()->id && $step->document_type !== ApprovalDocumentType::LeaveRequest, 404);
 
         $document = $registry->resolve($step);
         abort_if($document === null, 404);

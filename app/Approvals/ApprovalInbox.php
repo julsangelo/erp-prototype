@@ -22,12 +22,15 @@ class ApprovalInbox
         private readonly ApprovalService $approvals,
     ) {}
 
-    /** @return list<InboxEntry> */
-    public function for(User $user): array
+    /**
+     * @param  list<ApprovalDocumentType>  $exclude
+     * @return list<InboxEntry>
+     */
+    public function for(User $user, array $exclude = []): array
     {
         $types = array_values(array_filter(
             $this->registry->types(),
-            fn (ApprovalDocumentType $type): bool => $user->hasPermission($type->approvePermission()),
+            fn (ApprovalDocumentType $type): bool => ! in_array($type, $exclude, true) && $user->hasPermission($type->approvePermission()),
         ));
 
         if ($types === []) {

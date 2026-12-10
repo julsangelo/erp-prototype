@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property CarbonImmutable $cutoff_start
  * @property CarbonImmutable $cutoff_end
  * @property CarbonImmutable $pay_date
+ * @property CarbonImmutable|null $locked_at
  */
 #[Fillable(['cutoff_start', 'cutoff_end', 'pay_date'])]
 class PayrollPeriod extends Model
@@ -29,6 +30,7 @@ class PayrollPeriod extends Model
             'cutoff_start' => 'immutable_date:Y-m-d',
             'cutoff_end' => 'immutable_date:Y-m-d',
             'pay_date' => 'immutable_date:Y-m-d',
+            'locked_at' => 'immutable_datetime',
         ];
     }
 }

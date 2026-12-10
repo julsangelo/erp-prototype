@@ -17,6 +17,15 @@ final readonly class LeaveDuration
      */
     public function workingUnits(Employee $employee, string $from, string $through, array $halfDays = []): int
     {
+        return count($this->workingDates($employee, $from, $through, $halfDays)) * 2 - count(array_unique($halfDays));
+    }
+
+    /**
+     * @param  list<string>  $halfDays
+     * @return non-empty-list<string>
+     */
+    public function workingDates(Employee $employee, string $from, string $through, array $halfDays = []): array
+    {
         $start = ShiftPattern::workDate($from);
         $end = ShiftPattern::workDate($through);
         if ($end < $start) {
@@ -24,7 +33,7 @@ final readonly class LeaveDuration
         }
 
         $partial = array_fill_keys($halfDays, true);
-        $units = 0;
+        $dates = [];
         for ($day = $start; $day <= $end; $day = $day->modify('+1 day')) {
             $date = $day->format('Y-m-d');
             $schedule = $this->schedules->forWorkDate($employee, $date);
@@ -32,17 +41,17 @@ final readonly class LeaveDuration
                 throw ValidationException::withMessages(['schedule' => "No work schedule is assigned for {$date}."]);
             }
             if ($schedule['day_type'] === 'working_day') {
-                $units += isset($partial[$date]) ? 1 : 2;
+                $dates[] = $date;
                 unset($partial[$date]);
             }
         }
         if ($partial !== []) {
             throw ValidationException::withMessages(['half_days' => 'Half-day dates must be working days within the leave dates.']);
         }
-        if ($units === 0) {
+        if ($dates === []) {
             throw ValidationException::withMessages(['through' => 'The leave dates must include a working day.']);
         }
 
-        return $units;
+        return $dates;
     }
 }
