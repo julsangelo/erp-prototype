@@ -124,10 +124,13 @@ class PermissionsTest extends TestCase
         $this->assertSame([
             'hr.employees.view',
             'hr.payroll.audit.view',
+            'hr.payroll.compensation.manage',
+            'hr.payroll.compensation.view',
             'hr.payroll.employee_details.manage',
             'hr.payroll.employee_details.view',
             'hr.payroll.settings.manage',
         ], User::factory()->withRole('payroll_officer')->create()->permissionKeys());
+        $this->assertTrue(User::factory()->withRole('department_head')->create()->can('hr.employees.team.view'));
         $this->assertSame([], User::factory()->withRole('employee')->create()->permissionKeys());
         $this->assertTrue(User::factory()->withRole('finance')->create()->can('hr.payroll.audit.view'));
 

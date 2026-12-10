@@ -44,6 +44,7 @@ export function ConfigurationSelect({
     options,
     error,
     allowUnset = false,
+    unsetLabel = 'Unspecified',
 }: {
     name: string;
     label: string;
@@ -51,6 +52,7 @@ export function ConfigurationSelect({
     options: Record<string, string>;
     error?: string;
     allowUnset?: boolean;
+    unsetLabel?: string;
 }) {
     const id = useId();
 
@@ -72,7 +74,7 @@ export function ConfigurationSelect({
                 </SelectTrigger>
                 <SelectContent>
                     {allowUnset && (
-                        <SelectItem value="unset">Unspecified</SelectItem>
+                        <SelectItem value="unset">{unsetLabel}</SelectItem>
                     )}
                     {Object.entries(options).map(([key, text]) => (
                         <SelectItem key={key} value={key}>
