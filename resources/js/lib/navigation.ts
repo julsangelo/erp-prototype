@@ -5,6 +5,7 @@ import {
 import type { PurchasingNavIcon } from '@/lib/purchasing-navigation';
 import { index as activity } from '@/routes/activity';
 import { overview as hrOverview } from '@/routes/hr';
+import { index as hrAttendance } from '@/routes/hr/attendance';
 import { index as hrCompensation } from '@/routes/hr/compensation';
 import { index as hrDepartments } from '@/routes/hr/departments';
 import { index as hrEmployees } from '@/routes/hr/employees';
@@ -134,6 +135,14 @@ export const navItems: NavItem[] = [
         href: () => hrMyTeam().url,
         icon: 'users',
         permission: 'hr.employees.team.view',
+    },
+    {
+        key: 'hr-attendance',
+        label: 'Attendance',
+        group: 'Human Resources',
+        href: () => hrAttendance().url,
+        icon: 'counts',
+        permission: 'hr.timekeeping.view',
     },
     {
         key: 'hr-work-schedules',

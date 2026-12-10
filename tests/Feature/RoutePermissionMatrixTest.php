@@ -57,6 +57,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\AttendanceFixtures;
 use Tests\Support\LeaveRequestFixtures;
 use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
@@ -158,6 +159,13 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.my-team.index' => ['get', 'hr.employees.team.view'],
             'hr.employees.assignments.create' => ['get', 'hr.employees.manage'],
             'hr.employees.assignments.store' => ['post', 'hr.employees.manage'],
+            'hr.attendance.index' => ['get', 'hr.timekeeping.view'],
+            'hr.attendance.show' => ['get', 'hr.timekeeping.view'],
+            'hr.attendance.create' => ['get', 'hr.timekeeping.import'],
+            'hr.attendance.preview' => ['post', 'hr.timekeeping.import'],
+            'hr.attendance.batch' => ['get', 'hr.timekeeping.import'],
+            'hr.attendance.confirm' => ['post', 'hr.timekeeping.import'],
+            'hr.attendance.correct' => ['post', 'hr.timekeeping.manage'],
             'hr.leave-types.index' => ['get', 'hr.leave.view'],
             'hr.leave-types.show' => ['get', 'hr.leave.view'],
             'hr.leave-types.store' => ['post', 'hr.leave.manage'],
@@ -537,6 +545,8 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employees.schedule.show', 'hr.employees.schedule.store',
             'hr.employees.compensation.show', 'hr.employees.compensation.store' => route($name, Employee::factory()->create()),
             'hr.employees.leave-balances.show', 'hr.employees.leave-balances.store' => route($name, Employee::factory()->create()),
+            'hr.attendance.batch', 'hr.attendance.confirm' => route($name, AttendanceFixtures::batch($actor ?? User::factory()->create())),
+            'hr.attendance.show', 'hr.attendance.correct' => route($name, AttendanceFixtures::punch($actor ?? User::factory()->create())),
             'hr.leave-types.show', 'hr.leave-types.update' => route($name, LeaveType::factory()->create()),
             'hr.leave-requests.show', 'hr.leave-requests.update', 'hr.leave-requests.submit', 'hr.leave-requests.cancel',
             'hr.leave-requests.approve', 'hr.leave-requests.reject', 'hr.leave-requests.reverse' => $this->leaveRequestUrl($name, $actor),
@@ -591,6 +601,13 @@ class RoutePermissionMatrixTest extends TestCase
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
             'hr.employees.store', 'hr.employees.update' => ['legal_name' => 'Matrix employee'],
+            'hr.attendance.preview' => [
+                'file' => AttendanceFixtures::csv([Employee::factory()->create()->employee_number.',2027-01-11,2027-01-11 09:00,']),
+                'timezone' => 'Asia/Manila',
+            ],
+            'hr.attendance.correct' => [
+                'clock_in' => '2027-01-11 09:00', 'clock_out' => '2027-01-11 17:00', 'reason' => 'Verified checkout.',
+            ],
             'hr.leave-types.store', 'hr.leave-types.update' => [
                 'code' => 'MATRIX-LEAVE', 'name' => 'Matrix leave', 'treatment' => 'paid',
                 'unit' => 'working_days', 'accrual_frequency' => 'none', 'is_active' => true,
