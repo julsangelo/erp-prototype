@@ -4,10 +4,12 @@ use App\Http\Controllers\HumanResources\EmployeeController;
 use App\Http\Controllers\HumanResources\EmployeeDocumentController;
 use App\Http\Controllers\HumanResources\EmployeeSensitiveRecordController;
 use App\Http\Controllers\HumanResources\EmploymentClassificationController;
+use App\Http\Controllers\HumanResources\EmploymentHistoryController;
 use App\Http\Controllers\HumanResources\JobPositionController;
 use App\Http\Controllers\HumanResources\OrganizationController;
 use App\Http\Controllers\HumanResources\OverviewController;
 use App\Http\Controllers\HumanResources\PayrollGroupController;
+use App\Http\Controllers\HumanResources\ReportingLineController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('hr')->name('hr.')->group(function (): void {
@@ -25,12 +27,30 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
             Route::patch('{employeeRecord}/deactivate', 'deactivate')->name('deactivate');
         });
 
-        Route::get('{employeeRecord}', 'show')->middleware('can:hr.employees.view')->name('show');
+        Route::get('{employeeRecord}', 'show')->whereNumber('employeeRecord')
+            ->middleware('cache.headers:private;no_store')->name('show');
     });
+
+    Route::get('reporting-lines', [ReportingLineController::class, 'index'])
+        ->middleware('can:hr.employees.view')->name('reporting-lines.index');
+    Route::get('my-team', [ReportingLineController::class, 'team'])
+        ->middleware(['can:hr.employees.team.view', 'cache.headers:private;no_store'])->name('my-team.index');
+    Route::get('compensation', [EmploymentHistoryController::class, 'compensationIndex'])
+        ->middleware('cache.headers:private;no_store')->name('compensation.index');
 
     Route::prefix('employees/{employeeRecord}')->name('employees.')
         ->whereNumber('employeeRecord')->middleware('cache.headers:private;no_store')
         ->group(function (): void {
+            Route::controller(EmploymentHistoryController::class)->group(function (): void {
+                Route::middleware('can:hr.employees.manage')->group(function (): void {
+                    Route::get('assignments/create', 'createAssignment')->name('assignments.create');
+                    Route::post('assignments', 'storeAssignment')->name('assignments.store');
+                });
+                Route::get('compensation', 'compensation')->name('compensation.show');
+                Route::post('compensation', 'storeCompensation')
+                    ->middleware('can:hr.payroll.compensation.manage')->name('compensation.store');
+            });
+
             Route::controller(EmployeeSensitiveRecordController::class)->group(function (): void {
                 Route::get('private', 'showPrivate')->name('private.show');
                 Route::get('private/reveal', 'revealPrivate')->middleware('can:hr.employees.private.view')->name('private.reveal');

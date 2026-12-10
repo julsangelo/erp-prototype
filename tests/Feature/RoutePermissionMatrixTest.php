@@ -136,13 +136,20 @@ class RoutePermissionMatrixTest extends TestCase
             'accounting.journals.batches.download' => ['get', 'accounting.journals.post'],
             'hr.overview' => ['get', 'hr.overview.view'],
             'hr.employees.index' => ['get', 'hr.employees.view'],
-            'hr.employees.show' => ['get', 'hr.employees.view'],
+            'hr.employees.show' => ['get', ['hr.employees.view', 'hr.employees.team.view']],
             'hr.employees.create' => ['get', 'hr.employees.manage'],
             'hr.employees.store' => ['post', 'hr.employees.manage'],
             'hr.employees.edit' => ['get', 'hr.employees.manage'],
             'hr.employees.update' => ['patch', 'hr.employees.manage'],
             'hr.employees.activate' => ['patch', 'hr.employees.manage'],
             'hr.employees.deactivate' => ['patch', 'hr.employees.manage'],
+            'hr.reporting-lines.index' => ['get', 'hr.employees.view'],
+            'hr.my-team.index' => ['get', 'hr.employees.team.view'],
+            'hr.employees.assignments.create' => ['get', 'hr.employees.manage'],
+            'hr.employees.assignments.store' => ['post', 'hr.employees.manage'],
+            'hr.compensation.index' => ['get', ['hr.payroll.compensation.view', 'hr.payroll.compensation.manage']],
+            'hr.employees.compensation.show' => ['get', ['hr.payroll.compensation.view', 'hr.payroll.compensation.manage']],
+            'hr.employees.compensation.store' => ['post', 'hr.payroll.compensation.manage'],
             'hr.employees.private.show' => ['get', ['hr.employees.private.view', 'hr.employees.private.manage']],
             'hr.employees.private.reveal' => ['get', 'hr.employees.private.view'],
             'hr.employees.private.update' => ['patch', 'hr.employees.private.manage'],
@@ -424,6 +431,12 @@ class RoutePermissionMatrixTest extends TestCase
 
     private function url(string $name, ?User $actor = null): string
     {
+        if (in_array($name, ['hr.employees.show', 'hr.my-team.index'], true)) {
+            $employee = Employee::factory()->active()->create(['user_id' => $actor?->id]);
+
+            return $name === 'hr.employees.show' ? route($name, $employee) : route($name);
+        }
+
         if (str_starts_with($name, 'inventory.families.')) {
             return $this->familyUrl($name);
         }
@@ -456,7 +469,9 @@ class RoutePermissionMatrixTest extends TestCase
         }
 
         $setup = match ($name) {
-            'hr.employees.show', 'hr.employees.edit', 'hr.employees.update' => route($name, Employee::factory()->create()),
+            'hr.employees.edit', 'hr.employees.update',
+            'hr.employees.assignments.create', 'hr.employees.assignments.store',
+            'hr.employees.compensation.show', 'hr.employees.compensation.store' => route($name, Employee::factory()->create()),
             'hr.employees.activate' => route($name, Employee::factory()->readyForActivation()->create()),
             'hr.employees.deactivate' => route($name, Employee::factory()->active()->create()),
             'hr.employees.private.show', 'hr.employees.private.reveal', 'hr.employees.private.update',
@@ -505,6 +520,21 @@ class RoutePermissionMatrixTest extends TestCase
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
             'hr.employees.store', 'hr.employees.update' => ['legal_name' => 'Matrix employee'],
+            'hr.employees.assignments.store' => [
+                'effective_from' => '2027-01-01',
+                'department_id' => null,
+                'job_position_id' => null,
+                'worksite_id' => null,
+                'employment_classification_id' => null,
+                'payroll_group_id' => null,
+                'manager_id' => null,
+            ],
+            'hr.employees.compensation.store' => [
+                'effective_from' => '2027-01-01',
+                'pay_basis' => 'monthly',
+                'basic_rate' => '32000.0100',
+                'change_reason' => 'Initial basic rate',
+            ],
             'hr.employees.private.update' => ['home_address' => 'Matrix address'],
             'hr.employees.payroll-details.update' => ['tin' => '001234567'],
             'hr.employees.private.documents.store' => ['category' => 'employment', 'is_required' => '1'],
