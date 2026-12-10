@@ -84,6 +84,8 @@ class PermissionCatalogue
         'hr.worksites.manage' => ['Manage worksites', 'hr', 'Maintain employee workplace records', true, ['admin', 'hr_officer']],
         'hr.departments.view' => ['View departments', 'hr', 'See shared company departments', true, ['admin', 'hr_officer']],
         'hr.departments.manage' => ['Manage departments', 'hr', 'Maintain shared company departments', true, ['admin', 'hr_officer']],
+        'hr.schedules.view' => ['View work schedules', 'hr', 'See shifts schedules and holiday calendars', true, ['admin', 'hr_officer', 'payroll_officer']],
+        'hr.schedules.manage' => ['Manage work schedules', 'hr', 'Configure shifts holidays and effective assignments', true, ['admin', 'hr_officer']],
         'hr.payroll.settings.manage' => ['Manage payroll settings', 'hr', 'Configure payroll groups calendars and policies', true, ['admin', 'payroll_officer']],
         'hr.payroll.audit.view' => ['View payroll activity', 'hr', 'Read masked payroll activity events', true, ['admin', 'payroll_officer', 'finance']],
     ];

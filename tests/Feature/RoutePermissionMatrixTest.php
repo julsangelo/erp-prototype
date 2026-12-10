@@ -17,7 +17,9 @@ use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\EmployeeDocument;
+use App\Models\EmployeeScheduleAssignment;
 use App\Models\EmploymentClassification;
+use App\Models\HolidayCalendarEntry;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
@@ -40,6 +42,7 @@ use App\Models\Uom;
 use App\Models\UomCategory;
 use App\Models\User;
 use App\Models\WorkCenter;
+use App\Models\WorkShift;
 use App\Models\Worksite;
 use App\Support\EmployeeDocuments;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -147,6 +150,18 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.my-team.index' => ['get', 'hr.employees.team.view'],
             'hr.employees.assignments.create' => ['get', 'hr.employees.manage'],
             'hr.employees.assignments.store' => ['post', 'hr.employees.manage'],
+            'hr.employees.schedule.show' => ['get', 'hr.schedules.view'],
+            'hr.employees.schedule.store' => ['post', 'hr.schedules.manage'],
+            'hr.employees.schedule.update' => ['patch', 'hr.schedules.manage'],
+            'hr.work-schedules.index' => ['get', 'hr.schedules.view'],
+            'hr.work-schedules.show' => ['get', 'hr.schedules.view'],
+            'hr.work-schedules.store' => ['post', 'hr.schedules.manage'],
+            'hr.work-schedules.update' => ['patch', 'hr.schedules.manage'],
+            'hr.work-schedules.status' => ['patch', 'hr.schedules.manage'],
+            'hr.holiday-calendars.index' => ['get', 'hr.schedules.view'],
+            'hr.holiday-calendars.show' => ['get', 'hr.schedules.view'],
+            'hr.holiday-calendars.store' => ['post', 'hr.schedules.manage'],
+            'hr.holiday-calendars.update' => ['patch', 'hr.schedules.manage'],
             'hr.compensation.index' => ['get', ['hr.payroll.compensation.view', 'hr.payroll.compensation.manage']],
             'hr.employees.compensation.show' => ['get', ['hr.payroll.compensation.view', 'hr.payroll.compensation.manage']],
             'hr.employees.compensation.store' => ['post', 'hr.payroll.compensation.manage'],
@@ -471,7 +486,11 @@ class RoutePermissionMatrixTest extends TestCase
         $setup = match ($name) {
             'hr.employees.edit', 'hr.employees.update',
             'hr.employees.assignments.create', 'hr.employees.assignments.store',
+            'hr.employees.schedule.show', 'hr.employees.schedule.store',
             'hr.employees.compensation.show', 'hr.employees.compensation.store' => route($name, Employee::factory()->create()),
+            'hr.employees.schedule.update' => $this->employeeScheduleUrl($name),
+            'hr.work-schedules.show', 'hr.work-schedules.update', 'hr.work-schedules.status' => route($name, WorkShift::factory()->create()),
+            'hr.holiday-calendars.show', 'hr.holiday-calendars.update' => route($name, HolidayCalendarEntry::factory()->create()),
             'hr.employees.activate' => route($name, Employee::factory()->readyForActivation()->create()),
             'hr.employees.deactivate' => route($name, Employee::factory()->active()->create()),
             'hr.employees.private.show', 'hr.employees.private.reveal', 'hr.employees.private.update',
@@ -520,6 +539,27 @@ class RoutePermissionMatrixTest extends TestCase
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
             'hr.employees.store', 'hr.employees.update' => ['legal_name' => 'Matrix employee'],
+            'hr.employees.schedule.store' => [
+                'work_shift_id' => WorkShift::factory()->create()->id,
+                'effective_from' => '2027-01-01',
+            ],
+            'hr.employees.schedule.update' => ['effective_until' => '2027-02-01'],
+            'hr.work-schedules.store', 'hr.work-schedules.update' => [
+                'code' => 'MATRIX-SHIFT',
+                'name' => 'Matrix shift',
+                'starts_at' => '08:00',
+                'ends_at' => '17:00',
+                'ends_next_day' => false,
+                'work_date_attribution' => 'start',
+                'holiday_rest_day' => 'both',
+                'working_days' => [1, 2, 3, 4, 5],
+                'breaks' => [],
+            ],
+            'hr.work-schedules.status' => ['is_active' => false],
+            'hr.holiday-calendars.store', 'hr.holiday-calendars.update' => [
+                'date' => '2027-03-01', 'label' => 'Matrix holiday', 'classification' => 'Company closure',
+                'source' => 'Matrix fixture',
+            ],
             'hr.employees.assignments.store' => [
                 'effective_from' => '2027-01-01',
                 'department_id' => null,
@@ -618,6 +658,14 @@ class RoutePermissionMatrixTest extends TestCase
         $role->permissions()->attach(Permission::query()->whereIn('key', [...$keys])->pluck('id')->all());
 
         return $role;
+    }
+
+    private function employeeScheduleUrl(string $name): string
+    {
+        $employee = Employee::factory()->create();
+        $assignment = EmployeeScheduleAssignment::factory()->for($employee)->create();
+
+        return route($name, [$employee, $assignment]);
     }
 
     /** @var array{item: Item, clerk: User, location: Location}|null */

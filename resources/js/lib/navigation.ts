@@ -9,10 +9,12 @@ import { index as hrCompensation } from '@/routes/hr/compensation';
 import { index as hrDepartments } from '@/routes/hr/departments';
 import { index as hrEmployees } from '@/routes/hr/employees';
 import { index as hrEmploymentClassifications } from '@/routes/hr/employment-classifications';
+import { index as hrHolidayCalendars } from '@/routes/hr/holiday-calendars';
 import { index as hrMyTeam } from '@/routes/hr/my-team';
 import { index as hrPayrollGroups } from '@/routes/hr/payroll-groups';
 import { index as hrPositions } from '@/routes/hr/positions';
 import { index as hrReportingLines } from '@/routes/hr/reporting-lines';
+import { index as hrWorkSchedules } from '@/routes/hr/work-schedules';
 import { index as hrWorksites } from '@/routes/hr/worksites';
 import { overview } from '@/routes/inventory';
 import { index as approvals } from '@/routes/inventory/approvals';
@@ -129,6 +131,22 @@ export const navItems: NavItem[] = [
         href: () => hrMyTeam().url,
         icon: 'users',
         permission: 'hr.employees.team.view',
+    },
+    {
+        key: 'hr-work-schedules',
+        label: 'Work schedules',
+        group: 'Human Resources',
+        href: () => hrWorkSchedules().url,
+        icon: 'settings',
+        permission: 'hr.schedules.view',
+    },
+    {
+        key: 'hr-holiday-calendars',
+        label: 'Holiday calendars',
+        group: 'Human Resources',
+        href: () => hrHolidayCalendars().url,
+        icon: 'settings',
+        permission: 'hr.schedules.view',
     },
     {
         key: 'hr-compensation',

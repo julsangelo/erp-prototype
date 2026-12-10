@@ -21,6 +21,7 @@ import { create as createAssignment } from '@/routes/hr/employees/assignments';
 import { show as compensation } from '@/routes/hr/employees/compensation';
 import { show as payrollDetails } from '@/routes/hr/employees/payroll-details';
 import { show as privateRecords } from '@/routes/hr/employees/private';
+import { show as schedule } from '@/routes/hr/employees/schedule';
 import { index as myTeam } from '@/routes/hr/my-team';
 import { EffectiveDateFilter } from './employment-history-fields';
 import { EmployeeStatus } from './employees';
@@ -135,6 +136,13 @@ export default function EmployeeProfile({
                 subtitle={employee.employee_number}
                 actions={
                     <div className="flex flex-wrap gap-2">
+                        {can('hr.schedules.view') && (
+                            <Button variant="outline" asChild>
+                                <Link href={schedule(employee.id)}>
+                                    Work schedule
+                                </Link>
+                            </Button>
+                        )}
                         {(can('hr.employees.private.view') ||
                             can('hr.employees.private.manage')) && (
                             <Button variant="outline" asChild>
