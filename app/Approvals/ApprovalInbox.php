@@ -10,8 +10,8 @@ use App\Purchasing\Enums\ApprovalStepStatus;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Waiting approval steps a user can act on, across every registered document type.
- * Documents the user created never appear.
+ * Waiting steps a user can act on from the purchasing approval inbox.
+ * Leave requests use their own assigned review queue.
  */
 class ApprovalInbox
 {
@@ -26,7 +26,7 @@ class ApprovalInbox
     public function for(User $user): array
     {
         $types = array_values(array_filter(
-            $this->registry->types(),
+            $this->types(),
             fn (ApprovalDocumentType $type): bool => $user->hasPermission($type->approvePermission()),
         ));
 
@@ -79,7 +79,7 @@ class ApprovalInbox
     {
         $counts = [];
 
-        foreach ($this->registry->types() as $type) {
+        foreach ($this->types() as $type) {
             $counts[$type->value] = 0;
         }
 
@@ -89,5 +89,14 @@ class ApprovalInbox
         }
 
         return $counts;
+    }
+
+    /** @return list<ApprovalDocumentType> */
+    private function types(): array
+    {
+        return array_values(array_filter(
+            $this->registry->types(),
+            fn (ApprovalDocumentType $type): bool => $type !== ApprovalDocumentType::LeaveRequest,
+        ));
     }
 }

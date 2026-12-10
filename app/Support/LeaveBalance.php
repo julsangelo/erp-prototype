@@ -353,8 +353,8 @@ final readonly class LeaveBalance
         abort_unless($employee->company_id === $company->id && $type->company_id === $company->id, 404);
 
         return DB::transaction(function () use ($company, $employee, $type, $action): mixed {
-            $type = LeaveType::query()->where('company_id', $company->id)->sharedLock()->findOrFail($type->id);
             $employee = Employee::query()->where('company_id', $company->id)->lockForUpdate()->findOrFail($employee->id);
+            $type = LeaveType::query()->where('company_id', $company->id)->sharedLock()->findOrFail($type->id);
             $entries = LeaveBalanceEntry::query()->where('company_id', $company->id)->where('employee_id', $employee->id)
                 ->where('leave_type_id', $type->id)->orderBy('id')->get();
 

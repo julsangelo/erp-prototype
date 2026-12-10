@@ -1,6 +1,16 @@
 import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { PageNav } from '@/components/inventory/shared';
+import {
+    AlertDialog,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,6 +32,7 @@ import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
 import { index, show, store, update } from '@/routes/hr/payroll-groups';
 import {
+    lock as lockPeriod,
     store as storePeriod,
     update as updatePeriod,
 } from '@/routes/hr/payroll-groups/periods';
@@ -57,7 +68,10 @@ const periodFields = [
     ['pay_date', 'Pay date'],
 ] as const;
 
-type Period = { id: number } & Record<(typeof periodFields)[number][0], string>;
+type Period = { id: number; locked_at: string | null } & Record<
+    (typeof periodFields)[number][0],
+    string
+>;
 
 type PayrollOptions = Record<
     | 'pay_basis'
@@ -470,18 +484,37 @@ function PayrollPeriods({
                                         {row[name]}
                                     </TableCell>
                                 ))}
-                                <TableCell className="text-right">
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() => setSelection(row.id)}
-                                        aria-label={
-                                            'Edit cutoff starting ' +
-                                            row.cutoff_start
-                                        }
-                                    >
-                                        Edit
-                                    </Button>
+                                <TableCell>
+                                    <div className="flex items-center justify-end gap-2">
+                                        {row.locked_at ? (
+                                            <Badge variant="outline">
+                                                Locked
+                                            </Badge>
+                                        ) : (
+                                            <>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() =>
+                                                        setSelection(row.id)
+                                                    }
+                                                    aria-label={
+                                                        'Edit cutoff starting ' +
+                                                        row.cutoff_start
+                                                    }
+                                                >
+                                                    Edit
+                                                </Button>
+                                                <LockPeriod
+                                                    groupId={groupId}
+                                                    period={row}
+                                                    onLocked={() =>
+                                                        setSelection(null)
+                                                    }
+                                                />
+                                            </>
+                                        )}
+                                    </div>
                                 </TableCell>
                             </TableRow>
                         ))}
@@ -506,7 +539,7 @@ function PayrollPeriods({
                         })
                     }
                 />
-                {(selection === 'new' || period) && (
+                {(selection === 'new' || (period && !period.locked_at)) && (
                     <Form
                         key={selection}
                         action={
@@ -557,5 +590,56 @@ function PayrollPeriods({
                 )}
             </CardContent>
         </Card>
+    );
+}
+
+function LockPeriod({
+    groupId,
+    period,
+    onLocked,
+}: {
+    groupId: number;
+    period: Period;
+    onLocked: () => void;
+}) {
+    const [open, setOpen] = useState(false);
+
+    return (
+        <AlertDialog open={open} onOpenChange={setOpen}>
+            <AlertDialogTrigger asChild>
+                <Button type="button" variant="outline" size="sm">
+                    Lock cutoff
+                </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>Lock payroll cutoff?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        This locks {period.cutoff_start} through{' '}
+                        {period.cutoff_end}. Corrections for these dates must be
+                        recorded as later adjustments.
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <Form
+                    action={lockPeriod({
+                        payrollGroup: groupId,
+                        period: period.id,
+                    })}
+                    onSuccess={() => {
+                        setOpen(false);
+                        onLocked();
+                    }}
+                >
+                    {({ processing }) => (
+                        <AlertDialogFooter>
+                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                            <Button type="submit" disabled={processing}>
+                                Lock cutoff
+                            </Button>
+                        </AlertDialogFooter>
+                    )}
+                </Form>
+            </AlertDialogContent>
+        </AlertDialog>
     );
 }

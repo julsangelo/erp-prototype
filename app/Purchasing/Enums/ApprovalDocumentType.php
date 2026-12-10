@@ -9,6 +9,7 @@ enum ApprovalDocumentType: string
     case VendorReturn = 'vendor_return';
     case Adjustment = 'adjustment';
     case OverReceipt = 'over_receipt';
+    case LeaveRequest = 'leave_request';
 
     public function label(): string
     {
@@ -18,6 +19,7 @@ enum ApprovalDocumentType: string
             self::VendorReturn => 'Return to vendor',
             self::Adjustment => 'Stock adjustment',
             self::OverReceipt => 'Over-receipt',
+            self::LeaveRequest => 'Leave request',
         };
     }
 
@@ -29,6 +31,7 @@ enum ApprovalDocumentType: string
             self::VendorReturn => 'Returns',
             self::Adjustment => 'Adjustments',
             self::OverReceipt => 'Over-receipts',
+            self::LeaveRequest => 'Leave requests',
         };
     }
 
@@ -43,6 +46,7 @@ enum ApprovalDocumentType: string
             self::VendorReturn => 'purchasing.returns.manage',
             self::Adjustment => 'inventory.adjustments.approve',
             self::OverReceipt => 'purchasing.orders.approve',
+            self::LeaveRequest => 'hr.leave.approve',
         };
     }
 

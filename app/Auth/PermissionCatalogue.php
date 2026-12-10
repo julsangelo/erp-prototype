@@ -85,6 +85,8 @@ class PermissionCatalogue
         'hr.departments.view' => ['View departments', 'hr', 'See shared company departments', true, ['admin', 'hr_officer']],
         'hr.departments.manage' => ['Manage departments', 'hr', 'Maintain shared company departments', true, ['admin', 'hr_officer']],
         'hr.leave.view' => ['View leave records', 'hr', 'See company leave balances and requests', true, ['admin', 'hr_officer']],
+        'hr.leave.request' => ['Submit employee leave', 'hr', 'Submit permitted employee leave requests', true, ['admin', 'hr_officer']],
+        'hr.leave.approve' => ['Approve assigned leave', 'hr', 'Approve or reject assigned team or HR leave steps', true, ['admin', 'hr_officer', 'department_head']],
         'hr.leave.manage' => ['Manage leave records', 'hr', 'Maintain policies and audited balance adjustments', true, ['admin', 'hr_officer']],
         'hr.schedules.view' => ['View work schedules', 'hr', 'See shifts schedules and holiday calendars', true, ['admin', 'hr_officer', 'payroll_officer']],
         'hr.schedules.manage' => ['Manage work schedules', 'hr', 'Configure shifts holidays and effective assignments', true, ['admin', 'hr_officer']],

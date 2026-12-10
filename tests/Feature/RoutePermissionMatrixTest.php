@@ -27,6 +27,7 @@ use App\Models\ItemFamily;
 use App\Models\ItemUomConversion;
 use App\Models\JobPosition;
 use App\Models\JournalExportBatch;
+use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\Location;
 use App\Models\Lot;
@@ -46,6 +47,7 @@ use App\Models\WorkCenter;
 use App\Models\WorkShift;
 use App\Models\Worksite;
 use App\Support\EmployeeDocuments;
+use App\Support\LeaveRequests;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Route as LaravelRoute;
@@ -55,6 +57,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\LeaveRequestFixtures;
 use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
 
@@ -65,6 +68,10 @@ use Tests\TestCase;
 class RoutePermissionMatrixTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    private ?LeaveRequest $leaveRequest = null;
+
+    private ?int $leaveApprovalStepId = null;
 
     /** @return array<string, array{string, string|list<string>}> route name => [method, permission key, or a list meaning any-of] */
     public static function matrix(): array
@@ -156,6 +163,15 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.leave-types.store' => ['post', 'hr.leave.manage'],
             'hr.leave-types.update' => ['patch', 'hr.leave.manage'],
             'hr.leave-balances.index' => ['get', 'hr.leave.view'],
+            'hr.leave-requests.index' => ['get', ['hr.leave.view', 'hr.leave.request', 'hr.leave.approve']],
+            'hr.leave-requests.show' => ['get', ['hr.leave.view', 'hr.leave.request', 'hr.leave.approve']],
+            'hr.leave-requests.store' => ['post', 'hr.leave.request'],
+            'hr.leave-requests.update' => ['patch', 'hr.leave.request'],
+            'hr.leave-requests.submit' => ['post', 'hr.leave.request'],
+            'hr.leave-requests.cancel' => ['post', ['hr.leave.request', 'hr.leave.manage']],
+            'hr.leave-requests.approve' => ['post', 'hr.leave.approve'],
+            'hr.leave-requests.reject' => ['post', 'hr.leave.approve'],
+            'hr.leave-requests.reverse' => ['post', 'hr.leave.manage'],
             'hr.employees.leave-balances.show' => ['get', 'hr.leave.view'],
             'hr.employees.leave-balances.store' => ['post', 'hr.leave.manage'],
             'hr.employees.schedule.show' => ['get', 'hr.schedules.view'],
@@ -203,6 +219,7 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.payroll-groups.update' => ['patch', 'hr.payroll.settings.manage'],
             'hr.payroll-groups.periods.store' => ['post', 'hr.payroll.settings.manage'],
             'hr.payroll-groups.periods.update' => ['patch', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.periods.lock' => ['post', 'hr.payroll.settings.manage'],
             'activity.index' => ['get', ['inventory.audit.view', 'hr.audit.view', 'hr.payroll.audit.view']],
             'activity.export' => ['get', ['inventory.audit.view', 'hr.audit.view', 'hr.payroll.audit.view']],
             'inventory.warehouses.index' => ['get', 'inventory.settings.manage'],
@@ -422,6 +439,29 @@ class RoutePermissionMatrixTest extends TestCase
         return route($name, [$period->payroll_group_id, $period->id]);
     }
 
+    private function leaveRequestUrl(string $name, ?User $actor): string
+    {
+        $review = in_array($name, ['hr.leave-requests.approve', 'hr.leave-requests.reject'], true)
+            || ($name === 'hr.leave-requests.show' && $actor?->hasPermission('hr.leave.approve'));
+        $reverse = $name === 'hr.leave-requests.reverse';
+        $manager = $review && $actor?->hasPermission('hr.leave.approve')
+            ? $actor
+            : User::factory()->withRole('department_head')->create();
+        $requester = $review || $reverse || $actor === null ? User::factory()->admin()->create() : $actor;
+        $this->leaveRequest = LeaveRequestFixtures::draft($requester, $manager);
+
+        if ($review || $reverse) {
+            $leaves = app(LeaveRequests::class);
+            $this->leaveRequest = $leaves->submit($this->leaveRequest, $requester, 1);
+            $this->leaveApprovalStepId = $leaves->steps($this->leaveRequest)->firstOrFail()->id;
+            if ($reverse) {
+                $this->leaveRequest = $leaves->review($this->leaveRequest, $manager, 1, $this->leaveApprovalStepId);
+            }
+        }
+
+        return route($name, $this->leaveRequest);
+    }
+
     /** @return array<string, string> */
     private function payrollGroupPayload(): array
     {
@@ -498,6 +538,8 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employees.compensation.show', 'hr.employees.compensation.store' => route($name, Employee::factory()->create()),
             'hr.employees.leave-balances.show', 'hr.employees.leave-balances.store' => route($name, Employee::factory()->create()),
             'hr.leave-types.show', 'hr.leave-types.update' => route($name, LeaveType::factory()->create()),
+            'hr.leave-requests.show', 'hr.leave-requests.update', 'hr.leave-requests.submit', 'hr.leave-requests.cancel',
+            'hr.leave-requests.approve', 'hr.leave-requests.reject', 'hr.leave-requests.reverse' => $this->leaveRequestUrl($name, $actor),
             'hr.employees.schedule.update' => $this->employeeScheduleUrl($name),
             'hr.work-schedules.show', 'hr.work-schedules.update', 'hr.work-schedules.status' => route($name, WorkShift::factory()->create()),
             'hr.holiday-calendars.show', 'hr.holiday-calendars.update' => route($name, HolidayCalendarEntry::factory()->create()),
@@ -512,7 +554,7 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.positions.update', 'hr.positions.deactivate' => route($name, JobPosition::factory()->create()),
             'hr.employment-classifications.update' => route($name, EmploymentClassification::factory()->create()),
             'hr.payroll-groups.show', 'hr.payroll-groups.update', 'hr.payroll-groups.periods.store' => route($name, PayrollGroup::factory()->create()),
-            'hr.payroll-groups.periods.update' => $this->payrollPeriodUrl($name),
+            'hr.payroll-groups.periods.update', 'hr.payroll-groups.periods.lock' => $this->payrollPeriodUrl($name),
             'inventory.warehouses.update' => route($name, $this->inventoryFixtures()['location']->warehouse_id),
             'inventory.locations.update' => route($name, $this->inventoryFixtures()['location']),
             'inventory.locations.deactivate' => route($name, $this->spareLocation()),
@@ -558,6 +600,20 @@ class RoutePermissionMatrixTest extends TestCase
                 'days' => '1.5', 'effective_on' => '2025-01-01', 'reason' => 'Opening fixture',
                 'transaction' => Str::uuid()->toString(),
             ],
+            'hr.leave-requests.store' => [
+                'employee_id' => Employee::factory()->active()->create()->id,
+                'leave_type_id' => LeaveType::factory()->create()->id,
+                'starts_on' => '2027-01-11', 'ends_on' => '2027-01-11', 'half_days' => [],
+            ],
+            'hr.leave-requests.update' => [
+                'revision' => 1, 'leave_type_id' => $this->leaveRequest?->leave_type_id,
+                'starts_on' => '2027-01-11', 'ends_on' => '2027-01-12', 'half_days' => [],
+            ],
+            'hr.leave-requests.submit', 'hr.leave-requests.cancel' => ['revision' => 1],
+            'hr.leave-requests.approve', 'hr.leave-requests.reject' => [
+                'revision' => 1, 'step' => $this->leaveApprovalStepId, 'reason' => 'Matrix fixture decision',
+            ],
+            'hr.leave-requests.reverse' => ['revision' => 1, 'reason' => 'Matrix fixture reversal'],
             'hr.employees.schedule.store' => [
                 'work_shift_id' => WorkShift::factory()->create()->id,
                 'effective_from' => '2027-01-01',

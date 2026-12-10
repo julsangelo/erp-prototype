@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $revision
  * @property int $step
  * @property int|null $approver_role_id
+ * @property int|null $assigned_user_id
  * @property int|null $approver_id
  * @property ApprovalStepStatus $status
  * @property string|null $comment
@@ -26,7 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Role|null $approverRole
  * @property-read User|null $approver
  */
-#[Fillable(['document_type', 'document_id', 'revision', 'step', 'approver_role_id', 'status'])]
+#[Fillable(['document_type', 'document_id', 'revision', 'step', 'approver_role_id', 'assigned_user_id', 'status'])]
 class ApprovalStep extends Model
 {
     /** @return BelongsTo<Role, $this> */
@@ -51,6 +52,7 @@ class ApprovalStep extends Model
             'revision' => 'integer',
             'step' => 'integer',
             'approver_role_id' => 'integer',
+            'assigned_user_id' => 'integer',
             'approver_id' => 'integer',
             'status' => ApprovalStepStatus::class,
             'acted_at' => 'datetime',

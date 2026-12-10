@@ -13,6 +13,7 @@ use App\Models\Company;
 use App\Models\Department;
 use App\Models\User;
 use App\Purchasing\Decimal;
+use App\Purchasing\Enums\ApprovalDocumentType;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -21,7 +22,7 @@ use Inertia\Response;
 
 class ApprovalController extends Controller
 {
-    public function index(Request $request, ApprovalInbox $inbox, ApprovalRegistry $registry, ApprovalService $approvals): Response
+    public function index(Request $request, ApprovalInbox $inbox, ApprovalService $approvals): Response
     {
         Gate::allowIf(Gate::any(['purchasing.requests.approve', 'purchasing.orders.approve', 'purchasing.returns.manage']));
 
@@ -52,8 +53,8 @@ class ApprovalController extends Controller
 
         $tabs = [['value' => 'all', 'label' => 'All', 'count' => count($entries)]];
 
-        foreach ($registry->types() as $documentType) {
-            $tabs[] = ['value' => $documentType->value, 'label' => $documentType->pluralLabel(), 'count' => $counts[$documentType->value] ?? 0];
+        foreach ($counts as $typeKey => $count) {
+            $tabs[] = ['value' => $typeKey, 'label' => ApprovalDocumentType::from($typeKey)->pluralLabel(), 'count' => $count];
         }
 
         return Inertia::render('purchasing/approvals/index', [
@@ -101,7 +102,7 @@ class ApprovalController extends Controller
     {
         $user = $request->user();
         abort_unless($user instanceof User, 403);
-        abort_unless($step->company_id === Company::current()->id, 404);
+        abort_unless($step->company_id === Company::current()->id && $step->document_type !== ApprovalDocumentType::LeaveRequest, 404);
 
         $document = $registry->resolve($step);
         abort_if($document === null, 404);

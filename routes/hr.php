@@ -9,6 +9,7 @@ use App\Http\Controllers\HumanResources\EmploymentHistoryController;
 use App\Http\Controllers\HumanResources\HolidayCalendarController;
 use App\Http\Controllers\HumanResources\JobPositionController;
 use App\Http\Controllers\HumanResources\LeaveBalanceController;
+use App\Http\Controllers\HumanResources\LeaveRequestController;
 use App\Http\Controllers\HumanResources\LeaveTypeController;
 use App\Http\Controllers\HumanResources\OrganizationController;
 use App\Http\Controllers\HumanResources\OverviewController;
@@ -52,6 +53,23 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
 
     Route::get('leave-balances', [LeaveBalanceController::class, 'index'])
         ->middleware(['can:hr.leave.view', 'cache.headers:private;no_store'])->name('leave-balances.index');
+
+    Route::controller(LeaveRequestController::class)->prefix('leave-requests')->name('leave-requests.')
+        ->middleware('cache.headers:private;no_store')->group(function (): void {
+            Route::get('/', 'index')->name('index');
+            Route::get('{leaveRequest}', 'show')->whereNumber('leaveRequest')->name('show');
+            Route::middleware('can:hr.leave.request')->group(function (): void {
+                Route::post('/', 'store')->name('store');
+                Route::patch('{leaveRequest}', 'update')->whereNumber('leaveRequest')->name('update');
+                Route::post('{leaveRequest}/submit', 'submit')->whereNumber('leaveRequest')->name('submit');
+            });
+            Route::post('{leaveRequest}/cancel', 'cancel')->whereNumber('leaveRequest')->name('cancel');
+            Route::middleware('can:hr.leave.approve')->group(function (): void {
+                Route::post('{leaveRequest}/approve', 'approve')->whereNumber('leaveRequest')->name('approve');
+                Route::post('{leaveRequest}/reject', 'reject')->whereNumber('leaveRequest')->name('reject');
+            });
+            Route::post('{leaveRequest}/reverse', 'reverse')->middleware('can:hr.leave.manage')->whereNumber('leaveRequest')->name('reverse');
+        });
 
     Route::prefix('employees/{employeeRecord}')->name('employees.')
         ->whereNumber('employeeRecord')->middleware('cache.headers:private;no_store')
@@ -154,6 +172,7 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
             Route::patch('{payrollGroup}', 'update')->name('update');
             Route::post('{payrollGroup}/periods', 'storePeriod')->name('periods.store');
             Route::patch('{payrollGroup}/periods/{period}', 'updatePeriod')->name('periods.update');
+            Route::post('{payrollGroup}/periods/{period}/lock', 'lockPeriod')->name('periods.lock');
         });
 
     Route::controller(JobPositionController::class)->name('positions.')->group(function (): void {
