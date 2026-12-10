@@ -159,15 +159,6 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employees.leave-balances.show' => ['get', 'hr.leave.view'],
             'hr.employees.leave-balances.store' => ['post', 'hr.leave.manage'],
             'hr.employees.schedule.show' => ['get', 'hr.schedules.view'],
-            'hr.leave-types.store', 'hr.leave-types.update' => [
-                'code' => 'MATRIX-LEAVE', 'name' => 'Matrix leave', 'treatment' => 'paid',
-                'unit' => 'working_days', 'accrual_frequency' => 'none', 'is_active' => true,
-            ],
-            'hr.employees.leave-balances.store' => [
-                'leave_type' => LeaveType::factory()->create()->id, 'kind' => 'opening',
-                'days' => '1.5', 'effective_on' => '2025-01-01', 'reason' => 'Opening fixture',
-                'transaction' => Str::uuid()->toString(),
-            ],
             'hr.employees.schedule.store' => ['post', 'hr.schedules.manage'],
             'hr.employees.schedule.update' => ['patch', 'hr.schedules.manage'],
             'hr.work-schedules.index' => ['get', 'hr.schedules.view'],
@@ -558,6 +549,15 @@ class RoutePermissionMatrixTest extends TestCase
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
             'hr.employees.store', 'hr.employees.update' => ['legal_name' => 'Matrix employee'],
+            'hr.leave-types.store', 'hr.leave-types.update' => [
+                'code' => 'MATRIX-LEAVE', 'name' => 'Matrix leave', 'treatment' => 'paid',
+                'unit' => 'working_days', 'accrual_frequency' => 'none', 'is_active' => true,
+            ],
+            'hr.employees.leave-balances.store' => [
+                'leave_type' => LeaveType::factory()->create()->id, 'kind' => 'opening',
+                'days' => '1.5', 'effective_on' => '2025-01-01', 'reason' => 'Opening fixture',
+                'transaction' => Str::uuid()->toString(),
+            ],
             'hr.employees.schedule.store' => [
                 'work_shift_id' => WorkShift::factory()->create()->id,
                 'effective_from' => '2027-01-01',
