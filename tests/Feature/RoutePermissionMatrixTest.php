@@ -27,6 +27,7 @@ use App\Models\ItemFamily;
 use App\Models\ItemUomConversion;
 use App\Models\JobPosition;
 use App\Models\JournalExportBatch;
+use App\Models\LeaveType;
 use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
@@ -150,7 +151,23 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.my-team.index' => ['get', 'hr.employees.team.view'],
             'hr.employees.assignments.create' => ['get', 'hr.employees.manage'],
             'hr.employees.assignments.store' => ['post', 'hr.employees.manage'],
+            'hr.leave-types.index' => ['get', 'hr.leave.view'],
+            'hr.leave-types.show' => ['get', 'hr.leave.view'],
+            'hr.leave-types.store' => ['post', 'hr.leave.manage'],
+            'hr.leave-types.update' => ['patch', 'hr.leave.manage'],
+            'hr.leave-balances.index' => ['get', 'hr.leave.view'],
+            'hr.employees.leave-balances.show' => ['get', 'hr.leave.view'],
+            'hr.employees.leave-balances.store' => ['post', 'hr.leave.manage'],
             'hr.employees.schedule.show' => ['get', 'hr.schedules.view'],
+            'hr.leave-types.store', 'hr.leave-types.update' => [
+                'code' => 'MATRIX-LEAVE', 'name' => 'Matrix leave', 'treatment' => 'paid',
+                'unit' => 'working_days', 'accrual_frequency' => 'none', 'is_active' => true,
+            ],
+            'hr.employees.leave-balances.store' => [
+                'leave_type' => LeaveType::factory()->create()->id, 'kind' => 'opening',
+                'days' => '1.5', 'effective_on' => '2025-01-01', 'reason' => 'Opening fixture',
+                'transaction' => Str::uuid()->toString(),
+            ],
             'hr.employees.schedule.store' => ['post', 'hr.schedules.manage'],
             'hr.employees.schedule.update' => ['patch', 'hr.schedules.manage'],
             'hr.work-schedules.index' => ['get', 'hr.schedules.view'],
@@ -488,6 +505,8 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employees.assignments.create', 'hr.employees.assignments.store',
             'hr.employees.schedule.show', 'hr.employees.schedule.store',
             'hr.employees.compensation.show', 'hr.employees.compensation.store' => route($name, Employee::factory()->create()),
+            'hr.employees.leave-balances.show', 'hr.employees.leave-balances.store' => route($name, Employee::factory()->create()),
+            'hr.leave-types.show', 'hr.leave-types.update' => route($name, LeaveType::factory()->create()),
             'hr.employees.schedule.update' => $this->employeeScheduleUrl($name),
             'hr.work-schedules.show', 'hr.work-schedules.update', 'hr.work-schedules.status' => route($name, WorkShift::factory()->create()),
             'hr.holiday-calendars.show', 'hr.holiday-calendars.update' => route($name, HolidayCalendarEntry::factory()->create()),
