@@ -64,7 +64,9 @@ class EmploymentHistory
             ->where('effective_from', '<=', $end)->get()->keyBy('effective_from');
         $compensations = $employee->compensations()->where('effective_from', '>', $start)
             ->where('effective_from', '<=', $end)->get()->keyBy('effective_from');
-        $boundaries = $assignments->keys()->merge($compensations->keys())->unique()->sort()->push(null);
+        $dates = $assignments->keys()->merge($compensations->keys())->unique()->sort()
+            ->map(fn (int|string $date): string => (string) $date);
+        $boundaries = [...$dates->all(), null];
         $segments = [];
 
         foreach ($boundaries as $boundary) {
@@ -113,16 +115,17 @@ class EmploymentHistory
     {
         $options = [];
         foreach (self::REFERENCES as $field => $model) {
-            $query = $model::query()->where('company_id', $company->id);
-            if ($history !== null) {
-                $query->whereKey($history->pluck($field)->filter()->unique()->values()->all());
-            }
+            $ids = $history?->pluck($field)->filter()->unique()->values()->all();
             if ($model === Employee::class) {
-                $options[$field] = $query->orderBy('legal_name')->get(['id', 'legal_name', 'display_name'])
+                $options[$field] = Employee::query()->forCompany($company)
+                    ->when($ids !== null, fn (Builder $query) => $query->whereKey($ids))
+                    ->orderBy('legal_name')->get(['id', 'legal_name', 'display_name'])
                     ->mapWithKeys(fn (Employee $employee): array => [$employee->id => $employee->display_name ?? $employee->legal_name])->all();
             } else {
                 $label = $model === JobPosition::class ? 'title' : 'name';
-                $options[$field] = $query->orderBy($label)->pluck($label, 'id')->all();
+                $options[$field] = $model::query()->where('company_id', $company->id)
+                    ->when($ids !== null, fn (Builder $query) => $query->whereKey($ids))
+                    ->orderBy($label)->pluck($label, 'id')->all();
             }
         }
 
@@ -159,10 +162,19 @@ class EmploymentHistory
             });
     }
 
-    /** @param value-of<EmploymentAssignment::ORGANIZATION_FIELDS> $field */
+    /**
+     * @param  value-of<EmploymentAssignment::ORGANIZATION_FIELDS>  $field
+     * @return literal-string
+     */
     public function rosterField(string $field): string
     {
-        return "CASE WHEN assignment.id IS NULL THEN employees.{$field} ELSE assignment.{$field} END";
+        return match ($field) {
+            'worksite_id' => 'CASE WHEN assignment.id IS NULL THEN employees.worksite_id ELSE assignment.worksite_id END',
+            'department_id' => 'CASE WHEN assignment.id IS NULL THEN employees.department_id ELSE assignment.department_id END',
+            'job_position_id' => 'CASE WHEN assignment.id IS NULL THEN employees.job_position_id ELSE assignment.job_position_id END',
+            'employment_classification_id' => 'CASE WHEN assignment.id IS NULL THEN employees.employment_classification_id ELSE assignment.employment_classification_id END',
+            'payroll_group_id' => 'CASE WHEN assignment.id IS NULL THEN employees.payroll_group_id ELSE assignment.payroll_group_id END',
+        };
     }
 
     /**

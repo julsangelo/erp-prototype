@@ -88,7 +88,7 @@ class EmployeeController extends Controller
                 $employeeRecord->fill($assignment->only(EmploymentAssignment::ORGANIZATION_FIELDS));
             }
             $labels = $this->history->assignmentLabels($company, $history);
-            $managerName = $labels['manager_id'][$assignment?->manager_id ?? 0] ?? null;
+            $managerName = $labels['manager_id'][$assignment->manager_id ?? 0] ?? null;
         } else {
             $date = $today;
             $history = null;

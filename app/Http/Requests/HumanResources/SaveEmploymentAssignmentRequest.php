@@ -3,6 +3,7 @@
 namespace App\Http\Requests\HumanResources;
 
 use App\Models\Company;
+use App\Models\Employee;
 use App\Models\EmploymentAssignment;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Gate;
@@ -12,7 +13,8 @@ class SaveEmploymentAssignmentRequest extends FormRequest
     public function authorize(): bool
     {
         Gate::authorize('hr.employees.manage');
-        abort_if($this->route('employeeRecord')->company_id !== Company::current()->id, 404);
+        $employee = $this->route('employeeRecord');
+        abort_unless($employee instanceof Employee && $employee->company_id === Company::current()->id, 404);
 
         return true;
     }
