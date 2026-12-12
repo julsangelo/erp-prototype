@@ -6,7 +6,6 @@ use App\Models\Company;
 use App\Models\User;
 use App\Support\AttendanceImports;
 use App\Support\Timekeeping;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
@@ -35,10 +34,19 @@ class ConcurrentTimekeepingTest extends TestCase
         $connection = 'timekeeping_race';
         config(['database.connections.'.$connection => [...$configuration, 'database' => $schema]]);
         DB::setDefaultConnection($connection);
+        $environment = [
+            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => $schema, 'DB_URL' => '',
+            'DB_HOST' => (string) $configuration['host'], 'DB_PORT' => (string) $configuration['port'],
+            'DB_USERNAME' => (string) $configuration['username'], 'DB_PASSWORD' => (string) $configuration['password'],
+            'CACHE_STORE' => 'array', 'QUEUE_CONNECTION' => 'sync', 'SESSION_DRIVER' => 'array',
+        ];
+        $script = base_path('tests/Fixtures/race-timekeeping.php');
         $worker = null;
 
         try {
-            $this->assertSame(0, Artisan::call('migrate', ['--force' => true]));
+            $setup = new Process([PHP_BINARY, $script, 'setup'], base_path(), $environment, timeout: 60);
+            $this->assertSame(0, $setup->run(), $setup->getOutput().$setup->getErrorOutput());
+            $this->assertSame($schema, DB::connection()->getDatabaseName());
             $actor = User::factory()->admin()->create();
             $manager = User::factory()->withRole('department_head')->create();
             [$group, $period, $employee] = TimekeepingFixtures::cutoff($manager);
@@ -50,14 +58,9 @@ class ConcurrentTimekeepingTest extends TestCase
             $batch = TimekeepingFixtures::batch($employee, $actor, '08:00', '2027-01-11 17:00');
             $arguments = $lockFirst ? ['import', $actor->id, $batch, 0, $revision] : ['lock', $actor->id, $group->id, $period->id, $revision];
             $worker = new Process(
-                [PHP_BINARY, base_path('tests/Fixtures/race-timekeeping.php'), ...array_map(strval(...), $arguments)],
+                [PHP_BINARY, $script, ...array_map(strval(...), $arguments)],
                 base_path(),
-                [
-                    'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => $schema, 'DB_URL' => '',
-                    'DB_HOST' => (string) $configuration['host'], 'DB_PORT' => (string) $configuration['port'],
-                    'DB_USERNAME' => (string) $configuration['username'], 'DB_PASSWORD' => (string) $configuration['password'],
-                    'CACHE_STORE' => 'array', 'QUEUE_CONNECTION' => 'sync', 'SESSION_DRIVER' => 'array',
-                ],
+                $environment,
                 timeout: 30,
             );
 

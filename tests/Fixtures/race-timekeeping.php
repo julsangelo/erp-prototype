@@ -7,12 +7,23 @@ use App\Support\AttendanceImports;
 use App\Support\Timekeeping;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\Console\Output\ConsoleOutput;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+
+if (($argv[1] ?? null) === 'setup') {
+    $schema = DB::connection()->getDatabaseName();
+    if (! app()->environment('testing') || preg_match('/_race_[0-9a-f]{6}$/D', $schema) !== 1) {
+        throw new RuntimeException('Timekeeping race setup requires a disposable test schema.');
+    }
+
+    exit(Artisan::call('migrate', ['--force' => true], new ConsoleOutput));
+}
 
 [, $action, $actor, $first, $second, $revision] = $argv;
 
