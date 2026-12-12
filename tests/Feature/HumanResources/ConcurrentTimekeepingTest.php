@@ -37,7 +37,7 @@ class ConcurrentTimekeepingTest extends TestCase
         try {
             $fixture = $this->process($environment, 'setup');
             $fixture->mustRun();
-            $inputs = $this->result($fixture);
+            $inputs = $this->readResult($fixture);
             $lock = ['lock', (string) $inputs['actor'], (string) $inputs['group'], (string) $inputs['period'], $inputs['revision']];
             $import = ['import', (string) $inputs['actor'], (string) $inputs['batch'], '0', ''];
             $first = $this->process($environment, ...[...($lockFirst ? $lock : $import), 'hold']);
@@ -54,12 +54,12 @@ class ConcurrentTimekeepingTest extends TestCase
             $release->close();
             $this->assertSame(0, $first->wait(), $first->getErrorOutput());
             $this->assertSame(0, $second->wait(), $second->getErrorOutput());
-            $this->assertSame('success', $this->result($first)['result']);
-            $this->assertArrayHasKey($lockFirst ? 'batch' : 'revision', $this->result($second)['errors']);
+            $this->assertSame('success', $this->readResult($first)['result']);
+            $this->assertArrayHasKey($lockFirst ? 'batch' : 'revision', $this->readResult($second)['errors']);
 
             $state = $this->process($environment, 'inspect', (string) $inputs['period'], (string) $inputs['batch']);
             $state->mustRun();
-            $this->assertSame(['locked' => $lockFirst, 'imported' => ! $lockFirst], $this->result($state));
+            $this->assertSame(['locked' => $lockFirst, 'imported' => ! $lockFirst], $this->readResult($state));
         } finally {
             $first?->stop();
             $second?->stop();
@@ -74,7 +74,7 @@ class ConcurrentTimekeepingTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function result(Process $process): array
+    private function readResult(Process $process): array
     {
         $lines = explode("\n", trim($process->getOutput()));
 
