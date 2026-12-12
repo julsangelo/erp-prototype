@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Support\AttendanceImports;
 use App\Support\Timekeeping;
 use Illuminate\Contracts\Console\Kernel;
-use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -54,9 +53,9 @@ if ($action === 'inspect') {
 
 [, , $actor, $first, $second, $revision] = $argv;
 $hold = ($argv[6] ?? null) === 'hold';
-DB::listen(function (QueryExecuted $query) use ($action): void {
+DB::connection()->beforeExecuting(function (string $sql) use ($action): void {
     $table = $action === 'import' ? 'attendance_imports' : 'companies';
-    if (str_contains($query->sql, $table) && str_contains(strtolower($query->sql), 'for update')) {
+    if (str_contains($sql, $table) && str_contains(strtolower($sql), 'for update')) {
         echo "waiting\n";
         flush();
     }
