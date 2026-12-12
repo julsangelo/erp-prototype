@@ -10,8 +10,10 @@ use App\Models\PayrollGroup;
 use App\Models\PayrollPeriod;
 use App\Support\ActivityLogger;
 use App\Support\PayrollPolicy;
+use App\Support\Timekeeping;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -117,22 +119,15 @@ class PayrollGroupController extends Controller
         return $this->savePeriod($request, $payrollGroup, $period);
     }
 
-    public function lockPeriod(PayrollGroup $payrollGroup, PayrollPeriod $period): RedirectResponse
+    public function lockPeriod(Request $request, PayrollGroup $payrollGroup, PayrollPeriod $period, Timekeeping $timekeeping): RedirectResponse
     {
-        $company = Company::current();
-        DB::transaction(function () use ($company, $payrollGroup, $period): void {
-            $group = PayrollGroup::query()->where('company_id', $company->id)->lockForUpdate()->findOrFail($payrollGroup->id);
-            $record = $group->periods()->findOrFail($period->id);
-            if ($record->locked_at === null) {
-                $record->locked_at = now();
-                $record->save();
-                ActivityLogger::record('hr.payroll.period.locked', $group, 'Regular payroll period locked.', ['period_id' => $record->id]);
-            }
-        }, attempts: 3);
+        abort_unless($payrollGroup->company_id === Company::current()->id && $period->payroll_group_id === $payrollGroup->id, 404);
+        $request->validate(['revision' => ['required', 'string', 'size:64']]);
+        $timekeeping->lock($payrollGroup, $period, (string) $request->string('revision'), (int) $request->user()?->getAuthIdentifier());
 
         Inertia::flash('message', 'Payroll cutoff locked.');
 
-        return to_route('hr.payroll-groups.show', $payrollGroup);
+        return to_route('hr.payroll-groups.periods.cutoff', [$payrollGroup, $period]);
     }
 
     private function savePeriod(SavePayrollPeriodRequest $request, PayrollGroup $group, ?PayrollPeriod $period): RedirectResponse

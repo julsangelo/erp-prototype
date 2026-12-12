@@ -4,9 +4,12 @@ namespace App\Http\Controllers\HumanResources;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\Employee;
 use App\Support\AttendanceCsv;
 use App\Support\AttendanceImports;
 use App\Support\ShiftPattern;
+use App\Support\Timekeeping;
+use App\Support\TimekeepingSources;
 use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -121,11 +124,11 @@ class AttendanceController extends Controller
             ],
             'batch' => $batch,
             'corrections' => DB::table('attendance_corrections')->where('attendance_punch_id', $attendancePunch)
-                ->orderByDesc('id')->get(['id', 'actor_id', 'clock_in_at', 'clock_out_at', 'reason', 'created_at']),
+                ->orderByDesc('id')->get(['id', 'actor_id', 'clock_in_at', 'clock_out_at', 'reason', 'created_at', 'decision', 'decision_reason', 'adjustment_period_id']),
         ]);
     }
 
-    public function correct(Request $request, int $attendancePunch, AttendanceCsv $csv): RedirectResponse
+    public function correct(Request $request, int $attendancePunch, AttendanceCsv $csv, Timekeeping $timekeeping, TimekeepingSources $sources): RedirectResponse
     {
         $company = Company::current();
         $punch = $this->imports->punches($company)->where('id', $attendancePunch)->first();
@@ -145,16 +148,32 @@ class AttendanceController extends Controller
             throw ValidationException::withMessages(['punches' => $exception->getMessage()]);
         }
 
-        DB::table('attendance_corrections')->insert([
-            'attendance_punch_id' => $attendancePunch,
-            'actor_id' => $request->user()?->getAuthIdentifier(),
-            'clock_in_at' => $times['clock_in_at'],
-            'clock_out_at' => $times['clock_out_at'],
-            'reason' => (string) $request->string('reason'),
-            'created_at' => now(),
-        ]);
+        $adjustmentPeriod = DB::transaction(function () use ($company, $punch, $attendancePunch, $request, $times, $timekeeping, $sources): ?int {
+            $employee = Employee::query()->forCompany($company)->whereKey((int) $punch->employee_id)->lockForUpdate()->firstOrFail();
+            $previous = DB::table('attendance_corrections')->where('attendance_punch_id', $attendancePunch)
+                ->whereNull('adjustment_period_id')->where('decision', 'approved')->orderByDesc('id')->first();
+            $oldDate = $sources->workDate($employee, $punch->work_date, $previous->clock_in_at ?? $punch->clock_in_at, $previous->clock_out_at ?? $punch->clock_out_at);
+            $newDate = $sources->workDate($employee, $punch->work_date, $times['clock_in_at'], $times['clock_out_at']);
+            $originalCutoff = DB::table('timekeeping_locked_punches')->where('attendance_punch_id', $attendancePunch)->value('payroll_period_id');
+            $adjustmentPeriod = $originalCutoff === null
+                ? ($timekeeping->lockedPeriod($employee, $oldDate) ?? $timekeeping->lockedPeriod($employee, $newDate))
+                : (int) $originalCutoff;
+            DB::table('attendance_corrections')->insert([
+                'attendance_punch_id' => $attendancePunch,
+                'actor_id' => $request->user()?->getAuthIdentifier(),
+                'clock_in_at' => $times['clock_in_at'],
+                'clock_out_at' => $times['clock_out_at'],
+                'reason' => (string) $request->string('reason'),
+                'created_at' => now(),
+                'adjustment_period_id' => $adjustmentPeriod,
+            ]);
 
-        Inertia::flash('message', 'Attendance correction recorded.');
+            return $adjustmentPeriod;
+        }, attempts: 3);
+
+        Inertia::flash('message', $adjustmentPeriod === null
+            ? 'Attendance correction submitted for review.'
+            : 'Attendance correction recorded as a supplemental adjustment.');
 
         return back();
     }

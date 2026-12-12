@@ -124,6 +124,7 @@ class PermissionsTest extends TestCase
             'hr.schedules.manage',
             'hr.schedules.view',
             'hr.settings.manage',
+            'hr.timekeeping.approve',
             'hr.timekeeping.import',
             'hr.timekeeping.manage',
             'hr.timekeeping.view',
@@ -141,8 +142,10 @@ class PermissionsTest extends TestCase
             'hr.schedules.view',
             'hr.timekeeping.view',
         ], User::factory()->withRole('payroll_officer')->create()->permissionKeys());
-        $this->assertTrue(User::factory()->withRole('department_head')->create()->can('hr.employees.team.view'));
-        $this->assertTrue(User::factory()->withRole('department_head')->create()->can('hr.leave.approve'));
+        $departmentHead = User::factory()->withRole('department_head')->create();
+        $this->assertTrue($departmentHead->can('hr.employees.team.view'));
+        $this->assertTrue($departmentHead->can('hr.leave.approve'));
+        $this->assertTrue($departmentHead->can('hr.timekeeping.approve'));
         $this->assertSame([], User::factory()->withRole('employee')->create()->permissionKeys());
         $this->assertTrue(User::factory()->withRole('finance')->create()->can('hr.payroll.audit.view'));
 
