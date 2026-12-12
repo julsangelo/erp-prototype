@@ -86,6 +86,7 @@ class PermissionCatalogue
         'hr.departments.manage' => ['Manage departments', 'hr', 'Maintain shared company departments', true, ['admin', 'hr_officer']],
         'hr.timekeeping.view' => ['View timekeeping', 'hr', 'See attendance records and exceptions', true, ['admin', 'hr_officer', 'payroll_officer']],
         'hr.timekeeping.import' => ['Import attendance', 'hr', 'Validate and import employee attendance files', true, ['admin', 'hr_officer']],
+        'hr.timekeeping.approve' => ['Approve assigned timekeeping', 'hr', 'Approve assigned time summaries and overtime', true, ['admin', 'hr_officer', 'department_head']],
         'hr.timekeeping.manage' => ['Manage timekeeping', 'hr', 'Record audited time corrections and resolve exceptions', true, ['admin', 'hr_officer']],
         'hr.leave.view' => ['View leave records', 'hr', 'See company leave balances and requests', true, ['admin', 'hr_officer']],
         'hr.leave.request' => ['Submit employee leave', 'hr', 'Submit permitted employee leave requests', true, ['admin', 'hr_officer']],

@@ -267,12 +267,11 @@ class LeaveRequestTest extends TestCase
         $this->submit($submitted);
         $step = $this->step($submitted);
 
-        $period = PayrollPeriod::factory()->create([
+        PayrollPeriod::factory()->create([
             'payroll_group_id' => $approved->employee->payroll_group_id,
             'cutoff_start' => '2027-01-01', 'cutoff_end' => '2027-01-15', 'pay_date' => '2027-01-20',
+            'locked_at' => now(),
         ]);
-        $this->actingAs(User::factory()->withRole('payroll_officer')->create())
-            ->post(route('hr.payroll-groups.periods.lock', [$period->payroll_group_id, $period]))->assertSessionHasNoErrors();
 
         $this->actingAs($this->manager)->post(route('hr.leave-requests.approve', $submitted), ['revision' => 1, 'step' => $step->id])
             ->assertSessionHasErrors('payroll');

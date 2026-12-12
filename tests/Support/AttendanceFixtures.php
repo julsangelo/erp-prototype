@@ -32,7 +32,20 @@ final class AttendanceFixtures
     {
         $company ??= Company::current();
         $batch = self::batch($actor, $company);
-        app(AttendanceImports::class)->confirm($company, $actor->id, $batch, false);
+        $imports = app(AttendanceImports::class);
+        if ($company->id !== Company::current()->id) {
+            $preview = $imports->batches($company)->where('id', $batch)->firstOrFail();
+            $row = $imports->reviewedRows($preview)[0];
+
+            return (int) DB::table('attendance_punches')->insertGetId([
+                ...($row['punch'] ?? throw new \LogicException('Expected a canonical punch.')),
+                'company_id' => $company->id,
+                'attendance_import_id' => $batch,
+                'source_line' => $row['line'],
+                'source_values' => json_encode($row['source'], JSON_THROW_ON_ERROR),
+            ]);
+        }
+        $imports->confirm($company, $actor->id, $batch, false);
 
         return (int) DB::table('attendance_punches')->where('attendance_import_id', $batch)->value('id');
     }

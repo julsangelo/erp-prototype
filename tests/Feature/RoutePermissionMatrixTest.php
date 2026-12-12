@@ -48,6 +48,7 @@ use App\Models\WorkShift;
 use App\Models\Worksite;
 use App\Support\EmployeeDocuments;
 use App\Support\LeaveRequests;
+use App\Support\Timekeeping;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Route as LaravelRoute;
@@ -60,6 +61,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\AttendanceFixtures;
 use Tests\Support\LeaveRequestFixtures;
 use Tests\Support\PurchasingRouteFixtures;
+use Tests\Support\TimekeepingFixtures;
 use Tests\TestCase;
 
 /**
@@ -69,6 +71,8 @@ use Tests\TestCase;
 class RoutePermissionMatrixTest extends TestCase
 {
     use LazilyRefreshDatabase;
+
+    private ?string $cutoffRevision = null;
 
     private ?LeaveRequest $leaveRequest = null;
 
@@ -159,6 +163,8 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.my-team.index' => ['get', 'hr.employees.team.view'],
             'hr.employees.assignments.create' => ['get', 'hr.employees.manage'],
             'hr.employees.assignments.store' => ['post', 'hr.employees.manage'],
+            'hr.timekeeping.index' => ['get', ['hr.timekeeping.view', 'hr.employees.team.view']],
+            'hr.timekeeping.decide' => ['post', 'hr.timekeeping.approve'],
             'hr.attendance.index' => ['get', 'hr.timekeeping.view'],
             'hr.attendance.show' => ['get', 'hr.timekeeping.view'],
             'hr.attendance.create' => ['get', 'hr.timekeeping.import'],
@@ -227,6 +233,8 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.payroll-groups.update' => ['patch', 'hr.payroll.settings.manage'],
             'hr.payroll-groups.periods.store' => ['post', 'hr.payroll.settings.manage'],
             'hr.payroll-groups.periods.update' => ['patch', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.periods.cutoff' => ['get', 'hr.payroll.settings.manage'],
+            'hr.payroll-groups.periods.prepare' => ['post', 'hr.payroll.settings.manage'],
             'hr.payroll-groups.periods.lock' => ['post', 'hr.payroll.settings.manage'],
             'activity.index' => ['get', ['inventory.audit.view', 'hr.audit.view', 'hr.payroll.audit.view']],
             'activity.export' => ['get', ['inventory.audit.view', 'hr.audit.view', 'hr.payroll.audit.view']],
@@ -297,6 +305,7 @@ class RoutePermissionMatrixTest extends TestCase
      * @var array<string, list<string>>
      */
     private const array EXTRA_KEYS = [
+        'hr.timekeeping.decide' => ['hr.employees.team.view'],
         'inventory.opening-balances.post' => ['inventory.documents.create'],
         'purchasing.returns.ship' => ['inventory.documents.post'],
         'purchasing.orders.dropship.store' => ['inventory.documents.post'],
@@ -444,6 +453,11 @@ class RoutePermissionMatrixTest extends TestCase
     {
         $period = PayrollPeriod::factory()->create();
 
+        if ($name === 'hr.payroll-groups.periods.lock') {
+            $group = PayrollGroup::query()->findOrFail($period->payroll_group_id);
+            $this->cutoffRevision = app(Timekeeping::class)->checklist($group, $period)['revision'];
+        }
+
         return route($name, [$period->payroll_group_id, $period->id]);
     }
 
@@ -545,6 +559,7 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employees.schedule.show', 'hr.employees.schedule.store',
             'hr.employees.compensation.show', 'hr.employees.compensation.store' => route($name, Employee::factory()->create()),
             'hr.employees.leave-balances.show', 'hr.employees.leave-balances.store' => route($name, Employee::factory()->create()),
+            'hr.timekeeping.decide' => route($name, TimekeepingFixtures::day($actor ?? User::factory()->withRole('department_head')->create())),
             'hr.attendance.batch', 'hr.attendance.confirm' => route($name, AttendanceFixtures::batch($actor ?? User::factory()->create())),
             'hr.attendance.show', 'hr.attendance.correct' => route($name, AttendanceFixtures::punch($actor ?? User::factory()->create())),
             'hr.leave-types.show', 'hr.leave-types.update' => route($name, LeaveType::factory()->create()),
@@ -564,7 +579,7 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.positions.update', 'hr.positions.deactivate' => route($name, JobPosition::factory()->create()),
             'hr.employment-classifications.update' => route($name, EmploymentClassification::factory()->create()),
             'hr.payroll-groups.show', 'hr.payroll-groups.update', 'hr.payroll-groups.periods.store' => route($name, PayrollGroup::factory()->create()),
-            'hr.payroll-groups.periods.update', 'hr.payroll-groups.periods.lock' => $this->payrollPeriodUrl($name),
+            'hr.payroll-groups.periods.update', 'hr.payroll-groups.periods.lock', 'hr.payroll-groups.periods.cutoff', 'hr.payroll-groups.periods.prepare' => $this->payrollPeriodUrl($name),
             'inventory.warehouses.update' => route($name, $this->inventoryFixtures()['location']->warehouse_id),
             'inventory.locations.update' => route($name, $this->inventoryFixtures()['location']),
             'inventory.locations.deactivate' => route($name, $this->spareLocation()),
@@ -601,6 +616,8 @@ class RoutePermissionMatrixTest extends TestCase
             'users.update' => ['name' => 'Renamed', 'email' => 'renamed@example.com', 'role_id' => Role::forKey('viewer')->id, 'status' => 'active'],
             'roles.update' => ['name' => 'Viewer', 'permissions' => ['inventory.items.view']],
             'hr.employees.store', 'hr.employees.update' => ['legal_name' => 'Matrix employee'],
+            'hr.timekeeping.decide' => ['revision' => 1, 'decision' => 'approve_time'],
+            'hr.payroll-groups.periods.lock' => ['revision' => $this->cutoffRevision],
             'hr.attendance.preview' => [
                 'file' => AttendanceFixtures::csv([Employee::factory()->create()->employee_number.',2027-01-11,2027-01-11 09:00,']),
                 'timezone' => 'Asia/Manila',

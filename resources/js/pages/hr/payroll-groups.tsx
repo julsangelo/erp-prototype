@@ -1,16 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { PageNav } from '@/components/inventory/shared';
-import {
-    AlertDialog,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -32,7 +22,7 @@ import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
 import { index, show, store, update } from '@/routes/hr/payroll-groups';
 import {
-    lock as lockPeriod,
+    cutoff as cutoffReview,
     store as storePeriod,
     update as updatePeriod,
 } from '@/routes/hr/payroll-groups/periods';
@@ -486,6 +476,20 @@ function PayrollPeriods({
                                 ))}
                                 <TableCell>
                                     <div className="flex items-center justify-end gap-2">
+                                        <Button
+                                            asChild
+                                            variant="outline"
+                                            size="sm"
+                                        >
+                                            <Link
+                                                href={cutoffReview({
+                                                    payrollGroup: groupId,
+                                                    period: row.id,
+                                                })}
+                                            >
+                                                Review cutoff
+                                            </Link>
+                                        </Button>
                                         {row.locked_at ? (
                                             <Badge variant="outline">
                                                 Locked
@@ -505,13 +509,6 @@ function PayrollPeriods({
                                                 >
                                                     Edit
                                                 </Button>
-                                                <LockPeriod
-                                                    groupId={groupId}
-                                                    period={row}
-                                                    onLocked={() =>
-                                                        setSelection(null)
-                                                    }
-                                                />
                                             </>
                                         )}
                                     </div>
@@ -590,56 +587,5 @@ function PayrollPeriods({
                 )}
             </CardContent>
         </Card>
-    );
-}
-
-function LockPeriod({
-    groupId,
-    period,
-    onLocked,
-}: {
-    groupId: number;
-    period: Period;
-    onLocked: () => void;
-}) {
-    const [open, setOpen] = useState(false);
-
-    return (
-        <AlertDialog open={open} onOpenChange={setOpen}>
-            <AlertDialogTrigger asChild>
-                <Button type="button" variant="outline" size="sm">
-                    Lock cutoff
-                </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>Lock payroll cutoff?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                        This locks {period.cutoff_start} through{' '}
-                        {period.cutoff_end}. Corrections for these dates must be
-                        recorded as later adjustments.
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-                <Form
-                    action={lockPeriod({
-                        payrollGroup: groupId,
-                        period: period.id,
-                    })}
-                    onSuccess={() => {
-                        setOpen(false);
-                        onLocked();
-                    }}
-                >
-                    {({ processing }) => (
-                        <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
-                            <Button type="submit" disabled={processing}>
-                                Lock cutoff
-                            </Button>
-                        </AlertDialogFooter>
-                    )}
-                </Form>
-            </AlertDialogContent>
-        </AlertDialog>
     );
 }
