@@ -95,6 +95,9 @@ class PermissionCatalogue
         'hr.schedules.view' => ['View work schedules', 'hr', 'See shifts schedules and holiday calendars', true, ['admin', 'hr_officer', 'payroll_officer']],
         'hr.schedules.manage' => ['Manage work schedules', 'hr', 'Configure shifts holidays and effective assignments', true, ['admin', 'hr_officer']],
         'hr.payroll.settings.manage' => ['Manage payroll settings', 'hr', 'Configure payroll groups calendars and policies', true, ['admin', 'payroll_officer']],
+        'hr.payroll.runs.view' => ['View payroll runs', 'hr', 'See authorized payroll runs and calculation summaries', true, ['admin', 'payroll_officer', 'finance']],
+        'hr.payroll.runs.manage' => ['Manage payroll runs', 'hr', 'Create draft runs and prepare calculation inputs', true, ['admin', 'payroll_officer']],
+        'hr.payroll.components.manage' => ['Manage payroll components', 'hr', 'Configure earnings deductions and treatment policies', true, ['admin', 'payroll_officer']],
         'hr.payroll.audit.view' => ['View payroll activity', 'hr', 'Read masked payroll activity events', true, ['admin', 'payroll_officer', 'finance']],
     ];
 

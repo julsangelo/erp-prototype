@@ -14,7 +14,9 @@ use App\Http\Controllers\HumanResources\LeaveRequestController;
 use App\Http\Controllers\HumanResources\LeaveTypeController;
 use App\Http\Controllers\HumanResources\OrganizationController;
 use App\Http\Controllers\HumanResources\OverviewController;
+use App\Http\Controllers\HumanResources\PayrollComponentController;
 use App\Http\Controllers\HumanResources\PayrollGroupController;
+use App\Http\Controllers\HumanResources\PayrollRunController;
 use App\Http\Controllers\HumanResources\ReportingLineController;
 use App\Http\Controllers\HumanResources\TimekeepingController;
 use App\Http\Controllers\HumanResources\WorkScheduleController;
@@ -184,6 +186,23 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
             Route::get('/', 'index')->name('index');
             Route::post('/', 'store')->name('store');
             Route::patch('{classification}', 'update')->name('update');
+        });
+
+    Route::controller(PayrollComponentController::class)->prefix('payroll-components')->name('payroll-components.')
+        ->middleware(['can:hr.payroll.components.manage', 'cache.headers:private;no_store'])->group(function (): void {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::get('{payrollComponent}', 'show')->name('show');
+            Route::patch('{payrollComponent}', 'update')->name('update');
+        });
+
+    Route::controller(PayrollRunController::class)->prefix('payroll-runs')->name('payroll-runs.')
+        ->middleware('cache.headers:private;no_store')->group(function (): void {
+            Route::get('/', 'index')->middleware('can:hr.payroll.runs.view')->name('index');
+            Route::get('create', 'create')->middleware('can:hr.payroll.runs.manage')->name('create');
+            Route::post('/', 'store')->middleware('can:hr.payroll.runs.manage')->name('store');
+            Route::get('{payrollRun}', 'show')->whereNumber('payrollRun')->middleware('can:hr.payroll.runs.view')->name('show');
+            Route::patch('{payrollRun}/inputs', 'refreshInputs')->whereNumber('payrollRun')->middleware('can:hr.payroll.runs.manage')->name('refresh-inputs');
         });
 
     Route::controller(PayrollGroupController::class)

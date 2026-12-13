@@ -45,6 +45,7 @@ export function ConfigurationSelect({
     error,
     allowUnset = false,
     unsetLabel = 'Unspecified',
+    onValueChange,
 }: {
     name: string;
     label: string;
@@ -53,6 +54,7 @@ export function ConfigurationSelect({
     error?: string;
     allowUnset?: boolean;
     unsetLabel?: string;
+    onValueChange?: (value: string) => void;
 }) {
     const id = useId();
 
@@ -63,6 +65,7 @@ export function ConfigurationSelect({
                 name={name}
                 defaultValue={value ?? (allowUnset ? 'unset' : undefined)}
                 required={!allowUnset}
+                onValueChange={onValueChange}
             >
                 <SelectTrigger
                     id={id}

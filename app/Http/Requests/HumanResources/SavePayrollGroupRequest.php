@@ -34,7 +34,13 @@ class SavePayrollGroupRequest extends FormRequest
     /** @return array<string, list<mixed>> */
     public function rules(): array
     {
+        $runInputs = [];
+        foreach (PayrollPolicy::RUN_INPUTS as $field => $options) {
+            $runInputs[$field] = ['nullable', Rule::in(array_keys($options))];
+        }
+
         return [
+            ...$runInputs,
             'code' => $this->route('payrollGroup') instanceof PayrollGroup ? ['missing'] : [
                 'required', 'string', 'max:20', 'regex:/^[A-Z0-9][A-Z0-9-]*$/',
                 Rule::unique('payroll_groups', 'code')->where('company_id', Company::current()->id),

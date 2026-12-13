@@ -45,13 +45,15 @@ class PayrollGroupController extends Controller
                 'name' => $record->name,
                 'pay_basis' => $record->pay_basis,
                 'frequency' => $record->frequency,
-                'policy_complete' => PayrollPolicy::isComplete($record),
+                'run_policy_complete' => PayrollPolicy::missingRunInputs($record) === [],
             ]),
             'group' => $group?->only([
                 'id', 'code', 'name', 'currency', 'timezone', 'pay_basis', 'frequency', 'proration_method',
                 'scheduled_days', 'scheduled_hours', 'holiday_treatment', 'rounding_mode', 'rounding_scale',
+                ...array_keys(PayrollPolicy::RUN_INPUTS),
             ]),
             'policyComplete' => $group !== null && PayrollPolicy::isComplete($group),
+            'runPolicyComplete' => $group !== null && PayrollPolicy::missingRunInputs($group) === [],
             'periods' => $group?->periods()->orderByDesc('cutoff_start')
                 ->paginate(15, ['id', 'cutoff_start', 'cutoff_end', 'pay_date', 'locked_at'], 'period_page')->withQueryString(),
             'options' => [
@@ -60,6 +62,7 @@ class PayrollGroupController extends Controller
                 'proration_method' => PayrollPolicy::PRORATION_METHODS,
                 'holiday_treatment' => PayrollPolicy::HOLIDAY_TREATMENTS,
                 'rounding_mode' => PayrollPolicy::ROUNDING_MODES,
+                ...PayrollPolicy::RUN_INPUTS,
                 'max_rounding_scale' => PayrollPolicy::MAX_ROUNDING_SCALE,
             ],
         ]);

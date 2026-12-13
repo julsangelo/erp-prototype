@@ -22,11 +22,16 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $scheduled_hours
  * @property string|null $holiday_treatment
  * @property string|null $rounding_mode
+ * @property string|null $overtime_policy
+ * @property string|null $lateness_policy
+ * @property string|null $holiday_rest_day_policy
+ * @property string|null $negative_net_policy
  * @property int|null $rounding_scale
  */
 #[Fillable([
     'code', 'name', 'currency', 'timezone', 'pay_basis', 'frequency',
     'proration_method', 'scheduled_days', 'scheduled_hours', 'holiday_treatment', 'rounding_mode', 'rounding_scale',
+    'overtime_policy', 'lateness_policy', 'holiday_rest_day_policy', 'negative_net_policy',
 ])]
 class PayrollGroup extends Model
 {
