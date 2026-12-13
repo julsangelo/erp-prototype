@@ -12,7 +12,13 @@ export type PayrollRun = {
 };
 
 export type ReadinessIssue = {
-    target: 'calendar' | 'cutoff' | 'components' | 'compensation' | 'identity';
+    target:
+        | 'calendar'
+        | 'cutoff'
+        | 'components'
+        | 'compensation'
+        | 'identity'
+        | 'statutory_rules';
     message: string;
     employee_id?: number;
 };

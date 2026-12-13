@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Gate;
  */
 final readonly class PayrollRunReadiness
 {
-    public function __construct(private Timekeeping $timekeeping) {}
+    public function __construct(private Timekeeping $timekeeping, private PayrollStatutoryRules $statutoryRules) {}
 
     public function cutoffRevision(PayrollPeriod $period): ?string
     {
@@ -107,6 +107,9 @@ final readonly class PayrollRunReadiness
         }
 
         array_push($issues, ...$this->componentIssues($company, $period, $run->pay_date->toDateString()));
+        foreach ($this->statutoryRules->readinessIssues($company, $run) as $message) {
+            $issues[] = ['target' => 'statutory_rules', 'message' => $message];
+        }
 
         return ['ready' => $issues === [], 'employee_count' => $employees->count(), 'issues' => $issues, 'cutoff_revision' => $snapshot['revision'] ?? null];
     }
@@ -174,13 +177,13 @@ final readonly class PayrollRunReadiness
 
         foreach (PayrollComponent::CONTRIBUTION_SCHEMES as $scheme => $label) {
             foreach (PayrollComponent::CONTRIBUTION_CATEGORIES as $category) {
-                $rules = $components->where('category', $category)->where('contribution_scheme', $scheme)
-                    ->filter(fn (PayrollComponent $component): bool => $component->appliesOn($payDate) && $component->value_units !== null);
-                if ($rules->count() !== 1) {
+                $definitions = $components->where('category', $category)->where('contribution_scheme', $scheme)
+                    ->filter(fn (PayrollComponent $component): bool => $component->appliesOn($payDate));
+                if ($definitions->count() !== 1) {
                     $side = $category === 'employee_contribution' ? 'employee deduction' : 'employer liability';
-                    $issues[] = ['target' => 'components', 'message' => $rules->isEmpty()
-                        ? "{$label} is missing an effective {$side} contribution rule on {$payDate}."
-                        : "{$label} has multiple effective {$side} contribution rules on {$payDate}."];
+                    $issues[] = ['target' => 'components', 'message' => $definitions->isEmpty()
+                        ? "{$label} is missing an effective {$side} contribution component on {$payDate}."
+                        : "{$label} has multiple effective {$side} contribution components on {$payDate}."];
                 }
             }
         }

@@ -35,6 +35,17 @@ class PayrollComponentTest extends TestCase
         );
     }
 
+    public function test_statutory_contribution_component_can_use_the_rule_version_for_its_value(): void
+    {
+        $this->actingAs(User::factory()->withRole('payroll_officer')->create());
+
+        $this->post(route('hr.payroll-components.store'), [
+            ...$this->payload(), 'code' => 'SSS-EMPLOYEE', 'category' => 'employee_contribution', 'contribution_scheme' => 'sss',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertNull(PayrollComponent::query()->sole()->value_units);
+    }
+
     public function test_effective_component_intervals_are_inclusive_and_codes_keep_their_category(): void
     {
         $this->actingAs(User::factory()->withRole('payroll_officer')->create());

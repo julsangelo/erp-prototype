@@ -16,6 +16,7 @@ import { show as identity } from '@/routes/hr/employees/payroll-details';
 import { index as components } from '@/routes/hr/payroll-components';
 import { show as group } from '@/routes/hr/payroll-groups';
 import { cutoff } from '@/routes/hr/payroll-groups/periods';
+import { index as statutoryRules } from '@/routes/hr/payroll-rules';
 import { index, refreshInputs, show } from '@/routes/hr/payroll-runs';
 import type { PayrollRun, ReadinessIssue } from './types';
 
@@ -54,6 +55,10 @@ export default function ShowPayrollRun({
             case 'components':
                 return can('hr.payroll.components.manage')
                     ? components.url()
+                    : undefined;
+            case 'statutory_rules':
+                return can('hr.payroll.rules.view')
+                    ? statutoryRules.url()
                     : undefined;
             case 'compensation':
                 return issue.employee_id === undefined

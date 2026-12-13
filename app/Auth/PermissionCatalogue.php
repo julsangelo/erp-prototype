@@ -98,6 +98,8 @@ class PermissionCatalogue
         'hr.payroll.runs.view' => ['View payroll runs', 'hr', 'See authorized payroll runs and calculation summaries', true, ['admin', 'payroll_officer', 'finance']],
         'hr.payroll.runs.manage' => ['Manage payroll runs', 'hr', 'Create draft runs and prepare calculation inputs', true, ['admin', 'payroll_officer']],
         'hr.payroll.components.manage' => ['Manage payroll components', 'hr', 'Configure earnings deductions and treatment policies', true, ['admin', 'payroll_officer']],
+        'hr.payroll.rules.view' => ['View payroll rule versions', 'hr', 'Read contribution and withholding rule versions', true, ['admin', 'payroll_officer', 'finance']],
+        'hr.payroll.rules.manage' => ['Manage payroll rule versions', 'hr', 'Maintain verified effective-dated statutory rule data', true, ['admin', 'payroll_officer']],
         'hr.payroll.audit.view' => ['View payroll activity', 'hr', 'Read masked payroll activity events', true, ['admin', 'payroll_officer', 'finance']],
     ];
 
