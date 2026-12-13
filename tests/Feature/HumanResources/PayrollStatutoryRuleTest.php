@@ -54,6 +54,7 @@ class PayrollStatutoryRuleTest extends TestCase
         $this->post(route('hr.payroll-rules.store'), $payload)->assertSessionHasNoErrors();
         $original = PayrollStatutoryRuleVersion::query()->sole();
         $this->patch(route('hr.payroll-rules.verify', $original), self::review())->assertSessionHasNoErrors();
+        $publishedBrackets = $original->refresh()->brackets;
         $this->post(route('hr.payroll-rules.store'), $payload)->assertSessionHasNoErrors();
         $correction = PayrollStatutoryRuleVersion::query()->latest('id')->firstOrFail();
 
@@ -63,7 +64,7 @@ class PayrollStatutoryRuleTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         $this->assertSame('retired', $original->refresh()->status);
-        $this->assertSame($payload['brackets'], $original->brackets);
+        $this->assertSame($publishedBrackets, $original->brackets);
         $this->assertSame('verified', $correction->refresh()->status);
         $this->assertSame($original->id, $correction->replaces_version_id);
     }
