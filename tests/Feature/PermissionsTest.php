@@ -136,8 +136,11 @@ class PermissionsTest extends TestCase
             'hr.payroll.audit.view',
             'hr.payroll.compensation.manage',
             'hr.payroll.compensation.view',
+            'hr.payroll.components.manage',
             'hr.payroll.employee_details.manage',
             'hr.payroll.employee_details.view',
+            'hr.payroll.runs.manage',
+            'hr.payroll.runs.view',
             'hr.payroll.settings.manage',
             'hr.schedules.view',
             'hr.timekeeping.view',
@@ -147,7 +150,11 @@ class PermissionsTest extends TestCase
         $this->assertTrue($departmentHead->can('hr.leave.approve'));
         $this->assertTrue($departmentHead->can('hr.timekeeping.approve'));
         $this->assertSame([], User::factory()->withRole('employee')->create()->permissionKeys());
-        $this->assertTrue(User::factory()->withRole('finance')->create()->can('hr.payroll.audit.view'));
+        $finance = User::factory()->withRole('finance')->create();
+        $this->assertTrue($finance->can('hr.payroll.audit.view'));
+        $this->assertTrue($finance->can('hr.payroll.runs.view'));
+        $this->assertFalse($finance->can('hr.payroll.runs.manage'));
+        $this->assertFalse($finance->can('hr.payroll.components.manage'));
 
         $this->assertSame(
             ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
