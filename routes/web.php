@@ -17,6 +17,7 @@ use App\Http\Controllers\Inventory\OpeningBalanceController;
 use App\Http\Controllers\Inventory\OverviewController;
 use App\Http\Controllers\Inventory\QualityHoldController;
 use App\Http\Controllers\Inventory\ReasonCodeController;
+use App\Http\Controllers\Inventory\RecostJobController;
 use App\Http\Controllers\Inventory\ReplenishmentController;
 use App\Http\Controllers\Inventory\ReportController;
 use App\Http\Controllers\Inventory\StockController;
@@ -129,6 +130,14 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('reports/cost-variance', [CostVarianceController::class, 'index'])->name('inventory.reports.cost-variance');
     Route::get('reports/cost-variance/export', [CostVarianceController::class, 'export'])->name('inventory.reports.cost-variance-export');
+
+    // Recost jobs (RC-1: log, manual job and preview only; nothing is posted). Controller checks the keys.
+    Route::get('accounting/recost-jobs', [RecostJobController::class, 'index'])->name('accounting.recost.index');
+    Route::get('accounting/recost-jobs/create', [RecostJobController::class, 'create'])->name('accounting.recost.create');
+    Route::post('accounting/recost-jobs', [RecostJobController::class, 'store'])->name('accounting.recost.store');
+    Route::get('accounting/recost-jobs/{job}', [RecostJobController::class, 'show'])->name('accounting.recost.show');
+    Route::post('accounting/recost-jobs/{job}/refresh', [RecostJobController::class, 'refresh'])->name('accounting.recost.refresh');
+    Route::post('accounting/recost-jobs/{job}/discard', [RecostJobController::class, 'discard'])->name('accounting.recost.discard');
 
     // Phase 4A – journal entries hand-off to accounting (CSV export or GL posting).
     Route::get('reports/journal-entries', [JournalEntryController::class, 'index'])->name('accounting.journals.index');

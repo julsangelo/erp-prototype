@@ -8,6 +8,8 @@ import {
     purchasingNavItems,
 } from '@/lib/purchasing-navigation';
 import type { PurchasingNavIcon } from '@/lib/purchasing-navigation';
+import { recostNavIconPaths, recostNavItems } from '@/lib/recost-navigation';
+import type { RecostNavIcon } from '@/lib/recost-navigation';
 import { index as activity } from '@/routes/activity';
 import { overview } from '@/routes/inventory';
 import { index as approvals } from '@/routes/inventory/approvals';
@@ -61,7 +63,8 @@ export type NavIcon =
     | 'roles'
     | 'activity'
     | PurchasingNavIcon
-    | AccountingNavIcon;
+    | AccountingNavIcon
+    | RecostNavIcon;
 
 export type NavItem = {
     key: string;
@@ -78,6 +81,8 @@ export type NavItem = {
     anyFeature?: FeatureKey[];
     purchasingFeature?: PurchasingFeatureKey;
     badge?: NavBadgeKey;
+    /** Shown only while this boolean shared page prop is true. */
+    sharedFlag?: 'recostMenu';
 };
 
 export type NavBadgeKey = 'approvals' | 'qc' | 'replen' | 'production';
@@ -171,6 +176,7 @@ export const navItems: NavItem[] = [
         permission: 'inventory.items.view',
         badge: 'approvals',
     },
+    ...recostNavItems,
     {
         key: 'reports-valuation',
         label: 'Stock valuation',
@@ -345,4 +351,5 @@ export const navIconPaths: Record<NavIcon, string[]> = {
     ],
     ...purchasingNavIconPaths,
     ...accountingNavIconPaths,
+    ...recostNavIconPaths,
 };
