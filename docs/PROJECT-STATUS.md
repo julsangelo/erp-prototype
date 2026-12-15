@@ -5,30 +5,30 @@
 
 ## Current state
 
-The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. Handoff work has merged PRs #15–29, #30–39: HR foundations through statutory payroll rules, Recost RC-1 through RC-3, Accounting A1-1 through A1-3, the PO expense-account picker, and the Dependabot action update. P0, P1, and P2 are integrated. The next active item is the January 2027 PhilHealth source check; its contribution rate remains unverified.
+The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. Handoff work has merged PRs #15–29, #30–39: HR foundations through statutory payroll rules, Recost RC-1 through RC-3, Accounting A1-1 through A1-3, the PO expense-account picker, and the Dependabot action update. P0, P1, and P2 are integrated. The January 2027 PhilHealth demo now has an editable draft carrying forward 2026 figures; official 2027 coverage remains unverified.
 
 ### Priorities and completion
 
 Completion below measures integration into `main`, not how much code exists on an open branch.
 
-| Priority | Work                                                                                                                    |              Completion | Current status                                                                                        |
-| -------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------: | ----------------------------------------------------------------------------------------------------- |
-| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |   100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
-| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |   100% (7/7 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
-| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 100% (5/5 items merged) | PO picker #34, Recost RC-2/#36 and RC-3/#37, Accounting A1-2/#38, and A1-3/#39 are merged.            |
-| P3       | January 2027 payroll sample source verification                                                                         |        0% rate verified | Official sources reviewed only establish rates through 2025; keep the January 2027 sample as a draft. |
+| Priority | Work                                                                                                                    |              Completion | Current status                                                                                      |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------: | --------------------------------------------------------------------------------------------------- |
+| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |   100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                         |
+| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |   100% (7/7 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                         |
+| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 100% (5/5 items merged) | PO picker #34, Recost RC-2/#36 and RC-3/#37, Accounting A1-2/#38, and A1-3/#39 are merged.          |
+| P3       | January 2027 payroll sample source verification                                                                         |        0% rate verified | 2026 figures are entered in an editable 2027 demo draft; official 2027 coverage remains unverified. |
 
 PRs #25–28 and #30–32 were authored by the repository contributor; this handoff updated and integrated them in dependency order. PR #34 implemented the PO picker and PR #39 completed Accounting A1-3.
 
 ### Active implementation and ownership
 
-| Sequence | Task                                                                            | Implementation status                       | Owner / next gate                                                                        |
-| -------- | ------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 1        | Manual journals with balanced immutable GL lines and journal numbers            | Complete; merged in PR #39                  | `ci` passed (2m35s); MySQL passed (10m40s).                                              |
-| 2        | Year-end close and books-closed cutoff                                          | Complete; merged in PR #39                  | Books-closed posting cutoff and close checks are integrated.                             |
-| 3        | Income statement and balance sheet                                              | Complete; merged in PR #39                  | Reports use posted GL lines.                                                             |
-| 4        | Archive old account values and remove their columns from the application schema | Complete; merged in PR #39                  | Migration has a rollback path; MySQL-tested legacy fixture runs before transactions.     |
-| 5        | Verify January 2027 PhilHealth source coverage                                  | Source review done; rate remains unverified | Current handoff; keep the demo sample draft until PhilHealth publishes applicable rules. |
+| Sequence | Task                                                                            | Implementation status                             | Owner / next gate                                                                      |
+| -------- | ------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1        | Manual journals with balanced immutable GL lines and journal numbers            | Complete; merged in PR #39                        | `ci` passed (2m35s); MySQL passed (10m40s).                                            |
+| 2        | Year-end close and books-closed cutoff                                          | Complete; merged in PR #39                        | Books-closed posting cutoff and close checks are integrated.                           |
+| 3        | Income statement and balance sheet                                              | Complete; merged in PR #39                        | Reports use posted GL lines.                                                           |
+| 4        | Archive old account values and remove their columns from the application schema | Complete; merged in PR #39                        | Migration has a rollback path; MySQL-tested legacy fixture runs before transactions.   |
+| 5        | Verify January 2027 PhilHealth source coverage                                  | 2026 figures carried forward in an editable draft | Current handoff; verify and update the draft when official 2027 coverage is published. |
 
 ### Related pull requests
 
@@ -61,8 +61,8 @@ PRs #25–39 listed above are merged. Accounting A1-3 is complete; PhilHealth so
 
 ### Payroll readiness
 
-- **Source review, 15 December 2026:** PhilHealth's [official UHC schedule](https://www.philhealth.gov.ph/uhc/) lists premium rates, floors, and ceilings only through 2025. [Advisory 2025-0002](https://www.philhealth.gov.ph/advisories/2025/PA2025-0002.pdf) says the 5% rate, ₱10,000 floor, and ₱100,000 ceiling apply beginning January 2025 and identifies the salary basis for that period. Neither establishes a January 2027 contribution rule. Do not carry 2025 values forward into 2027; keep that payroll sample as a draft until an applicable official issuance is published.
-- Next step: recheck PhilHealth's official circulars and advisories when the 2027 schedule is published, then update the versioned statutory rule and sample with the source and effective date.
+- **Source review, 16 December 2026:** the [Philippine Information Agency reported](https://pia.gov.ph/news/philhealth-sets-5-premium-contribution-rate-for-2026/) that PhilHealth's 6 May 2026 advisory sets a 5% rate, ₱10,000 income floor, ₱100,000 ceiling, and equal employer/employee shares for 2026. The seed creates a separate editable 2026 version and a January 2027 demo draft carrying forward those figures. The 2027 draft records source coverage only through 31 December 2026 and stays unverified; payroll readiness must continue to block until an applicable 2027 issuance is reviewed.
+- Next step: when PhilHealth publishes 2027 coverage, update the draft with the official source and effective period, then verify it. Draft statutory versions are editable; verified versions remain immutable and corrections use a new version.
 - Database-backed feature tests for the draft HR/payroll stack are expected to run in GitHub Actions (`ci` and `mysql`); several descriptions say those were not run locally.
 
 ## Merged during this handoff
