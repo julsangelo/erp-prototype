@@ -1,25 +1,24 @@
 ﻿# ERP Project Status
 
-**Status checked:** 15 December 2026  
+**Status checked:** 15 December 2026, 10:48 SGT  
 **Source:** live GitHub state for [`julsangelo/erp-prototype`](https://github.com/julsangelo/erp-prototype). This page separates work already on `main`, work implemented in open pull requests, and follow-on work described by those pull requests.
 
 ## Current state
 
-The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. The remaining work is concentrated in open PRs #15–32, plus follow-on Accounting and Inventory releases.
+The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. HR foundation (#15), Recost phase 1 (#18), and Accounting A1-1 (#19) have since merged. The remaining work is concentrated in open PRs #16–17 and #20–33, plus follow-on Accounting and Inventory releases.
 
 ### Open pull requests
 
-| Area                           | PRs                                                                                                                                                                                                                                            | Current work                                                                                                                        |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| HR foundation and organization | [#15](https://github.com/julsangelo/erp-prototype/pull/15), [#16](https://github.com/julsangelo/erp-prototype/pull/16), [#17](https://github.com/julsangelo/erp-prototype/pull/17), [#20](https://github.com/julsangelo/erp-prototype/pull/20) | HR setup, worksites, shared departments, job positions, and organization directories. These are stacked; merge in dependency order. |
-| Inventory                      | [#18](https://github.com/julsangelo/erp-prototype/pull/18)                                                                                                                                                                                     | Recost phase 1: job log and preview only. It does not post adjustments.                                                             |
-| Accounting                     | [#19](https://github.com/julsangelo/erp-prototype/pull/19)                                                                                                                                                                                     | Accounting A1-1: chart of accounts, account mapping, and resolver migration.                                                        |
-| HR employee lifecycle          | [#21](https://github.com/julsangelo/erp-prototype/pull/21)–[#24](https://github.com/julsangelo/erp-prototype/pull/24)                                                                                                                          | Employment classifications, employee records, private records, reporting lines, and employment history.                             |
-| HR schedules and leave         | [#25](https://github.com/julsangelo/erp-prototype/pull/25)–[#27](https://github.com/julsangelo/erp-prototype/pull/27)                                                                                                                          | Work schedules, holiday calendars, leave balances, requests, and approvals.                                                         |
-| HR attendance and payroll      | [#28](https://github.com/julsangelo/erp-prototype/pull/28), [#30](https://github.com/julsangelo/erp-prototype/pull/30)–[#32](https://github.com/julsangelo/erp-prototype/pull/32)                                                              | Attendance import, timekeeping review and cutoff snapshots, payroll components and draft runs, and versioned statutory rules.       |
-| Maintenance                    | [#29](https://github.com/julsangelo/erp-prototype/pull/29)                                                                                                                                                                                     | Dependabot update for `actions/setup-node`.                                                                                         |
+| Area                           | PRs                                                                                                                                                                                | Current work                                                                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| HR foundation and organization | [#16](https://github.com/julsangelo/erp-prototype/pull/16), [#17](https://github.com/julsangelo/erp-prototype/pull/17), [#20](https://github.com/julsangelo/erp-prototype/pull/20) | Worksites, shared departments, department routing, job positions, and organization directories. These are stacked; merge in dependency order. |
+| HR employee lifecycle          | [#21](https://github.com/julsangelo/erp-prototype/pull/21)–[#24](https://github.com/julsangelo/erp-prototype/pull/24)                                                              | Employment classifications, employee records, private records, reporting lines, and employment history.                                       |
+| HR schedules and leave         | [#25](https://github.com/julsangelo/erp-prototype/pull/25)–[#27](https://github.com/julsangelo/erp-prototype/pull/27)                                                              | Work schedules, holiday calendars, leave balances, requests, and approvals.                                                                   |
+| HR attendance and payroll      | [#28](https://github.com/julsangelo/erp-prototype/pull/28), [#30](https://github.com/julsangelo/erp-prototype/pull/30)–[#32](https://github.com/julsangelo/erp-prototype/pull/32)  | Attendance import, timekeeping review and cutoff snapshots, payroll components and draft runs, and versioned statutory rules.                 |
+| Maintenance                    | [#29](https://github.com/julsangelo/erp-prototype/pull/29)                                                                                                                         | Dependabot update for `actions/setup-node`.                                                                                                   |
+| Project status                 | [#33](https://github.com/julsangelo/erp-prototype/pull/33)                                                                                                                         | This status snapshot.                                                                                                                         |
 
-All of these PRs were open when this status was checked. PRs #15–17, #20–28, and #30–32 are drafts; #18, #19, and #29 are not marked draft. Check live PR checks and reviews before merging. Several HR/payroll PRs target the preceding feature branch rather than `main`, so merge their stack in order.
+All listed PRs were open when this status was checked. PRs #16–17, #20–28, #30–32, and #33 are drafts; #29 is not marked draft. PR #16 now targets `main` and has fresh checks running after the latest merges. Several remaining HR/payroll PRs target the preceding feature branch, so merge their stack in order and refresh checks when retargeting.
 
 ## Follow-on work explicitly called out in the PRs
 
@@ -40,12 +39,18 @@ All of these PRs were open when this status was checked. PRs #15–17, #20–28,
 - The #32 description says January 2027 demo payroll still needs official PhilHealth source coverage; that sample remains a draft until coverage is verified.
 - Database-backed feature tests for the draft HR/payroll stack are expected to run in GitHub Actions (`ci` and `mysql`); several descriptions say those were not run locally.
 
+## Merged during this handoff
+
+- [#18](https://github.com/julsangelo/erp-prototype/pull/18): Recost phase 1 preview; both `ci` and `mysql` passed.
+- [#19](https://github.com/julsangelo/erp-prototype/pull/19): Accounting A1-1; updated to include #18, resolved shared-file conflicts, and both `ci` and `mysql` passed.
+- [#15](https://github.com/julsangelo/erp-prototype/pull/15): HR foundation; updated to include #18/#19, resolved shared-file conflicts, and both `ci` and `mysql` passed.
+
 ## Suggested next sequence
 
-1. Review and merge the open HR/organization stack in base-branch order; then continue through employee, leave, attendance, and payroll PR chains.
-2. Review #18 and #19 as independent main-based PRs, resolve any cross-PR conflicts, and confirm their CI/check status before merge.
-3. Prioritize the PO expense-account picker and decide whether Accounting A1-2/A1-3 or Recost RC-2 is the next delivery milestone.
-4. Obtain and verify the official January 2027 PhilHealth table before treating the corresponding sample payroll as ready.
+1. Continue the HR stack from #16, then merge its department and position branches (#17 and #20) before employee, leave, attendance, and payroll work (#21–28, #30–32).
+2. Implement the PO expense-account picker on the now-merged chart of accounts.
+3. Implement Recost RC-2 (checker, posting, valuation/balance updates), then RC-3 (automatic queueing and worker).
+4. Deliver Accounting A1-2 before A1-3. Verify official January 2027 PhilHealth coverage before treating the sample payroll as ready.
 
 ## Scope and caveats
 
