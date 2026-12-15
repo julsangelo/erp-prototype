@@ -107,7 +107,7 @@ class PermissionsTest extends TestCase
     public function test_catalogue_roles_get_the_documented_permissions(): void
     {
         $this->assertSame(
-            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
+            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'inventory.recost.run', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
             PermissionCatalogue::roles()['accountant']['permissions'],
         );
 
