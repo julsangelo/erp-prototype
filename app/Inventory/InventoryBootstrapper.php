@@ -2,6 +2,7 @@
 
 namespace App\Inventory;
 
+use App\Accounting\ChartBootstrapper;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\LocationType;
 use App\Inventory\Enums\ReasonAffects;
@@ -29,7 +30,8 @@ class InventoryBootstrapper
     ];
 
     /**
-     * Virtual locations, system reason codes, base units and default accounts always; the main warehouse
+     * Virtual locations, system reason codes, base units, default accounts and the chart of accounts (seeded from
+     * the business profile when the company has none) always; the main warehouse
      * (with Stock and Receiving locations) only when the company has no warehouse yet.
      */
     public function ensureForCompany(Company $company, string $warehouseCode = 'MAIN', string $warehouseName = 'Main warehouse'): void
@@ -39,6 +41,7 @@ class InventoryBootstrapper
         $this->baseUnits($company);
         $this->reasonCodes($company);
         $this->defaultAccounts($company);
+        app(ChartBootstrapper::class)->ensureForCompany($company);
     }
 
     private function virtualLocations(Company $company): void

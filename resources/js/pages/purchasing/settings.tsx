@@ -1,6 +1,8 @@
 import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { SubmitEvent } from 'react';
+import RoleAccountsSection from '@/components/accounting/role-accounts-section';
+import type { RoleAccount } from '@/components/accounting/role-accounts-section';
 import StatusBadge from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -90,6 +92,7 @@ export default function PurchasingSettings({
     approvalMatrix,
     roles,
     departments,
+    accounts,
 }: {
     settings: Settings;
     profiles: Profile[];
@@ -98,6 +101,7 @@ export default function PurchasingSettings({
     approvalMatrix: Matrix[];
     roles: RoleOption[];
     departments: Department[];
+    accounts: RoleAccount[];
 }) {
     const form = useForm<Settings>(settings);
     const errors = form.errors as Record<string, string | undefined>;
@@ -452,6 +456,8 @@ export default function PurchasingSettings({
                 </section>
 
                 <DepartmentsSection departments={departments} />
+
+                <RoleAccountsSection accounts={accounts} />
             </div>
         </AppLayout>
     );

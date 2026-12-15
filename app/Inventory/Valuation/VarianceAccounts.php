@@ -2,11 +2,13 @@
 
 namespace App\Inventory\Valuation;
 
-use App\Models\InventorySetting;
+use App\Accounting\AccountRoles;
+use App\Accounting\ChartResolver;
 
 /**
- * Standard costing accounts (PPV 5180, production variances 5181–5185, standard cost revaluation 5189).
- * Company settings (inventory_settings.default_accounts) override config('inventory.variance_accounts').
+ * Standard costing accounts (PPV 5180, production variances 5181–5185, standard cost revaluation 5189), read from
+ * the chart of accounts mapping. config('inventory.variance_accounts') and inventory_settings.default_accounts are
+ * legacy seed sources only. `ppv` is the same role as Purchasing's and the inventory enum's.
  */
 class VarianceAccounts
 {
@@ -24,35 +26,14 @@ class VarianceAccounts
 
     public const string STANDARD_REVALUATION = 'standard_revaluation';
 
-    private const array DEFAULTS = [
-        self::PPV => '5180',
-        self::MATERIAL_USAGE => '5181',
-        self::YIELD_SCRAP => '5182',
-        self::LABOUR_EFFICIENCY => '5183',
-        self::OVERHEAD => '5184',
-        self::PRODUCTION_VARIANCE => '5185',
-        self::STANDARD_REVALUATION => '5189',
-    ];
-
     public static function code(string $key): string
     {
-        $stored = InventorySetting::current()->default_accounts ?? [];
-        $value = $stored[$key] ?? null;
-
-        if (is_string($value) && $value !== '') {
-            return $value;
-        }
-
-        $configured = config("inventory.variance_accounts.{$key}");
-
-        return is_string($configured) && $configured !== '' ? $configured : (self::DEFAULTS[$key] ?? '5185');
+        return app(ChartResolver::class)->code(AccountRoles::exists($key) ? $key : self::PRODUCTION_VARIANCE);
     }
 
-    /** Display name of an account code from config('inventory.accounts'), or '' when unknown. */
+    /** Display name of an account code from the chart of accounts, or '' when the code is not in it. */
     public static function name(string $code): string
     {
-        $name = config("inventory.accounts.{$code}");
-
-        return is_string($name) ? $name : '';
+        return app(ChartResolver::class)->accountByCode($code)->name ?? '';
     }
 }
