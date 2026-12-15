@@ -291,13 +291,14 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.families.attributes.store' => ['post', 'inventory.items.manage'],
             'inventory.families.attributes.values.store' => ['post', 'inventory.items.manage'],
             'inventory.families.variants.store' => ['post', 'inventory.items.manage'],
-            // Recost jobs (RC-1): viewing takes either key (costs masked without inventory.costs.view).
+            // Recost jobs: viewing takes either key (costs masked without inventory.costs.view).
             'accounting.recost.index' => ['get', ['inventory.costs.view', 'inventory.recost.run']],
             'accounting.recost.show' => ['get', ['inventory.costs.view', 'inventory.recost.run']],
             'accounting.recost.create' => ['get', 'inventory.recost.run'],
             'accounting.recost.store' => ['post', 'inventory.recost.run'],
             'accounting.recost.refresh' => ['post', 'inventory.recost.run'],
             'accounting.recost.discard' => ['post', 'inventory.recost.run'],
+            'accounting.recost.post' => ['post', 'inventory.recost.post'],
             'manufacturing.boms.index' => ['get', 'manufacturing.view'],
             'manufacturing.boms.show' => ['get', 'manufacturing.view'],
             'manufacturing.boms.create' => ['get', 'manufacturing.bom.manage'],
@@ -669,7 +670,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.reason-codes.update' => route($name, ReasonCode::query()->where('code', 'EXP')->firstOrFail()),
             'inventory.opening-balances.show', 'inventory.opening-balances.errors', 'inventory.opening-balances.post' => route($name, $this->cleanImport()),
             'accounting.journals.batches.download' => route($name, $this->exportBatch()),
-            'accounting.recost.show', 'accounting.recost.refresh', 'accounting.recost.discard' => route($name, $this->recostJob()),
+            'accounting.recost.show', 'accounting.recost.refresh', 'accounting.recost.discard', 'accounting.recost.post' => route($name, $this->recostJob()),
             default => null,
         };
 

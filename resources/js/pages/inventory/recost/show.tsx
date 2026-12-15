@@ -16,7 +16,12 @@ import AppLayout from '@/layouts/app-layout';
 import { money } from '@/lib/inventory-format';
 import { useCan } from '@/lib/permissions';
 import { recostStatusTones } from '@/lib/recost';
-import { discard, index, refresh } from '@/routes/accounting/recost';
+import {
+    discard,
+    index,
+    post as postRecost,
+    refresh,
+} from '@/routes/accounting/recost';
 import { show as showDocument } from '@/routes/inventory/documents';
 import type { Display } from '@/types/inventory';
 
@@ -30,6 +35,9 @@ type Job = {
     trigger_document: string | null;
     from_date: string;
     maker: string;
+    posted_by: string | null;
+    posted_at: string | null;
+    can_post: boolean;
     created: string | null;
     previewed_at: string | null;
     move_watermark: number | null;
@@ -149,12 +157,16 @@ export default function RecostJobShow({
                 }
             />
 
-            <p
-                role="status"
-                className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
-            >
-                Preview only. Posting comes in a later release.
-            </p>
+            {(job.status === 'posted' || job.status === 'preview') && (
+                <p
+                    role="status"
+                    className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
+                >
+                    {job.status === 'posted'
+                        ? `Posted by ${job.posted_by ?? 'another reviewer'} on ${job.posted_at ?? '—'}. Valuation is updated; journal entries are pending GL posting.`
+                        : 'Preview only. A different authorized reviewer must post this job.'}
+                </p>
+            )}
 
             {job.failure_message && (
                 <p
@@ -169,6 +181,26 @@ export default function RecostJobShow({
                     Discarded by {job.cancelled_by ?? '—'} on{' '}
                     {job.cancelled_at ?? '—'}: {job.cancel_reason}
                 </p>
+            )}
+
+            {job.can_post && (
+                <section
+                    aria-label="Independent review"
+                    className="grid gap-3 rounded-md border border-border p-4"
+                >
+                    <p className="text-sm">
+                        Posting updates moving-average valuation and creates
+                        pending journal entries. This action cannot be undone.
+                    </p>
+                    <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => post(postRecost(job.id))}
+                    >
+                        {busy ? 'Posting…' : 'Approve and post recost'}
+                    </Button>
+                </section>
             )}
 
             <section aria-labelledby="items-heading" className="grid gap-3">

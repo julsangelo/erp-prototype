@@ -149,6 +149,7 @@ Route::middleware('auth')->group(function (): void {
     Route::post('accounting/recost-jobs', [RecostJobController::class, 'store'])->name('accounting.recost.store');
     Route::get('accounting/recost-jobs/{job}', [RecostJobController::class, 'show'])->name('accounting.recost.show');
     Route::post('accounting/recost-jobs/{job}/refresh', [RecostJobController::class, 'refresh'])->name('accounting.recost.refresh');
+    Route::post('accounting/recost-jobs/{job}/post', [RecostJobController::class, 'post'])->name('accounting.recost.post');
     Route::post('accounting/recost-jobs/{job}/discard', [RecostJobController::class, 'discard'])->name('accounting.recost.discard');
 
     // Phase 4A – journal entries hand-off to accounting (CSV export or GL posting).

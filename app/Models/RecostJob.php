@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * A recost run (RCJ-YYYY-NNNN). RC-1 builds previews only: nothing is posted, no valuation changes.
+ * A recost run (RCJ-YYYY-NNNN). Posting is maker-checker and creates pending GL journal entries.
  *
  * @property int $id
  * @property int $company_id
@@ -65,6 +65,12 @@ class RecostJob extends Model
     public function canceller(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cancelled_by');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function poster(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'posted_by');
     }
 
     /** @return BelongsTo<StockDocument, $this> */
