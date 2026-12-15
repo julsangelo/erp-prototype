@@ -8,6 +8,8 @@ use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\JournalStatus;
+use App\Inventory\Enums\LocationType;
+use App\Inventory\Enums\RecostMode;
 use App\Inventory\Enums\RecostStatus;
 use App\Inventory\Enums\RecostTrigger;
 use App\Inventory\Exceptions\InventoryException;
@@ -38,8 +40,7 @@ use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * Recost jobs, RC-1: create a manual job, build / refresh its preview, discard it. Nothing is posted: no journal
- * entries, no item_valuations, stock_balances or cost layer changes (posting with maker-checker comes in RC-2).
+ * Recost jobs: create manual or automatic jobs, build / refresh previews, independently post valuation changes, or discard.
  *
  * The preview stores one line per recosted outbound move (and per reversal of one, unless the pair cancels out) with its correcting debit / credit accounts (from
  * AccountResolver and VarianceAccounts) and entry date, plus a rounding residual line per item so the lines add
@@ -118,6 +119,117 @@ class RecostService
         }
 
         return $this->build($job);
+    }
+
+    /** Queue recost work affected by a back-dated stock posting; previews are built by the scheduled worker. */
+    public function queueBackdated(StockDocument $document, User $maker): int
+    {
+        $fromDate = CarbonImmutable::parse($document->posting_date->toDateString());
+        $settings = InventorySetting::current();
+
+        if ($settings->recost_mode !== RecostMode::Queue || $fromDate->toDateString() >= CarbonImmutable::today()->toDateString()) {
+            return 0;
+        }
+
+        try {
+            $this->assertFromDate($fromDate);
+        } catch (RecostException) {
+            ActivityLogger::record('recost_job.outside_horizon', $document, "Back-dated posting {$document->number} is outside the configured recost horizon; use a manual inventory adjustment.");
+
+            return 0;
+        }
+
+        $lineItemIds = $document->lines()->whereNotNull('item_id')->pluck('item_id')->map(fn ($id): int => (int) $id)->unique()->values()->all();
+        $laterOutboundIds = StockMove::query()
+            ->whereIn('item_id', $lineItemIds)
+            ->where('document_id', '!=', $document->id)
+            ->where('qty_base', '>', 0)
+            ->whereHas('fromLocation', fn ($query) => $query->where('type', LocationType::Internal))
+            ->whereHas('document', fn ($query) => $query->where('company_id', $document->company_id)->where('status', 'posted')->whereDate('posting_date', '>', $fromDate->toDateString()))
+            ->distinct()
+            ->pluck('item_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+        $items = Item::query()->where('company_id', $document->company_id)->whereIn('id', $laterOutboundIds)
+            ->where('costing_method', CostingMethod::MovingAverage)->orderBy('sku')->get();
+
+        if ($items->isEmpty()) {
+            return 0;
+        }
+
+        return DB::transaction(function () use ($document, $maker, $items, $fromDate): int {
+            $queued = 0;
+            $openRows = RecostJobItem::query()->where('open', true)->whereIn('item_id', $items->modelKeys())->orderBy('item_id')->lockForUpdate()->get()->groupBy('job_id');
+            $itemById = $items->keyBy('id');
+
+            foreach ($openRows as $jobId => $rows) {
+                $job = RecostJob::query()->whereKey($jobId)->lockForUpdate()->firstOrFail();
+                $allRows = RecostJobItem::query()->where('job_id', $job->id)->where('open', true)->lockForUpdate()->get();
+                $job->from_date = CarbonImmutable::parse(min($job->from_date->toDateString(), $fromDate->toDateString()));
+                $job->trigger = RecostTrigger::Backdate;
+                $job->trigger_document_id = $document->id;
+                $job->status = RecostStatus::Queued;
+                $job->move_watermark = null;
+                $job->value_difference = null;
+                $job->failure_message = null;
+                $job->previewed_at = null;
+                $job->save();
+                $job->lines()->delete();
+
+                foreach ($rows as $row) {
+                    $row->from_date = CarbonImmutable::parse(min($row->from_date->toDateString(), $fromDate->toDateString()));
+                    $row->save();
+                }
+
+                foreach ($items->whereIn('id', $rows->pluck('item_id')->all()) as $item) {
+                    $itemById->forget($item->id);
+                }
+
+                if ($allRows->isNotEmpty()) {
+                    ActivityLogger::record('recost_job.requeued', $job, "Re-queued {$job->number} after back-dated posting {$document->number}; the old preview was cleared.");
+                    $queued++;
+                }
+            }
+
+            foreach ($itemById->values()->chunk(self::MAX_ITEMS) as $chunk) {
+                $job = new RecostJob;
+                $job->company_id = $document->company_id;
+                $job->number = $this->numberer->nextForPrefix(RecostJob::NUMBER_PREFIX, $document->company_id, (int) now()->year);
+                $job->status = RecostStatus::Queued;
+                $job->trigger = RecostTrigger::Backdate;
+                $job->trigger_document_id = $document->id;
+                $job->from_date = $fromDate;
+                $job->maker_id = $maker->id;
+                $job->save();
+
+                foreach ($chunk as $item) {
+                    RecostJobItem::query()->create([
+                        'job_id' => $job->id,
+                        'item_id' => $item->id,
+                        'from_date' => $fromDate->toDateString(),
+                        'open' => true,
+                        'open_item_key' => $item->id,
+                    ]);
+                }
+
+                ActivityLogger::record('recost_job.queued', $job, "Queued {$job->number} after back-dated posting {$document->number} for {$chunk->count()} item(s).");
+                $queued++;
+            }
+
+            return $queued;
+        }, attempts: 3);
+    }
+
+    /** Build queued manual and back-date previews; return the number processed. */
+    public function processQueued(int $limit = 100): int
+    {
+        $jobs = RecostJob::query()->where('company_id', Company::current()->id)->where('status', RecostStatus::Queued)->orderBy('id')->limit(max(1, $limit))->get();
+
+        foreach ($jobs as $job) {
+            $this->build($job);
+        }
+
+        return $jobs->count();
     }
 
     /** Rebuild the lines and the move watermark of an open job. */

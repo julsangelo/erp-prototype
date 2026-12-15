@@ -157,14 +157,18 @@ export default function RecostJobShow({
                 }
             />
 
-            {(job.status === 'posted' || job.status === 'preview') && (
+            {(job.status === 'posted' ||
+                job.status === 'preview' ||
+                job.status === 'queued') && (
                 <p
                     role="status"
                     className="rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
                 >
                     {job.status === 'posted'
                         ? `Posted by ${job.posted_by ?? 'another reviewer'} on ${job.posted_at ?? '—'}. Valuation is updated; journal entries are pending GL posting.`
-                        : 'Preview only. A different authorized reviewer must post this job.'}
+                        : job.status === 'queued'
+                          ? 'Queued. The nightly worker will build the preview for independent review.'
+                          : 'Preview only. A different authorized reviewer must post this job.'}
                 </p>
             )}
 

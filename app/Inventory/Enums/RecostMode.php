@@ -3,8 +3,7 @@
 namespace App\Inventory\Enums;
 
 /**
- * "Recost after back-dated postings" (Inventory settings). In RC-1 it only decides whether the Recost jobs menu
- * shows (it also shows while any job exists).
+ * "Recost after back-dated postings" (Inventory settings): Off or queue previews for independent review.
  */
 enum RecostMode: string
 {

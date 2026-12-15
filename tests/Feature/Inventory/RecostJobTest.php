@@ -52,6 +52,22 @@ class RecostJobTest extends TestCase
         $this->accountant = User::factory()->withRole('accountant')->create();
     }
 
+    protected function postDocument(StockDocument $document, ?User $user = null, ?string $key = null): StockDocument
+    {
+        // These cases exercise manual preview creation. Keep their fixture postings out of RC-3's automatic queue.
+        $settings = InventorySetting::current();
+        $recostMode = $settings->recost_mode;
+        $settings->recost_mode = RecostMode::Off;
+        $settings->save();
+
+        try {
+            return app(PostingService::class)->post($document, $user ?? $this->clerk, $key ?? (string) Str::uuid());
+        } finally {
+            $settings->recost_mode = $recostMode;
+            $settings->save();
+        }
+    }
+
     private function day(int $daysAgo): string
     {
         return CarbonImmutable::today()->subDays($daysAgo)->toDateString();

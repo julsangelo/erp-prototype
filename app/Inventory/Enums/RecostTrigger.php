@@ -3,7 +3,7 @@
 namespace App\Inventory\Enums;
 
 /**
- * Manual runs only in RC-1; back-dated postings queue jobs from RC-3.
+ * Jobs can be created manually or queued after a back-dated stock posting.
  */
 enum RecostTrigger: string
 {
