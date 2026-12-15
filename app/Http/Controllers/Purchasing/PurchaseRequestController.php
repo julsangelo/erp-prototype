@@ -165,6 +165,11 @@ class PurchaseRequestController extends Controller
             ->map(fn (Department $department): array => ['id' => $department->id, 'name' => $department->name])
             ->all();
 
+        // A new request starts in the department of the person raising it (Settings > Departments).
+        $user = request()->user();
+        $userDepartmentId = $purchaseRequest === null && $user instanceof User ? $user->department_id : null;
+        $defaultDepartmentId = in_array($userDepartmentId, array_column($departments, 'id'), true) ? $userDepartmentId : null;
+
         $isDraft = $purchaseRequest === null || $purchaseRequest->isDraft();
 
         return Inertia::render('purchasing/requests/show', [
@@ -172,6 +177,7 @@ class PurchaseRequestController extends Controller
             'options' => [
                 'items' => $isDraft ? PurchasableItemOptions::all() : [],
                 'departments' => $departments,
+                'default_department_id' => $defaultDepartmentId,
             ],
             'steps' => $purchaseRequest === null ? [] : $this->timeline($purchaseRequest),
             'can' => [
@@ -243,7 +249,7 @@ class PurchaseRequestController extends Controller
     {
         return array_values(app(ApprovalService::class)->steps($purchaseRequest)->map(fn (ApprovalStep $step): array => [
             'step' => $step->step,
-            'role_name' => $step->approverRole?->name,
+            'role_name' => $step->targetLabel(),
             'approver_name' => $step->approver?->name,
             'status' => $step->status->value,
             'status_label' => $step->status->label(),
