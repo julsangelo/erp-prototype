@@ -98,7 +98,7 @@ export default function JournalEntries({
     entries,
     totals,
     gl,
-    handOverPending,
+    postPending,
     exportPending,
     sources,
     batches,
@@ -111,7 +111,7 @@ export default function JournalEntries({
         | { code: string; name: string; debit: string; credit: string }[]
         | null;
     gl: { enabled: boolean };
-    handOverPending: number;
+    postPending: number;
     exportPending: number;
     sources: { value: 'inventory' | 'purchasing'; label: string }[];
     batches: Batch[];
@@ -155,7 +155,7 @@ export default function JournalEntries({
     const pendingOnPage = entries.data.filter(
         (entry) => entry.selectable && entry.status === 'pending',
     );
-    const handOverCount = selected.length || handOverPending;
+    const postCount = selected.length || postPending;
     const exportCount = selected.length
         ? selected.filter((key) => key.startsWith('inventory-')).length
         : exportPending;
@@ -211,9 +211,9 @@ export default function JournalEntries({
                             )}
                             {gl.enabled && (
                                 <ConfirmButton
-                                    label={`Post ${handOverCount} to GL`}
-                                    disabled={handOverCount === 0}
-                                    title={`Post ${handOverCount} entries to the general ledger?`}
+                                    label={`Post ${postCount} to GL`}
+                                    disabled={postCount === 0}
+                                    title={`Post ${postCount} entries to the general ledger?`}
                                     description="Pending entries are grouped into one balanced journal per source document and marked posted. This cannot be undone."
                                     onConfirm={() => handOver(postToGl)}
                                 />

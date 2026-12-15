@@ -113,7 +113,8 @@ class JournalEntryController extends Controller
             ], $totals) : null,
             'gl' => ['enabled' => JournalService::glEnabled()],
             // GL posting handles both sources; CSV export remains inventory-only.
-            'handOverPending' => $this->journals->listing([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
+            'handOverPending' => $this->journals->query([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
+            'postPending' => $this->journals->listing([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
             'exportPending' => $this->journals->query([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
             'batches' => $canPost && $costs ? JournalExportBatch::query()
                 ->with('exporter:id,name')
