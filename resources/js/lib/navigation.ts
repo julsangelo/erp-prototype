@@ -18,6 +18,7 @@ import { index as hrEmployees } from '@/routes/hr/employees';
 import { index as hrEmploymentClassifications } from '@/routes/hr/employment-classifications';
 import { index as hrHolidayCalendars } from '@/routes/hr/holiday-calendars';
 import { index as hrLeaveBalances } from '@/routes/hr/leave-balances';
+import { index as hrLeaveRequests } from '@/routes/hr/leave-requests';
 import { index as hrLeaveTypes } from '@/routes/hr/leave-types';
 import { index as hrMyTeam } from '@/routes/hr/my-team';
 import { index as hrPayrollGroups } from '@/routes/hr/payroll-groups';
@@ -170,6 +171,14 @@ export const navItems: NavItem[] = [
         href: () => hrLeaveTypes().url,
         icon: 'settings',
         permission: 'hr.leave.view',
+    },
+    {
+        key: 'hr-leave-requests',
+        label: 'Leave requests',
+        group: 'Human Resources',
+        href: () => hrLeaveRequests().url,
+        icon: 'approvals',
+        permission: ['hr.leave.view', 'hr.leave.request', 'hr.leave.approve'],
     },
     {
         key: 'hr-leave-balances',

@@ -51,7 +51,7 @@ class PayrollGroupController extends Controller
             ]),
             'policyComplete' => $group !== null && PayrollPolicy::isComplete($group),
             'periods' => $group?->periods()->orderByDesc('cutoff_start')
-                ->paginate(15, ['id', 'cutoff_start', 'cutoff_end', 'pay_date'], 'period_page')->withQueryString(),
+                ->paginate(15, ['id', 'cutoff_start', 'cutoff_end', 'pay_date', 'locked_at'], 'period_page')->withQueryString(),
             'options' => [
                 'pay_basis' => PayrollPolicy::PAY_BASES,
                 'frequency' => PayrollPolicy::FREQUENCIES,
@@ -117,6 +117,24 @@ class PayrollGroupController extends Controller
         return $this->savePeriod($request, $payrollGroup, $period);
     }
 
+    public function lockPeriod(PayrollGroup $payrollGroup, PayrollPeriod $period): RedirectResponse
+    {
+        $company = Company::current();
+        DB::transaction(function () use ($company, $payrollGroup, $period): void {
+            $group = PayrollGroup::query()->where('company_id', $company->id)->lockForUpdate()->findOrFail($payrollGroup->id);
+            $record = $group->periods()->findOrFail($period->id);
+            if ($record->locked_at === null) {
+                $record->locked_at = now();
+                $record->save();
+                ActivityLogger::record('hr.payroll.period.locked', $group, 'Regular payroll period locked.', ['period_id' => $record->id]);
+            }
+        }, attempts: 3);
+
+        Inertia::flash('message', 'Payroll cutoff locked.');
+
+        return to_route('hr.payroll-groups.show', $payrollGroup);
+    }
+
     private function savePeriod(SavePayrollPeriodRequest $request, PayrollGroup $group, ?PayrollPeriod $period): RedirectResponse
     {
         /** @var array{cutoff_start: string, cutoff_end: string, pay_date: string} $dates */
@@ -129,6 +147,10 @@ class PayrollGroupController extends Controller
             $record = $period === null
                 ? $lockedGroup->periods()->make()
                 : $lockedGroup->periods()->findOrFail($period->id);
+
+            if ($record->locked_at !== null) {
+                throw ValidationException::withMessages(['cutoff_start' => 'This payroll cutoff is locked.']);
+            }
 
             $overlap = $lockedGroup->periods()
                 ->when($record->exists, fn ($query) => $query->where('id', '!=', $record->id))

@@ -29,15 +29,32 @@ return new class extends Migration
 
         Schema::table('approval_steps', function (Blueprint $table): void {
             $table->string('approver_type', 20)->default('role');
-            $table->foreignId('assigned_user_id')->nullable()->constrained('users')->nullOnDelete();
             $table->foreignId('fallback_role_id')->nullable()->constrained('roles')->nullOnDelete();
             // Why the assignee got the step (head, deputy or user), so labels never depend on today's head.
             $table->string('assigned_as', 10)->nullable();
         });
+
+        if (! Schema::hasColumn('approval_steps', 'assigned_user_id')) {
+            Schema::table('approval_steps', function (Blueprint $table): void {
+                $table->foreignId('assigned_user_id')->nullable()->constrained('users')->nullOnDelete();
+            });
+        }
+
+        if (! Schema::hasIndex('approval_steps', 'approval_steps_assigned_user_index')) {
+            Schema::table('approval_steps', function (Blueprint $table): void {
+                $table->index(['company_id', 'document_type', 'assigned_user_id'], 'approval_steps_assigned_user_index');
+            });
+        }
     }
 
     public function down(): void
     {
+        if (Schema::hasIndex('approval_steps', 'approval_steps_assigned_user_index')) {
+            Schema::table('approval_steps', function (Blueprint $table): void {
+                $table->dropIndex('approval_steps_assigned_user_index');
+            });
+        }
+
         Schema::table('approval_steps', function (Blueprint $table): void {
             $table->dropConstrainedForeignId('assigned_user_id');
             $table->dropConstrainedForeignId('fallback_role_id');

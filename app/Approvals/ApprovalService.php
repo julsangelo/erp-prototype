@@ -49,9 +49,9 @@ class ApprovalService
      *
      * @return list<ApprovalStep>
      */
-    public function start(Approvable $document): array
+    public function start(Approvable $document, ?int $assignedUserId = null): array
     {
-        return DB::transaction(function () use ($document): array {
+        return DB::transaction(function () use ($document, $assignedUserId): array {
             $open = $this->documentQuery($document, anyRevision: true)
                 ->whereIn('status', [ApprovalStepStatus::Waiting, ApprovalStepStatus::Pending])
                 ->lockForUpdate()
@@ -64,15 +64,33 @@ class ApprovalService
             $companyId = Company::current()->id;
             $steps = [];
 
-            $assigned = [];
-
-            foreach ($this->stepRules($document) as $position => $rule) {
-                $target = $this->resolveTarget($document, $rule, $assigned);
-
-                if ($target['assigned_user_id'] !== null) {
-                    $assigned[] = $target['assigned_user_id'];
+            if ($document instanceof AssignedApprovable) {
+                if ($assignedUserId === null) {
+                    throw ValidationException::withMessages(['approval' => 'Assign an eligible reviewer before submitting this request.']);
                 }
 
+                $targets = [[
+                    'approver_type' => ApproverType::User,
+                    'approver_role_id' => null,
+                    'assigned_user_id' => $assignedUserId,
+                    'assigned_as' => ApprovalStep::ASSIGNED_AS_USER,
+                    'fallback_role_id' => null,
+                ]];
+            } else {
+                $targets = [];
+                $assigned = [];
+
+                foreach ($this->stepRules($document) as $rule) {
+                    $target = $this->resolveTarget($document, $rule, $assigned);
+                    $targets[] = $target;
+
+                    if ($target['assigned_user_id'] !== null) {
+                        $assigned[] = $target['assigned_user_id'];
+                    }
+                }
+            }
+
+            foreach ($targets as $position => $target) {
                 $step = new ApprovalStep([
                     'document_type' => $document->approvalDocumentType(),
                     'document_id' => $document->approvalDocumentId(),
@@ -86,11 +104,13 @@ class ApprovalService
                 $steps[] = $step;
             }
 
-            ActivityLogger::record('approval.started', $this->subject($document), "Sent {$document->approvalLabel()} for approval.", [
-                ...$this->context($document),
-                'amount' => $document->approvalAmount(),
-                'steps' => count($steps),
-            ]);
+            if (! $document instanceof AssignedApprovable) {
+                ActivityLogger::record('approval.started', $this->subject($document), "Sent {$document->approvalLabel()} for approval.", [
+                    ...$this->context($document),
+                    'amount' => $document->approvalAmount(),
+                    'steps' => count($steps),
+                ]);
+            }
 
             return $steps;
         }, attempts: 3);
@@ -235,7 +255,11 @@ class ApprovalService
             return false;
         }
 
-        if (in_array($step->assigned_user_id, $this->blockedUserIds($document), true) || ! $this->mayApprove($step->assignedUser, $document)) {
+        $assignee = $step->assignedUser;
+
+        if (in_array($step->assigned_user_id, $this->blockedUserIds($document), true)
+            || ! $this->mayApprove($assignee, $document)
+            || ($document instanceof AssignedApprovable && ($assignee === null || ! $document->permitsAssignedApprover($assignee)))) {
             return false;
         }
 
@@ -297,6 +321,16 @@ class ApprovalService
             throw new AuthorizationException('You do not have permission to approve this document.');
         }
 
+        if ($document instanceof AssignedApprovable) {
+            if ($step->assigned_user_id !== $user->id
+                || ! $this->assigneeAvailable($step, $document)
+                || ! $document->permitsAssignedApprover($user)) {
+                throw new AuthorizationException('Only an eligible reviewer assigned to this step may decide it.');
+            }
+
+            return;
+        }
+
         if ($step->assigned_user_id !== null && $this->assigneeAvailable($step, $document)) {
             if ($step->assigned_user_id !== $user->id) {
                 $name = $step->assignedUser->name ?? 'another person';
@@ -350,12 +384,14 @@ class ApprovalService
                 $next->save();
             }
 
-            ActivityLogger::record('approval.approved', $this->subject($document), "Approved step {$step->step} of {$document->approvalLabel()}.", [
-                ...$this->context($document),
-                'step' => $step->step,
-                'comment' => $step->comment,
-                'fully_approved' => $next === null,
-            ]);
+            if (! $document instanceof AssignedApprovable) {
+                ActivityLogger::record('approval.approved', $this->subject($document), "Approved step {$step->step} of {$document->approvalLabel()}.", [
+                    ...$this->context($document),
+                    'step' => $step->step,
+                    'comment' => $step->comment,
+                    'fully_approved' => $next === null,
+                ]);
+            }
 
             if ($next === null) {
                 $document->onFullyApproved($user);
@@ -389,11 +425,13 @@ class ApprovalService
                 ->where('status', ApprovalStepStatus::Pending)
                 ->update(['status' => ApprovalStepStatus::Skipped->value, 'updated_at' => now()]);
 
-            ActivityLogger::record('approval.rejected', $this->subject($document), "Rejected {$document->approvalLabel()} at step {$step->step}.", [
-                ...$this->context($document),
-                'step' => $step->step,
-                'comment' => $comment,
-            ]);
+            if (! $document instanceof AssignedApprovable) {
+                ActivityLogger::record('approval.rejected', $this->subject($document), "Rejected {$document->approvalLabel()} at step {$step->step}.", [
+                    ...$this->context($document),
+                    'step' => $step->step,
+                    'comment' => $comment,
+                ]);
+            }
 
             $document->onRejected($user, $comment);
 

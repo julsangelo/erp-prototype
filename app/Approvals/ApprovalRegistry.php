@@ -3,6 +3,7 @@
 namespace App\Approvals;
 
 use App\Models\ApprovalStep;
+use App\Models\LeaveRequest;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequest;
 use App\Models\ReceiptApproval;
@@ -30,6 +31,7 @@ class ApprovalRegistry
         'purchase_order' => PurchaseOrder::class,
         'vendor_return' => VendorReturn::class,
         'over_receipt' => ReceiptApproval::class,
+        'leave_request' => LeaveRequest::class,
     ];
 
     /** @var array<string, class-string<Model&Approvable>> */
