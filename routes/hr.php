@@ -16,6 +16,7 @@ use App\Http\Controllers\HumanResources\OrganizationController;
 use App\Http\Controllers\HumanResources\OverviewController;
 use App\Http\Controllers\HumanResources\PayrollGroupController;
 use App\Http\Controllers\HumanResources\ReportingLineController;
+use App\Http\Controllers\HumanResources\TimekeepingController;
 use App\Http\Controllers\HumanResources\WorkScheduleController;
 use Illuminate\Support\Facades\Route;
 
@@ -44,6 +45,11 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
         ->middleware(['can:hr.employees.team.view', 'cache.headers:private;no_store'])->name('my-team.index');
     Route::get('compensation', [EmploymentHistoryController::class, 'compensationIndex'])
         ->middleware('cache.headers:private;no_store')->name('compensation.index');
+
+    Route::get('timekeeping', [TimekeepingController::class, 'index'])
+        ->middleware('cache.headers:private;no_store')->name('timekeeping.index');
+    Route::post('timekeeping/{timekeepingDay}/decision', [TimekeepingController::class, 'decide'])
+        ->middleware('can:hr.timekeeping.approve')->whereNumber('timekeepingDay')->name('timekeeping.decide');
 
     Route::controller(AttendanceController::class)->prefix('attendance')->name('attendance.')
         ->middleware('cache.headers:private;no_store')->group(function (): void {
@@ -189,6 +195,8 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
             Route::patch('{payrollGroup}', 'update')->name('update');
             Route::post('{payrollGroup}/periods', 'storePeriod')->name('periods.store');
             Route::patch('{payrollGroup}/periods/{period}', 'updatePeriod')->name('periods.update');
+            Route::get('{payrollGroup}/periods/{period}/cutoff', [TimekeepingController::class, 'cutoff'])->middleware('cache.headers:private;no_store')->name('periods.cutoff');
+            Route::post('{payrollGroup}/periods/{period}/prepare', [TimekeepingController::class, 'prepare'])->name('periods.prepare');
             Route::post('{payrollGroup}/periods/{period}/lock', 'lockPeriod')->name('periods.lock');
         });
 

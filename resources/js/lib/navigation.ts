@@ -1,3 +1,4 @@
+import { index as hrTimekeeping } from '@/routes/hr/timekeeping';
 import {
     accountingNavIconPaths,
     accountingNavItems,
@@ -148,6 +149,14 @@ export const navItems: NavItem[] = [
         href: () => hrMyTeam().url,
         icon: 'users',
         permission: 'hr.employees.team.view',
+    },
+    {
+        key: 'hr-timekeeping',
+        label: 'Timekeeping',
+        group: 'Human Resources',
+        href: () => hrTimekeeping().url,
+        icon: 'counts',
+        permission: ['hr.timekeeping.view', 'hr.employees.team.view'],
     },
     {
         key: 'hr-attendance',

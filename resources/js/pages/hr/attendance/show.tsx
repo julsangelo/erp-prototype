@@ -37,6 +37,9 @@ type Correction = {
     clock_in_at: string;
     clock_out_at: string;
     reason: string;
+    decision: 'approved' | 'rejected' | null;
+    decision_reason: string | null;
+    adjustment_period_id: number | null;
     actor_id: number;
     created_at: string;
 };
@@ -203,6 +206,7 @@ export default function AttendanceRecord({
                                     <TableHead>Clock-in (UTC)</TableHead>
                                     <TableHead>Clock-out (UTC)</TableHead>
                                     <TableHead>Reason</TableHead>
+                                    <TableHead>Review status</TableHead>
                                     <TableHead>User</TableHead>
                                     <TableHead>Recorded at</TableHead>
                                 </TableRow>
@@ -218,6 +222,17 @@ export default function AttendanceRecord({
                                         </TableCell>
                                         <TableCell className="min-w-48 whitespace-normal">
                                             {correction.reason}
+                                        </TableCell>
+                                        <TableCell>
+                                            {correction.adjustment_period_id
+                                                ? 'Supplemental adjustment'
+                                                : (correction.decision ??
+                                                  'Pending review')}
+                                            {correction.decision_reason && (
+                                                <p>
+                                                    {correction.decision_reason}
+                                                </p>
+                                            )}
                                         </TableCell>
                                         <TableCell>
                                             {correction.actor_id}

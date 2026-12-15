@@ -24,7 +24,7 @@ use stdClass;
  */
 final readonly class AttendanceImports
 {
-    public function __construct(private AttendanceCsv $csv) {}
+    public function __construct(private AttendanceCsv $csv, private Timekeeping $timekeeping) {}
 
     public function preview(Company $company, int $actor, UploadedFile $file, string $timezone): int
     {
@@ -106,11 +106,15 @@ final readonly class AttendanceImports
                     ];
                 }
 
-                $currentEmployeeIds = Employee::query()->forCompany($company)
-                    ->whereIntegerInRaw('id', $employeeIds)->lockForUpdate()->pluck('id')->all();
+                $employees = Employee::query()->forCompany($company)->whereIntegerInRaw('id', $employeeIds)
+                    ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
-                if (array_diff($employeeIds, $currentEmployeeIds) !== []) {
-                    throw ValidationException::withMessages(['batch' => 'An employee changed after validation. Upload the file again to review it.']);
+                foreach ($records as $record) {
+                    $employee = $employees->get($record['employee_id']);
+                    if ($employee === null) {
+                        throw ValidationException::withMessages(['batch' => 'An employee changed after validation. Upload the file again to review it.']);
+                    }
+                    $this->timekeeping->checkImportedPunch($employee, $record['work_date'], $record['clock_in_at'], $record['clock_out_at']);
                 }
 
                 $query->update(['confirmed_fingerprint' => $batch->fingerprint, 'confirmed_at' => now()]);
