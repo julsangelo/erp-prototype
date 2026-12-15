@@ -2,6 +2,7 @@
 
 namespace App\Purchasing;
 
+use App\Accounting\Enums\AccountType;
 use App\Approvals\ApprovalService;
 use App\Inventory\Enums\ItemType;
 use App\Inventory\Enums\LocationType;
@@ -15,6 +16,7 @@ use App\Models\Bom;
 use App\Models\Company;
 use App\Models\DebitMemo;
 use App\Models\Department;
+use App\Models\GlAccount;
 use App\Models\Item;
 use App\Models\Location;
 use App\Models\PurchaseOrder;
@@ -344,6 +346,19 @@ class PurchaseOrderPresenter
             ->get();
 
         return [
+            'expenseAccounts' => GlAccount::query()
+                ->where('company_id', $companyId)
+                ->where('status', 'active')
+                ->where('is_header', false)
+                ->whereIn('type', [AccountType::Expense, AccountType::CostOfSales])
+                ->orderBy('code')
+                ->get(['code', 'name', 'status'])
+                ->map(fn (GlAccount $account): array => [
+                    'code' => $account->code,
+                    'name' => $account->name,
+                    'status' => $account->status->value,
+                ])
+                ->all(),
             'suppliers' => Supplier::query()
                 ->where('company_id', $companyId)
                 ->where(fn ($query) => $query->where('status', 'active')->when($order !== null, fn ($query) => $query->orWhere('id', $order?->supplier_id)))
