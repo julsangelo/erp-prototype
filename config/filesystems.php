@@ -38,6 +38,14 @@ return [
             'report' => false,
         ],
 
+        'employee-documents' => [
+            'driver' => 'local',
+            'root' => storage_path('app/employee-documents'),
+            'visibility' => 'private',
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

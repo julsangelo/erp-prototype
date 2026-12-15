@@ -1,6 +1,8 @@
 <?php
 
 use App\Http\Controllers\HumanResources\EmployeeController;
+use App\Http\Controllers\HumanResources\EmployeeDocumentController;
+use App\Http\Controllers\HumanResources\EmployeeSensitiveRecordController;
 use App\Http\Controllers\HumanResources\EmploymentClassificationController;
 use App\Http\Controllers\HumanResources\JobPositionController;
 use App\Http\Controllers\HumanResources\OrganizationController;
@@ -25,6 +27,27 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
 
         Route::get('{employeeRecord}', 'show')->middleware('can:hr.employees.view')->name('show');
     });
+
+    Route::prefix('employees/{employeeRecord}')->name('employees.')
+        ->whereNumber('employeeRecord')->middleware('cache.headers:private;no_store')
+        ->group(function (): void {
+            Route::controller(EmployeeSensitiveRecordController::class)->group(function (): void {
+                Route::get('private', 'showPrivate')->name('private.show');
+                Route::get('private/reveal', 'revealPrivate')->middleware('can:hr.employees.private.view')->name('private.reveal');
+                Route::patch('private', 'updatePrivate')->middleware('can:hr.employees.private.manage')->name('private.update');
+
+                Route::get('payroll-details', 'showPayroll')->name('payroll-details.show');
+                Route::get('payroll-details/reveal', 'revealPayroll')->middleware('can:hr.payroll.employee_details.view')->name('payroll-details.reveal');
+                Route::patch('payroll-details', 'updatePayroll')->middleware('can:hr.payroll.employee_details.manage')->name('payroll-details.update');
+            });
+
+            Route::controller(EmployeeDocumentController::class)->prefix('private/documents')->name('private.documents.')
+                ->whereNumber('employeeDocument')->group(function (): void {
+                    Route::post('/', 'store')->middleware('can:hr.employees.private.manage')->name('store');
+                    Route::patch('{employeeDocument}', 'update')->middleware('can:hr.employees.private.manage')->name('update');
+                    Route::get('{employeeDocument}/download', 'download')->middleware('can:hr.employees.private.view')->name('download');
+                });
+        });
 
     Route::controller(OrganizationController::class)->group(function (): void {
         Route::get('worksites', 'worksites')->middleware('can:hr.worksites.view')->name('worksites.index');
