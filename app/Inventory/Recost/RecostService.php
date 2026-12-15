@@ -247,7 +247,7 @@ class RecostService
         }, attempts: 3);
     }
 
-    /** @param list<StockBalance> $balances */
+    /** @param array<array-key, StockBalance> $balances */
     private function spreadBalances(array $balances, BigDecimal $average, BigDecimal $target): void
     {
         $stocked = array_values(array_filter($balances, fn (StockBalance $balance): bool => ! BigDecimal::of($balance->qty_on_hand)->isZero()));
