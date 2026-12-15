@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Inventory;
 
+use App\Accounting\ChartResolver;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\InventoryPages;
 use App\Inventory\Enums\RecordStatus;
@@ -57,6 +58,8 @@ class ReportController extends Controller
                 'inventory_value' => $money($total),
                 'item_count' => $data['item_count'],
                 'gl_balance' => $warehouse === null ? $money($data['gl_balance']) : null,
+                // Accounts mapped to the inventory and wip roles (chart of accounts), summed by the GL KPI.
+                'gl_accounts' => implode(', ', app(ChartResolver::class)->mappedCodes(['inventory', 'wip'])),
                 'gl_matches' => $warehouse === null ? $data['gl_balance']->isEqualTo($total) : null,
                 'pending_entries' => $data['pending_entries'],
                 'write_down_needed' => $money($data['write_down_needed']),
