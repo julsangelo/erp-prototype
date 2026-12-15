@@ -6,6 +6,7 @@ import {
     PageHeader,
     SelectBox,
 } from '@/components/inventory/shared';
+import AccountPicker from '@/components/accounting/account-picker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -1100,18 +1101,18 @@ export default function PurchaseOrderFormPage({
                                             label="Expense account"
                                             error={err('expense_account')}
                                         >
-                                            <Input
+                                            <AccountPicker
                                                 id={id('expense_account')}
                                                 value={line.expense_account}
-                                                maxLength={100}
-                                                placeholder="6150 Factory supplies"
-                                                onChange={(event) =>
+                                                options={
+                                                    options.expenseAccounts
+                                                }
+                                                onChange={(value) =>
                                                     setLine(position, {
-                                                        expense_account:
-                                                            event.target.value,
+                                                        expense_account: value,
                                                     })
                                                 }
-                                                aria-invalid={Boolean(
+                                                invalid={Boolean(
                                                     err('expense_account'),
                                                 )}
                                                 className={fieldStyle}

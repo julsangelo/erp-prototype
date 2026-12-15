@@ -277,6 +277,7 @@ export type PurchaseOrderFormProps = {
     } | null;
     defaults: { order_date: string };
     options: {
+        expenseAccounts: { code: string; name: string; status: string }[];
         suppliers: {
             id: number;
             code: string;
