@@ -89,8 +89,7 @@ class JournalEntryController extends Controller
                     'key' => "{$kind}-{$row->id}",
                     'kind' => $kind,
                     'kind_label' => $kind === JournalService::SOURCE_PURCHASING ? 'Purchasing' : 'Inventory',
-                    // Post to GL and Export CSV hand over inventory entries; purchasing entries are listed only.
-                    'selectable' => $kind === JournalService::SOURCE_INVENTORY,
+                    'selectable' => $kind === JournalService::SOURCE_INVENTORY || JournalService::glEnabled(),
                     'date' => CarbonImmutable::parse((string) $row->entry_date)->toDateString(),
                     'source' => $labels[$kind][(int) $row->id] ?? ['label' => '—', 'href' => null],
                     'debit' => $account((string) $row->debit_account),
@@ -113,8 +112,10 @@ class JournalEntryController extends Controller
                 'credit' => $row['credit']->isZero() ? '' : Format::money($row['credit']),
             ], $totals) : null,
             'gl' => ['enabled' => JournalService::glEnabled()],
-            // Post to GL and Export CSV hand over pending inventory entries only.
+            // GL posting handles both sources; CSV export remains inventory-only.
             'handOverPending' => $this->journals->query([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
+            'postPending' => $this->journals->listing([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
+            'exportPending' => $this->journals->query([...$criteria, 'status' => JournalStatus::Pending->value])->count(),
             'batches' => $canPost && $costs ? JournalExportBatch::query()
                 ->with('exporter:id,name')
                 ->where('company_id', Company::current()->id)
@@ -142,7 +143,7 @@ class JournalEntryController extends Controller
         Gate::authorize('accounting.journals.post');
 
         $filters = $this->filters($request);
-        $journals = $this->journals->postToGl($this->actor($request), $this->ids($request), $this->criteria($filters));
+        $journals = $this->journals->postToGl($this->actor($request), $this->ids($request), $this->criteria($filters), $this->purchaseIds($request));
         $count = count($journals);
         Inertia::flash('message', "Posted {$count} ".($count === 1 ? 'journal' : 'journals').' to the general ledger.');
 
@@ -244,6 +245,18 @@ class JournalEntryController extends Controller
             'ids.*' => ['integer', 'min:1'],
         ]);
         $ids = $request->input('ids');
+
+        return is_array($ids) ? array_values(array_unique(array_map('intval', $ids))) : [];
+    }
+
+    /** @return list<int> */
+    private function purchaseIds(Request $request): array
+    {
+        $request->validate([
+            'purchase_ids' => ['nullable', 'array', 'max:1000'],
+            'purchase_ids.*' => ['integer', 'min:1'],
+        ]);
+        $ids = $request->input('purchase_ids');
 
         return is_array($ids) ? array_values(array_unique(array_map('intval', $ids))) : [];
     }

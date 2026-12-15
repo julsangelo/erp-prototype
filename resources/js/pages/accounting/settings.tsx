@@ -47,6 +47,7 @@ export default function AccountingSettings({
         ledger_mode: settings.ledger_mode,
         fiscal_year_start_month: settings.fiscal_year_start_month,
         per_warehouse_accounts: settings.per_warehouse_accounts,
+        books_closed_until: settings.books_closed_until ?? '',
     });
     const errors = form.errors as Record<string, string | undefined>;
 
@@ -141,20 +142,27 @@ export default function AccountingSettings({
                                 </Label>
                                 <Input
                                     id="books-closed"
-                                    value={
-                                        settings.books_closed_until ??
-                                        'Not closed'
+                                    type="date"
+                                    value={form.data.books_closed_until}
+                                    onChange={(event) =>
+                                        form.setData(
+                                            'books_closed_until',
+                                            event.target.value,
+                                        )
                                     }
-                                    disabled
                                     aria-describedby="books-closed-help"
                                     className={fieldStyle}
+                                />
+                                <FieldError
+                                    message={errors.books_closed_until}
                                 />
                                 <p
                                     id="books-closed-help"
                                     className="text-xs text-muted-foreground"
                                 >
-                                    Closing the books comes with the built-in
-                                    ledger.
+                                    Posting to the built-in ledger is blocked on
+                                    or before this date. The close date can only
+                                    move forward.
                                 </p>
                             </div>
                             <div className="grid content-start gap-1.5">

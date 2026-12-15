@@ -25,6 +25,8 @@ use LogicException;
  * @property CarbonInterface $entry_date
  * @property string $debit_account
  * @property string $credit_account
+ * @property int|null $debit_account_id
+ * @property int|null $credit_account_id
  * @property string $amount
  * @property string|null $memo
  * @property JournalStatus $status

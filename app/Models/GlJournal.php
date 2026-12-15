@@ -32,6 +32,12 @@ class GlJournal extends Model
         return $this->hasMany(InventoryJournalEntry::class);
     }
 
+    /** @return HasMany<GlJournalLine, $this> */
+    public function lines(): HasMany
+    {
+        return $this->hasMany(GlJournalLine::class, 'journal_id');
+    }
+
     /** @return array<string, string> */
     protected function casts(): array
     {

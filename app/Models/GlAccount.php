@@ -55,6 +55,10 @@ class GlAccount extends Model
      */
     public function hasJournalLines(?array $statuses = null): bool
     {
+        if (DB::table('gl_journal_lines')->where('company_id', $this->company_id)->where('account_id', $this->id)->exists()) {
+            return true;
+        }
+
         foreach (['inventory_journal_entries', 'purchase_journal_entries'] as $table) {
             $exists = DB::table($table)
                 ->where('company_id', $this->company_id)

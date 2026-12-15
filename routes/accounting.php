@@ -3,6 +3,9 @@
 use App\Http\Controllers\Accounting\AccountingSettingsController;
 use App\Http\Controllers\Accounting\AccountMappingController;
 use App\Http\Controllers\Accounting\ChartOfAccountsController;
+use App\Http\Controllers\Accounting\GeneralLedgerController;
+use App\Http\Controllers\Accounting\OpeningBalanceController;
+use App\Http\Controllers\Accounting\TrialBalanceController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -23,3 +26,8 @@ Route::post('accounting/account-mapping/review/dismiss', [AccountMappingControll
 
 Route::get('settings/accounting', [AccountingSettingsController::class, 'edit'])->name('accounting.settings.edit');
 Route::put('settings/accounting', [AccountingSettingsController::class, 'update'])->name('accounting.settings.update');
+
+Route::get('accounting/general-ledger', [GeneralLedgerController::class, 'index'])->name('accounting.general-ledger.index');
+Route::get('accounting/trial-balance', [TrialBalanceController::class, 'index'])->name('accounting.trial-balance.index');
+Route::get('accounting/opening-balances', [OpeningBalanceController::class, 'index'])->name('accounting.opening-balances.index');
+Route::post('accounting/opening-balances', [OpeningBalanceController::class, 'store'])->name('accounting.opening-balances.store');

@@ -17,13 +17,13 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 /**
  * Settings › Accounting settings: ledger (built-in or external CSV), fiscal year start, accounts per warehouse and
- * the "Load default chart / Add missing accounts for <profile>" action. Books closed up to is shown but not used
- * in phase 1.
+ * the "Load default chart / Add missing accounts for <profile>" action, and the books-closed date.
  */
 class AccountingSettingsController extends Controller
 {
@@ -62,6 +62,31 @@ class AccountingSettingsController extends Controller
             'ledger_mode' => ['required', Rule::enum(LedgerMode::class)],
             'fiscal_year_start_month' => ['required', 'integer', 'min:1', 'max:12'],
             'per_warehouse_accounts' => ['required', 'boolean'],
+            'books_closed_until' => ['sometimes', function (string $attribute, mixed $value, \Closure $fail): void {
+                $closed = AccountingSetting::current()->books_closed_until?->toDateString();
+
+                if (($value === null || $value === '') && $closed !== null) {
+                    $fail("The books are already closed through {$closed}; the close date can only move forward.");
+
+                    return;
+                }
+
+                if ($value === null || $value === '') {
+                    return;
+                }
+
+                if (! is_string($value) || ! CarbonImmutable::hasFormat($value, 'Y-m-d') || CarbonImmutable::parse($value)->toDateString() !== $value) {
+                    $fail('Choose a valid books-closed date.');
+
+                    return;
+                }
+
+                if ($value > CarbonImmutable::today()->toDateString()) {
+                    $fail('The books-closed date cannot be in the future.');
+                } elseif ($closed !== null && $value < $closed) {
+                    $fail("The books are already closed through {$closed}; the close date can only move forward.");
+                }
+            }],
         ], [
             'ledger_mode.*' => 'Choose the built-in general ledger or external accounting software.',
             'fiscal_year_start_month.*' => 'Choose the month the fiscal year starts.',
@@ -71,11 +96,22 @@ class AccountingSettingsController extends Controller
 
         DB::transaction(function () use ($data, $companyId, $request): void {
             $settings = AccountingSetting::query()->whereKey(AccountingSetting::forCompany($companyId)->id)->lockForUpdate()->firstOrFail();
+            $closedUntil = $data['books_closed_until'] ?? $settings->books_closed_until?->toDateString();
+            $previousClose = $settings->books_closed_until?->toDateString();
+
+            if ($previousClose !== null && (! is_string($closedUntil) || $closedUntil < $previousClose)) {
+                throw ValidationException::withMessages(['books_closed_until' => "The books are already closed through {$previousClose}; the close date can only move forward."]);
+            }
+
+            if (is_string($closedUntil) && $closedUntil > CarbonImmutable::today()->toDateString()) {
+                throw ValidationException::withMessages(['books_closed_until' => 'The books-closed date cannot be in the future.']);
+            }
             $before = $this->payload($settings);
             $settings->fill([
                 'ledger_mode' => LedgerMode::from((string) $data['ledger_mode']),
                 'fiscal_year_start_month' => (int) $data['fiscal_year_start_month'],
                 'per_warehouse_accounts' => (bool) $data['per_warehouse_accounts'],
+                'books_closed_until' => $closedUntil,
             ]);
             $settings->updated_by = $request->user()?->id;
             $settings->save();

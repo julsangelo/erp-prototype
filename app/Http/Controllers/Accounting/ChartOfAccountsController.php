@@ -368,6 +368,11 @@ class ChartOfAccountsController extends Controller
             }
         }
 
+        foreach (DB::table('gl_journal_lines')->join('gl_accounts', 'gl_journal_lines.account_id', '=', 'gl_accounts.id')
+            ->where('gl_journal_lines.company_id', $companyId)->distinct()->pluck('gl_accounts.code') as $code) {
+            $used[(string) $code] = true;
+        }
+
         return $used;
     }
 
@@ -404,12 +409,12 @@ class ChartOfAccountsController extends Controller
         $count = 0;
 
         foreach (['inventory_journal_entries', 'purchase_journal_entries'] as $table) {
-            $count += DB::table($table)->where('company_id', $account->company_id)
+            $count += DB::table($table)->where('company_id', $account->company_id)->where('status', '!=', 'posted')
                 ->where(fn ($query) => $query->where('debit_account', $account->code)->orWhere('credit_account', $account->code))
                 ->count();
         }
 
-        return $count;
+        return $count + DB::table('gl_journal_lines')->where('company_id', $account->company_id)->where('account_id', $account->id)->count();
     }
 
     /** @return array<string, mixed> */

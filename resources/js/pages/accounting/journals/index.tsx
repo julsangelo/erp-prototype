@@ -98,7 +98,8 @@ export default function JournalEntries({
     entries,
     totals,
     gl,
-    handOverPending,
+    postPending,
+    exportPending,
     sources,
     batches,
     can,
@@ -110,14 +111,15 @@ export default function JournalEntries({
         | { code: string; name: string; debit: string; credit: string }[]
         | null;
     gl: { enabled: boolean };
-    handOverPending: number;
+    postPending: number;
+    exportPending: number;
     sources: { value: 'inventory' | 'purchasing'; label: string }[];
     batches: Batch[];
     can: { post: boolean; export: boolean };
 }) {
     const { flash, props } = usePage();
     const errors = (props.errors ?? {}) as Record<string, string>;
-    const [selected, setSelected] = useState<number[]>([]);
+    const [selected, setSelected] = useState<string[]>([]);
     const [search, setSearch] = useState(filters.search);
 
     useEffect(() => {
@@ -153,22 +155,34 @@ export default function JournalEntries({
     const pendingOnPage = entries.data.filter(
         (entry) => entry.selectable && entry.status === 'pending',
     );
-    const handOverCount = selected.length || handOverPending;
-    const handOver = (target: typeof postToGl | typeof exportCsv) =>
+    const postCount = selected.length || postPending;
+    const exportCount = selected.length
+        ? selected.filter((key) => key.startsWith('inventory-')).length
+        : exportPending;
+    const handOver = (target: typeof postToGl | typeof exportCsv) => {
+        const inventoryIds = selected
+            .filter((key) => key.startsWith('inventory-'))
+            .map((key) => Number(key.slice('inventory-'.length)));
+        const purchaseIds = selected
+            .filter((key) => key.startsWith('purchasing-'))
+            .map((key) => Number(key.slice('purchasing-'.length)));
         router.post(
             target(),
-            { ...criteria, ids: selected },
+            target === postToGl
+                ? { ...criteria, ids: inventoryIds, purchase_ids: purchaseIds }
+                : { ...criteria, ids: inventoryIds },
             { preserveScroll: true, onSuccess: () => setSelected([]) },
         );
-    const toggle = (id: number) =>
+    };
+    const toggle = (key: string) =>
         setSelected((current) =>
-            current.includes(id)
-                ? current.filter((value) => value !== id)
-                : [...current, id],
+            current.includes(key)
+                ? current.filter((value) => value !== key)
+                : [...current, key],
         );
     const allSelected =
         pendingOnPage.length > 0 &&
-        pendingOnPage.every((entry) => selected.includes(entry.id));
+        pendingOnPage.every((entry) => selected.includes(entry.key));
     const period =
         filters.from || filters.to
             ? (filters.from || '…') + ' – ' + (filters.to || '…')
@@ -189,17 +203,17 @@ export default function JournalEntries({
                                 <ConfirmButton
                                     variant="outline"
                                     label="Export CSV"
-                                    disabled={handOverCount === 0}
-                                    title={`Export ${handOverCount} pending entries?`}
+                                    disabled={exportCount === 0}
+                                    title={`Export ${exportCount} pending inventory entries?`}
                                     description="Exported entries are locked: they can no longer be posted to the GL or exported again. You can download the batch again later."
                                     onConfirm={() => handOver(exportCsv)}
                                 />
                             )}
                             {gl.enabled && (
                                 <ConfirmButton
-                                    label={`Post ${handOverCount} to GL`}
-                                    disabled={handOverCount === 0}
-                                    title={`Post ${handOverCount} entries to the general ledger?`}
+                                    label={`Post ${postCount} to GL`}
+                                    disabled={postCount === 0}
+                                    title={`Post ${postCount} entries to the general ledger?`}
                                     description="Pending entries are grouped into one balanced journal per source document and marked posted. This cannot be undone."
                                     onConfirm={() => handOver(postToGl)}
                                 />
@@ -328,7 +342,7 @@ export default function JournalEntries({
                                                 allSelected
                                                     ? []
                                                     : pendingOnPage.map(
-                                                          (entry) => entry.id,
+                                                          (entry) => entry.key,
                                                       ),
                                             )
                                         }
@@ -359,10 +373,10 @@ export default function JournalEntries({
                                                         entry.id
                                                     }
                                                     checked={selected.includes(
-                                                        entry.id,
+                                                        entry.key,
                                                     )}
                                                     onChange={() =>
-                                                        toggle(entry.id)
+                                                        toggle(entry.key)
                                                     }
                                                 />
                                             )}

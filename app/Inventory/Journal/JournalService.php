@@ -11,6 +11,7 @@ use App\Models\AccountingSetting;
 use App\Models\Company;
 use App\Models\GlAccount;
 use App\Models\GlJournal;
+use App\Models\GlJournalLine;
 use App\Models\InventoryJournalEntry;
 use App\Models\JournalExportBatch;
 use App\Models\ProductionOrder;
@@ -27,12 +28,11 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Hands inventory journal entries over to accounting:
+ * Hands pending inventory and purchasing journal entries over to accounting:
  * - "Post to GL" (only when the ledger is the built-in one) groups pending entries per source document into
- *   one balanced gl_journals row and marks them posted; every account must be ready (active, not a header);
+ *   one balanced gl_journals header with immutable debit / credit lines and marks the sources posted;
  * - "Export CSV" puts pending entries in an export batch and marks them exported.
- * Both are final; amounts and accounts never change. Purchasing entries are listed with them (Source filter) but
- * are handed over from their own documents.
+ * Both are final; amounts and accounts never change.
  *
  * @phpstan-type JournalFilters array{status: string, from: string, to: string, search: string, source?: string}
  */
@@ -160,17 +160,25 @@ class JournalService
      *
      * @param  list<int>  $ids
      * @param  JournalFilters  $filters
+     * @param  list<int>  $purchaseIds
      * @return list<GlJournal>
      */
-    public function postToGl(User $user, array $ids, array $filters): array
+    public function postToGl(User $user, array $ids, array $filters, array $purchaseIds = []): array
     {
         if (! self::glEnabled()) {
             throw new StockRuleException('The ledger is set to external accounting software. Export the entries as CSV instead, or switch to the built-in general ledger in Accounting settings.', 'journals');
         }
 
-        return DB::transaction(function () use ($user, $ids, $filters): array {
-            $entries = $this->lockPending($ids, $filters);
-            $this->assertAccountsReady($entries);
+        return DB::transaction(function () use ($user, $ids, $filters, $purchaseIds): array {
+            $allPending = $ids === [] && $purchaseIds === [];
+            $entries = $this->lockPending($ids, $filters, $allPending || $ids !== []);
+            $purchases = $this->lockPurchasePending($purchaseIds, $filters, $allPending || $purchaseIds !== []);
+            if ($entries->isEmpty() && $purchases->isEmpty()) {
+                throw new StockRuleException('There are no pending entries to post to the GL.', 'journals');
+            }
+            $allEntries = collect([...$entries, ...$purchases]);
+            $this->assertBooksOpen($allEntries);
+            $accountIds = $this->assertAccountsReady($allEntries);
             $groups = [];
 
             foreach ($entries as $entry) {
@@ -178,34 +186,80 @@ class JournalService
                 $groups["{$type}#{$id}"][] = $entry;
             }
 
+            foreach ($purchases as $entry) {
+                $groups["{$entry->source_type}#{$entry->source_id}"][] = $entry;
+            }
+
             $labels = $this->sources->labels($entries);
+            $purchaseLabels = $this->sources->purchaseLabels($purchases);
             $journals = [];
             $now = now();
 
             foreach ($groups as $group) {
                 $first = $group[0];
-                [$type, $sourceId] = $this->sources->groupKey($first);
-                $total = array_reduce($group, fn (BigDecimal $sum, InventoryJournalEntry $entry): BigDecimal => $sum->plus($entry->amount), BigDecimal::zero());
+                [$type, $sourceId] = $first instanceof InventoryJournalEntry
+                    ? $this->sources->groupKey($first)
+                    : [$first->source_type, $first->source_id];
+                $total = array_reduce($group, fn (BigDecimal $sum, InventoryJournalEntry|PurchaseJournalEntry $entry): BigDecimal => $sum->plus($entry->amount), BigDecimal::zero());
+                $dates = array_map(fn (InventoryJournalEntry|PurchaseJournalEntry $entry): string => $entry->entry_date->toDateString(), $group);
+                $sourceLabel = $first instanceof InventoryJournalEntry
+                    ? ($labels[$first->id]['label'] ?? null)
+                    : ($purchaseLabels[$first->id]['label'] ?? null);
                 $journal = GlJournal::query()->create([
                     'company_id' => $first->company_id,
                     'source_type' => $type,
                     'source_id' => $sourceId,
-                    'source_label' => $labels[$first->id]['label'] ?? null,
-                    'entry_date' => max(array_map(fn (InventoryJournalEntry $entry): string => $entry->entry_date->toDateString(), $group)),
+                    'source_label' => $sourceLabel,
+                    'entry_date' => max($dates),
                     'total' => (string) $total->toScale(4),
                     'entry_count' => count($group),
                     'posted_by' => $user->id,
                     'posted_at' => $now,
                 ]);
 
-                InventoryJournalEntry::query()
-                    ->whereIn('id', array_map(fn (InventoryJournalEntry $entry): int => $entry->id, $group))
-                    ->where('status', JournalStatus::Pending)
-                    ->update(['status' => JournalStatus::Posted, 'gl_journal_id' => $journal->id, 'updated_at' => $now]);
+                foreach ($group as $entry) {
+                    if ($entry instanceof InventoryJournalEntry) {
+                        $entry->newQuery()->whereKey($entry->id)->where('status', JournalStatus::Pending)
+                            ->update(['status' => JournalStatus::Posted, 'gl_journal_id' => $journal->id, 'updated_at' => $now]);
+                        $sourceLineType = 'inventory_journal_entry';
+                    } else {
+                        $entry->newQuery()->whereKey($entry->id)->where('status', JournalStatus::Pending)
+                            ->update(['status' => JournalStatus::Posted, 'gl_journal_id' => $journal->id, 'updated_at' => $now]);
+                        $sourceLineType = 'purchase_journal_entry';
+                    }
+                    GlJournalLine::query()->insert([
+                        [
+                            'company_id' => $entry->company_id,
+                            'journal_id' => $journal->id,
+                            'account_id' => $entry->debit_account_id ?? $accountIds[$entry->debit_account],
+                            'entry_date' => $entry->entry_date->toDateString(),
+                            'debit' => $entry->amount,
+                            'credit' => '0.0000',
+                            'memo' => $entry->memo,
+                            'source_line_type' => $sourceLineType,
+                            'source_line_id' => $entry->id,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ],
+                        [
+                            'company_id' => $entry->company_id,
+                            'journal_id' => $journal->id,
+                            'account_id' => $entry->credit_account_id ?? $accountIds[$entry->credit_account],
+                            'entry_date' => $entry->entry_date->toDateString(),
+                            'debit' => '0.0000',
+                            'credit' => $entry->amount,
+                            'memo' => $entry->memo,
+                            'source_line_type' => $sourceLineType,
+                            'source_line_id' => $entry->id,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ],
+                    ]);
+                }
                 $journals[] = $journal;
             }
 
-            ActivityLogger::record('accounting.journals.posted', null, 'Posted '.count($entries).' journal entries to the GL in '.count($journals).' journal(s).', [
+            ActivityLogger::record('accounting.journals.posted', null, 'Posted '.$allEntries->count().' journal entries to the GL in '.count($journals).' journal(s).', [
                 'gl_journal_ids' => array_map(fn (GlJournal $journal): int => $journal->id, $journals),
             ]);
 
@@ -213,13 +267,31 @@ class JournalService
         }, attempts: 3);
     }
 
+    /** @param  iterable<InventoryJournalEntry|PurchaseJournalEntry>  $entries */
+    private function assertBooksOpen(iterable $entries): void
+    {
+        $settings = AccountingSetting::query()->where('company_id', Company::current()->id)->lockForUpdate()->firstOrFail();
+        $closedUntil = $settings->books_closed_until;
+
+        if ($closedUntil === null) {
+            return;
+        }
+
+        foreach ($entries as $entry) {
+            if ($entry->entry_date->lessThanOrEqualTo($closedUntil)) {
+                throw new StockRuleException('The books are closed through '.$closedUntil->toDateString().'. These entries include an earlier date; reopen or correct the period before posting.', 'journals');
+            }
+        }
+    }
+
     /**
      * Every account of the entries must be in the chart, active and not a header. Needs-review accounts (codes
      * found in old journals) wait until someone reviews them.
      *
-     * @param  Collection<int, InventoryJournalEntry>  $entries
+     * @param  iterable<InventoryJournalEntry|PurchaseJournalEntry>  $entries
+     * @return array<string, int> account code to account id
      */
-    private function assertAccountsReady(Collection $entries): void
+    private function assertAccountsReady(iterable $entries): array
     {
         $codes = [];
 
@@ -237,6 +309,8 @@ class JournalService
                 throw AccountingException::notReady((string) $code);
             }
         }
+
+        return $accounts->mapWithKeys(fn (GlAccount $account): array => [$account->code => $account->id])->all();
     }
 
     /**
@@ -308,11 +382,11 @@ class JournalService
      * @param  JournalFilters  $filters
      * @return Collection<int, InventoryJournalEntry>
      */
-    private function lockPending(array $ids, array $filters): Collection
+    private function lockPending(array $ids, array $filters, bool $includeAll = true): Collection
     {
-        $query = $ids === []
+        $query = $ids === [] && $includeAll
             ? $this->query([...$filters, 'status' => JournalStatus::Pending->value])
-            : InventoryJournalEntry::query()->where('company_id', Company::current()->id)->whereIn('id', $ids);
+            : InventoryJournalEntry::query()->where('company_id', Company::current()->id)->when($ids === [], fn (Builder $query) => $query->whereRaw('1 = 0'), fn (Builder $query) => $query->whereIn('id', $ids));
         $entries = $query->orderBy('id')->lockForUpdate()->get();
 
         if ($ids !== [] && ($entries->count() !== count(array_unique($ids)) || $entries->contains(fn (InventoryJournalEntry $entry): bool => $entry->status !== JournalStatus::Pending))) {
@@ -321,6 +395,27 @@ class JournalService
 
         if ($entries->isEmpty()) {
             throw new StockRuleException('There are no pending entries to hand over.', 'journals');
+        }
+
+        return $entries;
+    }
+
+    /** @param  list<int>  $ids
+     * @param  JournalFilters  $filters
+     * @return Collection<int, PurchaseJournalEntry>
+     */
+    private function lockPurchasePending(array $ids, array $filters, bool $includeAll = true): Collection
+    {
+        $query = $ids === [] && $includeAll
+            ? $this->purchaseQuery([...$filters, 'status' => JournalStatus::Pending->value])
+            : PurchaseJournalEntry::query()->where('company_id', Company::current()->id)->when($ids === [], fn (Builder $query) => $query->whereRaw('1 = 0'), fn (Builder $query) => $query->whereIn('id', $ids));
+        if ($ids === [] && ($filters['source'] ?? '') === self::SOURCE_INVENTORY) {
+            $query->whereRaw('1 = 0');
+        }
+        $entries = $query->orderBy('id')->lockForUpdate()->get();
+
+        if ($ids !== [] && ($entries->count() !== count(array_unique($ids)) || $entries->contains(fn (PurchaseJournalEntry $entry): bool => $entry->status !== JournalStatus::Pending))) {
+            throw new StockRuleException('Some selected purchasing entries are already posted. Refresh the list and try again.', 'journals');
         }
 
         return $entries;
