@@ -13,6 +13,7 @@ import type { RecostNavIcon } from '@/lib/recost-navigation';
 import { index as activity } from '@/routes/activity';
 import { overview as hrOverview } from '@/routes/hr';
 import { index as hrDepartments } from '@/routes/hr/departments';
+import { index as hrEmployees } from '@/routes/hr/employees';
 import { index as hrEmploymentClassifications } from '@/routes/hr/employment-classifications';
 import { index as hrPayrollGroups } from '@/routes/hr/payroll-groups';
 import { index as hrPositions } from '@/routes/hr/positions';
@@ -114,6 +115,14 @@ export const navItems: NavItem[] = [
         href: () => hrOverview().url,
         icon: 'users',
         permission: 'hr.overview.view',
+    },
+    {
+        key: 'hr-employees',
+        label: 'Employees',
+        group: 'Human Resources',
+        href: () => hrEmployees().url,
+        icon: 'users',
+        permission: 'hr.employees.view',
     },
     {
         key: 'hr-worksites',
