@@ -2,6 +2,7 @@
 
 namespace App\Inventory;
 
+use App\Accounting\ChartResolver;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\ItemClass;
 use App\Inventory\Enums\JournalStatus;
@@ -10,7 +11,6 @@ use App\Inventory\Exceptions\StockRuleException;
 use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Models\Company;
 use App\Models\InventoryJournalEntry;
-use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemNrvEstimate;
 use App\Models\ProductionOrder;
@@ -32,10 +32,10 @@ use Illuminate\Support\Facades\DB;
  */
 class InventoryReportService
 {
-    /** Contra-inventory account credited by NRV write-downs. */
+    /** Legacy default of the contra-inventory account; the write_down_allowance role mapping is read instead. */
     public const string ALLOWANCE_ACCOUNT = '1149';
 
-    /** Inventory GL accounts reconciled on the valuation report. */
+    /** Legacy inventory accounts; the valuation report now reconciles the accounts mapped to inventory and wip. */
     public const array INVENTORY_ACCOUNTS = ['1140', '1150', '1160'];
 
     /** Stock-holding location types: internal, transit and subcontractor (owned stock held at a supplier). */
@@ -136,7 +136,7 @@ class InventoryReportService
         }
 
         usort($nrvRows, fn (array $a, array $b): int => $b['write_down']->compareTo($a['write_down']) ?: strcmp($a['item']->sku, $b['item']->sku));
-        $allowance = $this->accountBalance([self::ALLOWANCE_ACCOUNT], $asOf)->negated();
+        $allowance = $this->accountBalance(app(ChartResolver::class)->mappedCodes(['write_down_allowance']), $asOf)->negated();
         [$slowValue, $slowCount] = $this->slowMoving($stock, $asOf);
         $needed = $required->minus($allowance);
 
@@ -171,6 +171,11 @@ class InventoryReportService
     public function wipAsOf(string $asOf, ?int $warehouseId = null): array
     {
         $accounts = $this->wipAccounts();
+
+        if ($accounts === []) {
+            return [];
+        }
+
         $marks = implode(', ', array_fill(0, count($accounts), '?'));
         $rows = DB::table('inventory_journal_entries as j')
             ->leftJoin('stock_documents as d', 'd.id', '=', 'j.stock_document_id')
@@ -275,8 +280,8 @@ class InventoryReportService
                 'stock_document_id' => null,
                 'stock_move_id' => null,
                 'entry_date' => $today,
-                'debit_account' => InventorySetting::current()->defaultAccounts()[AccountRole::WriteDown->value],
-                'credit_account' => self::ALLOWANCE_ACCOUNT,
+                'debit_account' => app(ChartResolver::class)->code(AccountRole::WriteDown->value),
+                'credit_account' => app(ChartResolver::class)->code('write_down_allowance'),
                 'amount' => (string) $needed->toScale(4),
                 'memo' => "NRV write-down as of {$today}",
                 'status' => JournalStatus::Pending,
@@ -449,26 +454,20 @@ class InventoryReportService
         ];
     }
 
-    /** @return list<string> */
+    /**
+     * Accounts behind the "GL" KPI: every account mapped to the inventory or wip role (company default and overrides).
+     *
+     * @return list<string>
+     */
     private function inventoryAccounts(): array
     {
-        $defaults = InventorySetting::current()->defaultAccounts();
-
-        return array_values(array_unique([...self::INVENTORY_ACCOUNTS, $defaults[AccountRole::Inventory->value], $defaults[AccountRole::Wip->value]]));
+        return app(ChartResolver::class)->mappedCodes([AccountRole::Inventory->value, AccountRole::Wip->value]);
     }
 
-    /** @return list<string> */
+    /** @return list<string> every account mapped to the wip role */
     private function wipAccounts(): array
     {
-        $categoryAccounts = DB::table('item_categories')
-            ->where('company_id', Company::current()->id)
-            ->whereNotNull('wip_account')
-            ->distinct()
-            ->pluck('wip_account')
-            ->map(fn ($account): string => (string) $account)
-            ->all();
-
-        return array_values(array_unique(['1160', InventorySetting::current()->defaultAccounts()[AccountRole::Wip->value], ...$categoryAccounts]));
+        return app(ChartResolver::class)->mappedCodes([AccountRole::Wip->value]);
     }
 
     /**

@@ -191,7 +191,7 @@ class VendorReturnPresenter
             'stages' => $this->stages($return, $memos->first()),
             'approval' => array_values($this->approvals->steps($return)->map(fn (ApprovalStep $step): array => [
                 'step' => $step->step,
-                'role_name' => $step->approverRole?->name,
+                'role_name' => $step->targetLabel(),
                 'approver_name' => $step->approver?->name,
                 'status_label' => $step->status->label(),
                 'acted_at' => $step->acted_at?->toIso8601String(),

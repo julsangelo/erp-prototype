@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Approvals\Approvable;
+use App\Approvals\HasApprovalRequester;
 use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\PurchaseRequestSource;
 use App\Purchasing\Enums\PurchaseRequestStatus;
@@ -40,7 +41,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Collection<int, PurchaseRequestLine> $lines
  */
 #[Fillable(['department_id', 'needed_by', 'notes'])]
-class PurchaseRequest extends Model implements Approvable
+class PurchaseRequest extends Model implements Approvable, HasApprovalRequester
 {
     protected $attributes = [
         'source' => 'manual',
@@ -109,6 +110,12 @@ class PurchaseRequest extends Model implements Approvable
     public function approvalDepartmentId(): ?int
     {
         return $this->department_id;
+    }
+
+    /** Who asked for the goods: the requester, else whoever created the request. */
+    public function approvalRequesterId(): ?int
+    {
+        return $this->requested_by ?? $this->created_by;
     }
 
     /**
