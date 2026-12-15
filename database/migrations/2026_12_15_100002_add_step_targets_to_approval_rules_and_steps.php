@@ -49,6 +49,12 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (Schema::hasIndex('approval_steps', 'approval_steps_assigned_user_index')) {
+            Schema::table('approval_steps', function (Blueprint $table): void {
+                $table->dropIndex('approval_steps_assigned_user_index');
+            });
+        }
+
         Schema::table('approval_steps', function (Blueprint $table): void {
             $table->dropConstrainedForeignId('assigned_user_id');
             $table->dropConstrainedForeignId('fallback_role_id');
