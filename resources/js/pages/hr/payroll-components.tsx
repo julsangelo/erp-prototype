@@ -257,9 +257,9 @@ function ComponentForm({
                                 />
                             </div>
                             <p className="text-sm text-muted-foreground">
-                                Contribution definitions require a configured
-                                value. Other components may get their value from
-                                payroll inputs.
+                                Statutory contribution components use the
+                                applicable rule version. Leave their configured
+                                amount or rate blank.
                             </p>
                             <ConfigurationSelect
                                 name="tax_treatment"

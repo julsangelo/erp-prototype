@@ -9,6 +9,7 @@ use App\Models\PayrollComponent;
 use App\Models\PayrollGroup;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
+use App\Models\PayrollStatutoryRuleVersion;
 use App\Models\User;
 use App\Support\EmployeeSensitiveRecords;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -119,7 +120,8 @@ class PayrollRunTest extends TestCase
                     && $messages->contains(fn (string $message): bool => str_contains($message, 'Tax identification number (TIN)'))
                     && $messages->contains('BASIC (2027-01-01) has unknown tax treatment.')
                     && $messages->contains('BASIC (2027-01-01) has unknown contribution-basis treatment.')
-                    && $messages->contains("SSS is missing an effective employer liability contribution rule on {$payDate}.");
+                    && $messages->contains("SSS is missing an effective employer liability contribution component on {$payDate}.")
+                    && $messages->contains('SSS has no verified monthly statutory rule for '.$period->cutoff_start->format('Y-m').'.');
             }));
 
         $this->actingAs(User::factory()->withRole('finance')->create())->get($url)
@@ -154,12 +156,21 @@ class PayrollRunTest extends TestCase
         app(EmployeeSensitiveRecords::class)->save($employee, EmployeeSensitiveRecords::PAYROLL_DETAILS, [
             'tin' => '123456789', 'sss' => '1234567890', 'philhealth' => '123456789012', 'pag_ibig' => '012345678901',
         ]);
-        PayrollComponent::factory()->create();
+        $basic = PayrollComponent::factory()->create();
+        foreach (['sss', 'philhealth', 'pag_ibig', 'bir'] as $agency) {
+            PayrollStatutoryRuleVersion::factory()->verified()->create([
+                'agency' => $agency,
+                'rule_type' => $agency === 'bir' ? 'compensation_withholding' : 'contribution',
+                'table_frequency' => $agency === 'bir' ? $group->frequency : 'monthly',
+                'distribution' => $agency === 'bir' ? 'per_period' : 'month_end',
+                'earning_treatments' => [['component_id' => $basic->id, 'treatment' => 'included']],
+            ]);
+        }
         foreach (['sss', 'philhealth', 'pag_ibig'] as $scheme) {
             foreach (['employee_contribution' => 'deduction', 'employer_contribution' => 'employer_liability'] as $category => $classification) {
                 PayrollComponent::factory()->create([
                     'category' => $category, 'classification' => $classification, 'contribution_scheme' => $scheme,
-                    'value_units' => '1250', 'tax_treatment' => 'not_applicable', 'contribution_treatment' => 'not_applicable',
+                    'tax_treatment' => 'not_applicable', 'contribution_treatment' => 'not_applicable',
                 ]);
             }
         }

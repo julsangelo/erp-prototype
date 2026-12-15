@@ -139,6 +139,8 @@ class PermissionsTest extends TestCase
             'hr.payroll.components.manage',
             'hr.payroll.employee_details.manage',
             'hr.payroll.employee_details.view',
+            'hr.payroll.rules.manage',
+            'hr.payroll.rules.view',
             'hr.payroll.runs.manage',
             'hr.payroll.runs.view',
             'hr.payroll.settings.manage',
@@ -153,6 +155,8 @@ class PermissionsTest extends TestCase
         $finance = User::factory()->withRole('finance')->create();
         $this->assertTrue($finance->can('hr.payroll.audit.view'));
         $this->assertTrue($finance->can('hr.payroll.runs.view'));
+        $this->assertTrue($finance->can('hr.payroll.rules.view'));
+        $this->assertFalse($finance->can('hr.payroll.rules.manage'));
         $this->assertFalse($finance->can('hr.payroll.runs.manage'));
         $this->assertFalse($finance->can('hr.payroll.components.manage'));
 

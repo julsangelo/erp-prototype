@@ -24,6 +24,7 @@ import { index as hrLeaveRequests } from '@/routes/hr/leave-requests';
 import { index as hrLeaveTypes } from '@/routes/hr/leave-types';
 import { index as hrMyTeam } from '@/routes/hr/my-team';
 import { index as hrPayrollComponents } from '@/routes/hr/payroll-components';
+import { index as hrPayrollRules } from '@/routes/hr/payroll-rules';
 import { index as hrPayrollRuns } from '@/routes/hr/payroll-runs';
 import { index as hrPayrollGroups } from '@/routes/hr/payroll-groups';
 import { index as hrPositions } from '@/routes/hr/positions';
@@ -266,6 +267,14 @@ export const navItems: NavItem[] = [
         href: () => hrPayrollComponents().url,
         icon: 'settings',
         permission: 'hr.payroll.components.manage',
+    },
+    {
+        key: 'hr-payroll-rules',
+        label: 'Statutory payroll rules',
+        group: 'Human Resources',
+        href: () => hrPayrollRules().url,
+        icon: 'settings',
+        permission: 'hr.payroll.rules.view',
     },
     {
         key: 'hr-payroll-groups',

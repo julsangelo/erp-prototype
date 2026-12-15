@@ -41,7 +41,7 @@ class SavePayrollComponentRequest extends FormRequest
             'label' => ['required', 'string', 'max:255'],
             'category' => $component instanceof PayrollComponent ? ['missing'] : ['required', Rule::in(array_keys(PayrollComponent::CATEGORIES))],
             'calculation_mode' => ['required', Rule::in(array_keys(PayrollComponent::MODES))],
-            'value' => [$contribution ? 'required' : 'nullable', 'string', 'regex:/\A[0-9]{1,14}(?:\.[0-9]{1,4})?\z/'],
+            'value' => ['nullable', 'string', 'regex:/\A[0-9]{1,14}(?:\.[0-9]{1,4})?\z/'],
             'tax_treatment' => ['required', Rule::in(array_keys(PayrollComponent::TAX))],
             'contribution_treatment' => ['required', Rule::in(array_keys(PayrollComponent::BASIS))],
             'contribution_scheme' => [$contribution ? 'required' : 'prohibited', 'nullable', Rule::in(array_keys(PayrollComponent::CONTRIBUTION_SCHEMES))],

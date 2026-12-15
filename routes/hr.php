@@ -17,6 +17,7 @@ use App\Http\Controllers\HumanResources\OverviewController;
 use App\Http\Controllers\HumanResources\PayrollComponentController;
 use App\Http\Controllers\HumanResources\PayrollGroupController;
 use App\Http\Controllers\HumanResources\PayrollRunController;
+use App\Http\Controllers\HumanResources\PayrollStatutoryRuleController;
 use App\Http\Controllers\HumanResources\ReportingLineController;
 use App\Http\Controllers\HumanResources\TimekeepingController;
 use App\Http\Controllers\HumanResources\WorkScheduleController;
@@ -194,6 +195,20 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
             Route::post('/', 'store')->name('store');
             Route::get('{payrollComponent}', 'show')->name('show');
             Route::patch('{payrollComponent}', 'update')->name('update');
+        });
+
+    Route::controller(PayrollStatutoryRuleController::class)->prefix('payroll-rules')->name('payroll-rules.')
+        ->middleware('cache.headers:private;no_store')->group(function (): void {
+            Route::middleware('can:hr.payroll.rules.view')->group(function (): void {
+                Route::get('/', 'index')->name('index');
+                Route::get('{payrollStatutoryRuleVersion}', 'show')->whereNumber('payrollStatutoryRuleVersion')->name('show');
+            });
+            Route::middleware('can:hr.payroll.rules.manage')->group(function (): void {
+                Route::post('/', 'store')->name('store');
+                Route::patch('{payrollStatutoryRuleVersion}', 'update')->whereNumber('payrollStatutoryRuleVersion')->name('update');
+                Route::patch('{payrollStatutoryRuleVersion}/verify', 'verify')->whereNumber('payrollStatutoryRuleVersion')->name('verify');
+                Route::patch('{payrollStatutoryRuleVersion}/retire', 'retire')->whereNumber('payrollStatutoryRuleVersion')->name('retire');
+            });
         });
 
     Route::controller(PayrollRunController::class)->prefix('payroll-runs')->name('payroll-runs.')

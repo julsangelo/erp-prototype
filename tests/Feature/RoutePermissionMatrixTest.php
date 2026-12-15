@@ -36,6 +36,7 @@ use App\Models\PayrollComponent;
 use App\Models\PayrollGroup;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
+use App\Models\PayrollStatutoryRuleVersion;
 use App\Models\Permission;
 use App\Models\ProductionOrder;
 use App\Models\ReasonCode;
@@ -236,6 +237,12 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.payroll-components.show' => ['get', 'hr.payroll.components.manage'],
             'hr.payroll-components.store' => ['post', 'hr.payroll.components.manage'],
             'hr.payroll-components.update' => ['patch', 'hr.payroll.components.manage'],
+            'hr.payroll-rules.index' => ['get', 'hr.payroll.rules.view'],
+            'hr.payroll-rules.show' => ['get', 'hr.payroll.rules.view'],
+            'hr.payroll-rules.store' => ['post', 'hr.payroll.rules.manage'],
+            'hr.payroll-rules.update' => ['patch', 'hr.payroll.rules.manage'],
+            'hr.payroll-rules.verify' => ['patch', 'hr.payroll.rules.manage'],
+            'hr.payroll-rules.retire' => ['patch', 'hr.payroll.rules.manage'],
             'hr.payroll-runs.index' => ['get', 'hr.payroll.runs.view'],
             'hr.payroll-runs.create' => ['get', 'hr.payroll.runs.manage'],
             'hr.payroll-runs.show' => ['get', 'hr.payroll.runs.view'],
@@ -482,6 +489,24 @@ class RoutePermissionMatrixTest extends TestCase
         return $dataName;
     }
 
+    /** @return array<string, mixed> */
+    private function payrollRulePayload(): array
+    {
+        return [
+            'agency' => 'sss', 'table_frequency' => 'monthly',
+            'effective_from' => '2027-01-01', 'effective_until' => '2027-01-31',
+            'distribution' => 'month_end', 'rounding_mode' => 'half_up', 'rounding_scale' => 2,
+            'source_url' => 'https://example.test/synthetic-table',
+            'source_reference' => 'Synthetic route matrix fixture',
+            'source_published_on' => '2024-01-01', 'source_effective_on' => '2027-01-01',
+            'source_coverage_until' => '2027-01-31',
+            'brackets' => [[
+                'lower' => '0', 'employee_amount' => '1', 'employer_amount' => '2',
+                'employee_mpf' => '0', 'employer_mpf' => '0', 'ec_amount' => '0',
+            ]],
+        ];
+    }
+
     /** @return array{payroll_group_id: int, payroll_period_id: int, run_type: string} */
     private function payrollRunPayload(): array
     {
@@ -629,6 +654,9 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.positions.update', 'hr.positions.deactivate' => route($name, JobPosition::factory()->create()),
             'hr.employment-classifications.update' => route($name, EmploymentClassification::factory()->create()),
             'hr.payroll-components.show', 'hr.payroll-components.update' => route($name, PayrollComponent::factory()->create()),
+            'hr.payroll-rules.show', 'hr.payroll-rules.update' => route($name, PayrollStatutoryRuleVersion::factory()->create()),
+            'hr.payroll-rules.verify' => route($name, PayrollStatutoryRuleVersion::factory()->create($this->payrollRulePayload())),
+            'hr.payroll-rules.retire' => route($name, PayrollStatutoryRuleVersion::factory()->verified()->create()),
             'hr.payroll-runs.show', 'hr.payroll-runs.refresh-inputs' => route($name, PayrollRun::factory()->create()),
             'hr.payroll-groups.show', 'hr.payroll-groups.update', 'hr.payroll-groups.periods.store' => route($name, PayrollGroup::factory()->create()),
             'hr.payroll-groups.periods.update', 'hr.payroll-groups.periods.lock', 'hr.payroll-groups.periods.cutoff', 'hr.payroll-groups.periods.prepare' => $this->payrollPeriodUrl($name),
@@ -752,6 +780,9 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employment-classifications.update' => ['name' => 'Matrix classification', 'is_active' => false],
             'hr.payroll-components.store' => ['code' => 'MATRIX', 'category' => 'basic_pay', ...$this->payrollComponentPayload()],
             'hr.payroll-components.update' => $this->payrollComponentPayload(),
+            'hr.payroll-rules.store' => $this->payrollRulePayload(),
+            'hr.payroll-rules.update' => [...$this->payrollRulePayload(), 'revision' => 1],
+            'hr.payroll-rules.verify' => ['revision' => 1, 'verification_notes' => 'Synthetic route permission fixture.'],
             'hr.payroll-runs.store' => $this->payrollRunPayload(),
             'hr.payroll-runs.refresh-inputs' => ['revision' => 1],
             'hr.payroll-groups.store' => ['code' => 'MATRIX', ...$this->payrollGroupPayload()],
