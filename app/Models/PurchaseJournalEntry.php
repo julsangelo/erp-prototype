@@ -21,9 +21,12 @@ use LogicException;
  * @property CarbonInterface $entry_date
  * @property string $debit_account
  * @property string $credit_account
+ * @property int|null $debit_account_id
+ * @property int|null $credit_account_id
  * @property string $amount
  * @property string|null $memo
  * @property JournalStatus $status
+ * @property int|null $gl_journal_id
  * @property int|null $created_by
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
@@ -44,7 +47,7 @@ class PurchaseJournalEntry extends Model
         $connection = $this->getConnection();
 
         return (new AppendOnlyQueryBuilder($connection, $connection->getQueryGrammar(), $connection->getPostProcessor()))
-            ->allowUpdatesOf(['status', 'updated_at']);
+            ->allowUpdatesOf(['status', 'gl_journal_id', 'updated_at']);
     }
 
     protected static function booted(): void
@@ -69,6 +72,7 @@ class PurchaseJournalEntry extends Model
             'entry_date' => 'date',
             'amount' => 'decimal:4',
             'status' => JournalStatus::class,
+            'gl_journal_id' => 'integer',
             'created_by' => 'integer',
         ];
     }

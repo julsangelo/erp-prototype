@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int $company_id
  * @property LedgerMode $ledger_mode
  * @property int $fiscal_year_start_month
- * @property CarbonInterface|null $books_closed_until Not used in phase 1.
+ * @property CarbonInterface|null $books_closed_until Transactions dated through this day cannot be posted to the GL.
  * @property bool $per_warehouse_accounts
  * @property string|null $chart_profile Profile the chart was last seeded from.
  * @property CarbonInterface|null $chart_seeded_at

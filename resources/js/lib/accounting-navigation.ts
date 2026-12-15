@@ -2,6 +2,9 @@ import type { NavItem } from '@/lib/navigation';
 import { index as chartOfAccounts } from '@/routes/accounting/accounts';
 import { index as accountMapping } from '@/routes/accounting/mapping';
 import { edit as accountingSettings } from '@/routes/accounting/settings';
+import { index as generalLedger } from '@/routes/accounting/general-ledger';
+import { index as trialBalance } from '@/routes/accounting/trial-balance';
+import { index as openingBalances } from '@/routes/accounting/opening-balances';
 
 export type AccountingNavIcon = 'chart' | 'mapping' | 'ledger-settings';
 
@@ -21,6 +24,30 @@ export const accountingNavItems: NavItem[] = [
         href: () => accountMapping().url,
         icon: 'mapping',
         permission: 'accounting.ledger.view',
+    },
+    {
+        key: 'generalledger',
+        label: 'General ledger',
+        group: 'Accounting',
+        href: () => generalLedger().url,
+        icon: 'chart',
+        permission: 'accounting.ledger.view',
+    },
+    {
+        key: 'trialbalance',
+        label: 'Trial balance',
+        group: 'Accounting',
+        href: () => trialBalance().url,
+        icon: 'chart',
+        permission: 'accounting.ledger.view',
+    },
+    {
+        key: 'openingbalances',
+        label: 'GL opening balances',
+        group: 'Accounting',
+        href: () => openingBalances().url,
+        icon: 'chart',
+        permission: 'accounting.journals.post',
     },
     {
         key: 'accsettings',

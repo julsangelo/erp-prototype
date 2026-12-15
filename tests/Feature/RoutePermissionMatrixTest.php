@@ -336,6 +336,10 @@ class RoutePermissionMatrixTest extends TestCase
             'accounting.mapping.dismiss-review' => ['post', 'accounting.accounts.manage'],
             'accounting.settings.edit' => ['get', 'accounting.settings.manage'],
             'accounting.settings.update' => ['put', 'accounting.settings.manage'],
+            'accounting.general-ledger.index' => ['get', 'accounting.ledger.view'],
+            'accounting.trial-balance.index' => ['get', 'accounting.ledger.view'],
+            'accounting.opening-balances.index' => ['get', 'accounting.journals.post'],
+            'accounting.opening-balances.store' => ['post', 'accounting.journals.post'],
         ];
     }
 
