@@ -30,7 +30,7 @@ Accounting A1-2 is in progress as PR #38. PRs #25–28 and #30–32 were authore
 | Purchasing                | [#34](https://github.com/julsangelo/erp-prototype/pull/34)                                                                                                                        | Merged chart-of-accounts picker for PO expense lines.                                                 |
 | Project status            | [#35](https://github.com/julsangelo/erp-prototype/pull/35)                                                                                                                        | This refreshed status snapshot.                                                                       |
 | Inventory recost          | [#36](https://github.com/julsangelo/erp-prototype/pull/36), [#37](https://github.com/julsangelo/erp-prototype/pull/37)                                                            | RC-2 and RC-3 automatic queueing/nightly worker merged.                                               |
-| Accounting                | [#38](https://github.com/julsangelo/erp-prototype/pull/38)                                                                                                                        | A1-2: built-in GL lines, reports, opening balances and books-closed posting lock.                      |
+| Accounting                | [#38](https://github.com/julsangelo/erp-prototype/pull/38)                                                                                                                        | A1-2: built-in GL lines, reports, opening balances and books-closed posting lock.                     |
 
 PRs #25–37 listed above are merged; #38 is the active priority implementation.
 
