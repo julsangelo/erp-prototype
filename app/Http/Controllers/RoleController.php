@@ -67,7 +67,9 @@ class RoleController extends Controller
             ]);
             $role->save();
             $role->permissions()->sync(
-                Permission::query()->whereIn('key', $permissionKeys)->pluck('id')->all(),
+                Permission::query()->whereIn('key', $permissionKeys)->pluck('id')
+                    ->merge($role->permissions()->whereIn('key', array_keys(PermissionCatalogue::LEGACY_HR_GRANTS))->pluck('permissions.id'))
+                    ->all(),
             );
 
             $after = $this->auditSnapshot($role);
@@ -133,7 +135,7 @@ class RoleController extends Controller
     /** @return list<string> */
     private function permissionKeysOf(Role $role): array
     {
-        return array_values($role->permissions->sortBy('id')->map(fn (Permission $permission): string => $permission->key)->all());
+        return array_values($role->permissions->sortBy('id')->pluck('key')->diff(array_keys(PermissionCatalogue::LEGACY_HR_GRANTS))->all());
     }
 
     /** @return array{name: string, description: string|null, permissions: list<string>} */
@@ -159,7 +161,7 @@ class RoleController extends Controller
         $details = PermissionCatalogue::details();
         $grouped = [];
 
-        foreach (Permission::query()->orderBy('id')->get() as $permission) {
+        foreach (Permission::query()->whereNotIn('key', array_keys(PermissionCatalogue::LEGACY_HR_GRANTS))->orderBy('id')->get() as $permission) {
             $grouped[$permission->group][] = [
                 'key' => $permission->key,
                 'label' => $permission->label,

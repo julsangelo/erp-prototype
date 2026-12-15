@@ -10,10 +10,15 @@ use Illuminate\Support\Facades\DB;
  */
 class PermissionSynchronizer
 {
-    public function sync(): void
+    /** @param list<string>|null $newPermissionKeys */
+    public function sync(?array $newPermissionKeys = null): void
     {
-        DB::transaction(function (): void {
+        DB::transaction(function () use ($newPermissionKeys): void {
             $permissions = PermissionCatalogue::permissions();
+            if ($newPermissionKeys !== null) {
+                $existing = DB::table('permissions')->whereIn('key', $newPermissionKeys)->pluck('key')->all();
+                $permissions = array_intersect_key($permissions, array_flip(array_diff($newPermissionKeys, $existing)));
+            }
             $roles = PermissionCatalogue::roles();
 
             $permissionRows = [];
@@ -26,14 +31,16 @@ class PermissionSynchronizer
             foreach ($roles as $key => $role) {
                 $roleRows[] = ['key' => $key, 'name' => $role['name'], 'description' => $role['description'], 'is_system' => true];
             }
-            DB::table('roles')->upsert($roleRows, ['key'], ['name', 'description', 'is_system']);
+            if ($newPermissionKeys === null) {
+                DB::table('roles')->upsert($roleRows, ['key'], ['name', 'description', 'is_system']);
+            }
 
             $permissionIds = DB::table('permissions')->whereIn('key', array_keys($permissions))->pluck('id', 'key');
             $roleIds = DB::table('roles')->whereIn('key', array_keys($roles))->pluck('id', 'key');
 
             $grants = [];
             foreach ($roles as $roleKey => $role) {
-                foreach ($role['permissions'] as $permissionKey) {
+                foreach (array_intersect($role['permissions'], array_keys($permissions)) as $permissionKey) {
                     $grants[] = ['role_id' => $roleIds[$roleKey], 'permission_id' => $permissionIds[$permissionKey]];
                 }
             }

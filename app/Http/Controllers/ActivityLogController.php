@@ -123,7 +123,18 @@ class ActivityLogController extends Controller
                     ->orWhereHas('user', fn (Builder $query) => $query->whereLike('name', $pattern)->orWhereLike('email', $pattern)),
             ))
             ->when($filters['user_id'] !== null, fn (Builder $query) => $query->where('user_id', $filters['user_id']))
-            ->when($filters['module'] !== null, fn (Builder $query) => $query->whereLike('event', $filters['module'].'.%'))
+            ->when($filters['module'] !== null, function (Builder $query) use ($filters): void {
+                if ($filters['module'] === 'payroll') {
+                    $query->where(fn (Builder $payroll) => $payroll->whereLike('event', 'payroll.%')->orWhereLike('event', 'hr.payroll.%'));
+
+                    return;
+                }
+
+                $query->whereLike('event', $filters['module'].'.%');
+                if ($filters['module'] === 'hr') {
+                    $query->whereNotLike('event', 'hr.payroll.%');
+                }
+            })
             ->when($filters['from'] !== null, fn (Builder $query) => $query->where('created_at', '>=', $filters['from'].' 00:00:00'))
             ->when($filters['to'] !== null, fn (Builder $query) => $query->where('created_at', '<=', $filters['to'].' 23:59:59'));
     }
@@ -137,10 +148,10 @@ class ActivityLogController extends Controller
                     $query->where(fn (Builder $general) => $general->generalEvents());
                 }
                 if (Gate::allows('hr.audit.view')) {
-                    $query->orWhereLike('event', 'hr.%');
+                    $query->orWhere(fn (Builder $hr) => $hr->whereLike('event', 'hr.%')->whereNotLike('event', 'hr.payroll.%'));
                 }
-                if (Gate::allows('payroll.audit.view')) {
-                    $query->orWhereLike('event', 'payroll.%');
+                if (Gate::allows('hr.payroll.audit.view')) {
+                    $query->orWhere(fn (Builder $payroll) => $payroll->whereLike('event', 'payroll.%')->orWhereLike('event', 'hr.payroll.%'));
                 }
             });
     }
@@ -215,7 +226,7 @@ class ActivityLogController extends Controller
 
     private function moduleOf(string $event): string
     {
-        return Str::before($event, '.');
+        return Str::startsWith($event, 'hr.payroll.') ? 'payroll' : Str::before($event, '.');
     }
 
     /**

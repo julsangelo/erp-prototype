@@ -4,10 +4,12 @@ namespace Tests\Feature\Inventory;
 
 use App\Inventory\Enums\RecordStatus;
 use App\Models\ActivityLog;
+use App\Models\Company;
 use App\Models\Item;
 use App\Models\Location;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Models\Worksite;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia;
@@ -168,6 +170,41 @@ class WarehouseSetupTest extends TestCase
         $this->assertSame('archived', $log->properties['after']['status'] ?? null);
 
         $this->put(route('inventory.warehouses.update', $this->stock->warehouse_id), ['code' => 'MAIN', 'name' => 'Main', 'status' => 'archived'])->assertSessionHasErrors('status');
+    }
+
+    public function test_the_optional_worksite_link_preserves_inventory_and_rejects_foreign_sites(): void
+    {
+        $plant = Worksite::factory()->create();
+        $office = Worksite::factory()->create();
+        $foreign = Worksite::factory()->create(['company_id' => Company::create(['name' => 'Other company'])->id]);
+        $warehouse = Warehouse::query()->findOrFail($this->stock->warehouse_id);
+        $item = Item::factory()->create();
+
+        $this->actingAs($this->admin);
+        $this->assertNull($warehouse->worksite_id);
+        $this->assertFalse($office->warehouses()->exists());
+        $this->receive($item, '5', '10');
+
+        $write = ['code' => $warehouse->code, 'name' => $warehouse->name, 'status' => 'active'];
+        $this->put(route('inventory.warehouses.update', $warehouse), [...$write, 'worksite_id' => $foreign->id])->assertNotFound();
+        $this->put(route('inventory.warehouses.update', $warehouse), [...$write, 'worksite_id' => $plant->id])->assertSessionHasNoErrors();
+        $this->post(route('inventory.warehouses.store'), ['code' => 'AUX', 'name' => 'Auxiliary', 'worksite_id' => $plant->id])
+            ->assertSessionHasNoErrors();
+        $this->assertCount(2, $plant->warehouses);
+        $this->assertTrue($warehouse->refresh()->worksite->is($plant));
+
+        $this->actingAs(User::factory()->withRole('hr_officer')->create())
+            ->patch(route('hr.worksites.deactivate', $plant))->assertRedirectToRoute('hr.worksites.index');
+        $this->get(route('inventory.warehouses.index'))->assertForbidden();
+        $this->assertSame(RecordStatus::Active, $warehouse->refresh()->status);
+        $this->assertSame(RecordStatus::Active, $this->stock->refresh()->status);
+        $this->assertSame($plant->id, $warehouse->worksite_id);
+
+        $this->actingAs($this->admin);
+        $this->receive($item, '2', '10');
+        $this->assertSame('7.0000', $this->onHand($item));
+        $this->put(route('inventory.warehouses.update', $warehouse), [...$write, 'worksite_id' => null])->assertSessionHasNoErrors();
+        $this->assertNull($warehouse->refresh()->worksite_id);
     }
 
     public function test_users_without_the_settings_key_are_forbidden(): void

@@ -12,6 +12,7 @@ use App\Models\Company;
 use App\Models\Location;
 use App\Models\StockBalance;
 use App\Models\Warehouse;
+use App\Models\Worksite;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\RedirectResponse;
@@ -47,6 +48,8 @@ class WarehouseController extends Controller
 
         return Inertia::render('inventory/setup/warehouses', [
             'warehouses' => $warehouses->map(fn (Warehouse $warehouse): array => $this->warehouseRow($warehouse, $locations, $moved, $stock, $costs))->values()->all(),
+            'worksites' => Worksite::query()->where('company_id', $companyId)->orderBy('code')
+                ->get(['id', 'code', 'name']),
             'locations' => $this->treeRows($warehouses, $locations, $moved, $stock, $costs),
             'virtualLocations' => Location::query()
                 ->where('company_id', $companyId)
@@ -73,6 +76,7 @@ class WarehouseController extends Controller
             'code' => ['required', 'string', 'max:10', 'regex:'.self::CODE_PATTERN, Rule::notIn(['V', 'v'])],
             'name' => ['required', 'string', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
+            'worksite_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
         ], ['code.not_in' => 'V is reserved for the system locations.']);
         $companyId = Company::current()->id;
         $code = $this->code($data['code']);
@@ -87,6 +91,7 @@ class WarehouseController extends Controller
                 'code' => $code,
                 'name' => $this->text($data['name']),
                 'address' => $this->nullableText($data['address'] ?? null),
+                'worksite_id' => $this->worksiteId($data['worksite_id'] ?? null, $companyId),
             ]);
             $warehouse->created_by = $this->actorId($request);
             $warehouse->save();
@@ -103,10 +108,12 @@ class WarehouseController extends Controller
 
     public function update(Request $request, Warehouse $warehouse): RedirectResponse
     {
+        abort_if($warehouse->company_id !== Company::current()->id, 404);
         $data = $request->validate([
             'code' => ['required', 'string', 'max:10', 'regex:'.self::CODE_PATTERN, Rule::notIn(['V', 'v'])],
             'name' => ['required', 'string', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
+            'worksite_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'status' => ['required', Rule::enum(RecordStatus::class)],
         ], ['code.not_in' => 'V is reserved for the system locations.']);
         $code = $this->code($data['code']);
@@ -142,6 +149,9 @@ class WarehouseController extends Controller
                 'address' => $this->nullableText($data['address'] ?? null),
                 'status' => $status,
             ]);
+            if (array_key_exists('worksite_id', $data)) {
+                $warehouse->worksite_id = $this->worksiteId($data['worksite_id'], $warehouse->company_id);
+            }
             $warehouse->updated_by = $this->actorId($request);
             $warehouse->save();
 
@@ -177,6 +187,15 @@ class WarehouseController extends Controller
         return to_route('inventory.warehouses.index');
     }
 
+    private function worksiteId(int|string|null $id, int $companyId): ?int
+    {
+        if ($id === null) {
+            return null;
+        }
+
+        return Worksite::query()->where('company_id', $companyId)->findOrFail($id)->id;
+    }
+
     /** @return array<string, mixed> */
     private function snapshot(Warehouse $warehouse): array
     {
@@ -184,6 +203,7 @@ class WarehouseController extends Controller
             'code' => $warehouse->code,
             'name' => $warehouse->name,
             'address' => $warehouse->address,
+            'worksite_id' => $warehouse->worksite_id,
             'status' => $warehouse->status->value,
         ];
     }
@@ -228,6 +248,7 @@ class WarehouseController extends Controller
             'code' => $warehouse->code,
             'name' => $warehouse->name,
             'address' => $warehouse->address,
+            'worksite_id' => $warehouse->worksite_id,
             'status' => $warehouse->status->value,
             'locked' => $own->contains(fn (Location $location): bool => $moved->contains($location->id)),
             'stock_lines' => $items,

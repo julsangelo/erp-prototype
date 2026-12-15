@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
@@ -17,6 +18,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $code
  * @property string $name
  * @property string|null $address
+ * @property int|null $worksite_id
+ * @property-read Worksite|null $worksite
  * @property RecordStatus $status
  * @property int|null $created_by
  * @property int|null $updated_by
@@ -24,7 +27,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonInterface|null $updated_at
  * @property-read Collection<int, Location> $locations
  */
-#[Fillable(['company_id', 'code', 'name', 'address', 'status'])]
+#[Fillable(['company_id', 'code', 'name', 'address', 'status', 'worksite_id'])]
 class Warehouse extends Model
 {
     /** @use HasFactory<WarehouseFactory> */
@@ -33,6 +36,12 @@ class Warehouse extends Model
     protected $attributes = [
         'status' => 'active',
     ];
+
+    /** @return BelongsTo<Worksite, $this> */
+    public function worksite(): BelongsTo
+    {
+        return $this->belongsTo(Worksite::class);
+    }
 
     /** @return HasMany<Location, $this> */
     public function locations(): HasMany
@@ -45,6 +54,7 @@ class Warehouse extends Model
     {
         return [
             'company_id' => 'integer',
+            'worksite_id' => 'integer',
             'status' => RecordStatus::class,
             'created_by' => 'integer',
             'updated_by' => 'integer',

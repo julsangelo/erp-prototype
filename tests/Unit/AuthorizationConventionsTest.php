@@ -79,6 +79,20 @@ class AuthorizationConventionsTest extends TestCase
         $this->assertSame([], array_diff($features[1], array_map(fn ($case) => $case->value, Feature::cases())));
     }
 
+    public function test_payroll_navigation_and_permissions_belong_to_human_resources(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2).'/resources/js/lib/navigation.ts');
+
+        $this->assertMatchesRegularExpression("/key: 'hr-payroll-activity',[^}]+group: 'Human Resources'/s", $source);
+        $this->assertStringNotContainsString('hr-setup', $source);
+        $this->assertArrayNotHasKey('payroll', PermissionCatalogue::groups());
+        foreach (PermissionCatalogue::permissions() as $key => $permission) {
+            if (str_starts_with($key, 'hr.payroll.')) {
+                $this->assertSame('hr', $permission['group']);
+            }
+        }
+    }
+
     public function test_purchasing_sidebar_items_use_catalogue_keys_and_purchasing_features(): void
     {
         $source = (string) file_get_contents(dirname(__DIR__, 2).'/resources/js/lib/purchasing-navigation.ts');

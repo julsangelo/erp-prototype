@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property int $id
@@ -27,6 +28,12 @@ class Worksite extends Model
     use HasFactory;
 
     protected $attributes = ['is_active' => true];
+
+    /** @return HasMany<Warehouse, $this> */
+    public function warehouses(): HasMany
+    {
+        return $this->hasMany(Warehouse::class);
+    }
 
     /** @param Builder<Worksite> $query */
     #[Scope]

@@ -1,4 +1,4 @@
-import { Form, Link, router } from '@inertiajs/react';
+import { Form, router } from '@inertiajs/react';
 import { useState } from 'react';
 import {
     ConfirmButton,
@@ -40,13 +40,14 @@ type OrganizationRecord = {
     timezone?: string;
 };
 
-type Props = {
-    section: 'worksites' | 'departments';
+export type DirectoryProps = {
     filters: { search: string; status: string };
     records: Paginator<OrganizationRecord>;
 };
 
-export default function Organization(props: Props) {
+type Props = DirectoryProps & { section: 'worksites' | 'departments' };
+
+export default function OrganizationDirectory(props: Props) {
     const { section, filters, records } = props;
     const title = section === 'worksites' ? 'Worksites' : 'Departments';
 
@@ -59,38 +60,6 @@ export default function Organization(props: Props) {
                 <h1 className="text-2xl font-semibold tracking-tight">
                     {title}
                 </h1>
-                <nav aria-label="HR organization" className="flex gap-2">
-                    <Button
-                        asChild
-                        variant={
-                            section === 'worksites' ? 'secondary' : 'ghost'
-                        }
-                    >
-                        <Link
-                            href={worksites.index()}
-                            aria-current={
-                                section === 'worksites' ? 'page' : undefined
-                            }
-                        >
-                            Worksites
-                        </Link>
-                    </Button>
-                    <Button
-                        asChild
-                        variant={
-                            section === 'departments' ? 'secondary' : 'ghost'
-                        }
-                    >
-                        <Link
-                            href={departments.index()}
-                            aria-current={
-                                section === 'departments' ? 'page' : undefined
-                            }
-                        >
-                            Departments
-                        </Link>
-                    </Button>
-                </nav>
             </header>
             <Directory
                 key={JSON.stringify([section, filters, records.current_page])}
@@ -101,7 +70,11 @@ export default function Organization(props: Props) {
 }
 
 function Directory({ section, filters, records }: Props) {
-    const canManage = useCan()('hr.organization.manage');
+    const canManage = useCan()(
+        section === 'worksites'
+            ? 'hr.worksites.manage'
+            : 'hr.departments.manage',
+    );
     const isWorksite = section === 'worksites';
     const noun = isWorksite ? 'worksite' : 'department';
     const routes = isWorksite ? worksites : departments;

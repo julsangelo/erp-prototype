@@ -11,7 +11,9 @@ import type { PurchasingNavIcon } from '@/lib/purchasing-navigation';
 import { recostNavIconPaths, recostNavItems } from '@/lib/recost-navigation';
 import type { RecostNavIcon } from '@/lib/recost-navigation';
 import { index as activity } from '@/routes/activity';
-import { setup as hrSetup } from '@/routes/hr';
+import { overview as hrOverview } from '@/routes/hr';
+import { index as hrDepartments } from '@/routes/hr/departments';
+import { index as hrPositions } from '@/routes/hr/positions';
 import { index as hrWorksites } from '@/routes/hr/worksites';
 import { overview } from '@/routes/inventory';
 import { index as approvals } from '@/routes/inventory/approvals';
@@ -104,20 +106,52 @@ export const navGroups: NavGroup[] = [
 // documents, Stock counts, Bills of materials, Production orders, ...).
 export const navItems: NavItem[] = [
     {
-        key: 'hr-setup',
-        label: 'HR setup',
+        key: 'hr-overview',
+        label: 'Overview',
         group: 'Human Resources',
-        href: () => hrSetup().url,
+        href: () => hrOverview().url,
         icon: 'users',
         permission: 'hr.overview.view',
     },
     {
-        key: 'hr-organization',
-        label: 'Organization',
+        key: 'hr-worksites',
+        label: 'Worksites',
         group: 'Human Resources',
         href: () => hrWorksites().url,
         icon: 'users',
-        permission: 'hr.organization.view',
+        permission: 'hr.worksites.view',
+    },
+    {
+        key: 'hr-departments',
+        label: 'Departments',
+        group: 'Human Resources',
+        href: () => hrDepartments().url,
+        icon: 'users',
+        permission: 'hr.departments.view',
+    },
+    {
+        key: 'hr-positions',
+        label: 'Job positions',
+        group: 'Human Resources',
+        href: () => hrPositions().url,
+        icon: 'roles',
+        permission: 'hr.positions.view',
+    },
+    {
+        key: 'hr-activity',
+        label: 'HR activity',
+        group: 'Human Resources',
+        href: () => activity.url({ query: { module: 'hr' } }),
+        icon: 'activity',
+        permission: 'hr.audit.view',
+    },
+    {
+        key: 'hr-payroll-activity',
+        label: 'Payroll activity',
+        group: 'Human Resources',
+        href: () => activity.url({ query: { module: 'payroll' } }),
+        icon: 'activity',
+        permission: 'hr.payroll.audit.view',
     },
     {
         key: 'inventory-overview',
@@ -306,11 +340,7 @@ export const navItems: NavItem[] = [
         group: 'Settings',
         href: () => activity().url,
         icon: 'activity',
-        permission: [
-            'inventory.audit.view',
-            'hr.audit.view',
-            'payroll.audit.view',
-        ],
+        permission: 'inventory.audit.view',
     },
     ...purchasingNavItems,
     ...accountingNavItems,
