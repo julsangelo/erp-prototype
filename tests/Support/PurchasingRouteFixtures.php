@@ -243,7 +243,7 @@ final class PurchasingRouteFixtures
             ],
             'purchasing.approval-rules.update' => [
                 'document_type' => 'purchase_order',
-                'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, 'approver_role_ids' => [Role::forKey('finance')->id]]],
+                'bands' => [['department_id' => null, 'min_amount' => '0', 'max_amount' => null, 'approvers' => [['type' => 'role', 'role_id' => Role::forKey('finance')->id]]]],
             ],
             'purchasing.suppliers.store', 'purchasing.suppliers.update' => $supplier,
             'purchasing.approvals.reject' => ['comment' => 'Not in the budget.'],
