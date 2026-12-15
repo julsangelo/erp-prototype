@@ -26,6 +26,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -365,10 +366,16 @@ class ItemCategoryController extends Controller
 
     private function directAccountCode(int $categoryId, string $role): ?string
     {
-        return AccountRoleMapping::query()->with('account')
+        $mapped = AccountRoleMapping::query()->with('account')
             ->where('company_id', Company::current()->id)->where('role', $role)
             ->where('scope_type', MappingScope::ItemCategory)->where('scope_id', $categoryId)
             ->first()?->account?->code;
+
+        if ($mapped !== null || ! Schema::hasColumn('item_categories', $role.'_account')) {
+            return $mapped;
+        }
+
+        return ItemCategory::query()->whereKey($categoryId)->value($role.'_account');
     }
 
     /** @param array<string, mixed> $data */

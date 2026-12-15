@@ -20,6 +20,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -186,7 +187,11 @@ class ReasonCodeController extends Controller
             ->where('role', ChartBootstrapper::reasonRole($reason->affects->value))
             ->where('scope_type', MappingScope::ReasonCode)->where('scope_id', $reason->id)->first();
 
-        return $mapping?->account?->code;
+        if ($mapping?->account?->code !== null) {
+            return $mapping->account->code;
+        }
+
+        return Schema::hasColumn('reason_codes', 'gl_account') ? $reason->gl_account : null;
     }
 
     private function saveAccountMapping(ReasonCode $reason, mixed $code, Request $request): void
