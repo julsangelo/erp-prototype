@@ -12,11 +12,14 @@ import { recostNavIconPaths, recostNavItems } from '@/lib/recost-navigation';
 import type { RecostNavIcon } from '@/lib/recost-navigation';
 import { index as activity } from '@/routes/activity';
 import { overview as hrOverview } from '@/routes/hr';
+import { index as hrCompensation } from '@/routes/hr/compensation';
 import { index as hrDepartments } from '@/routes/hr/departments';
 import { index as hrEmployees } from '@/routes/hr/employees';
 import { index as hrEmploymentClassifications } from '@/routes/hr/employment-classifications';
+import { index as hrMyTeam } from '@/routes/hr/my-team';
 import { index as hrPayrollGroups } from '@/routes/hr/payroll-groups';
 import { index as hrPositions } from '@/routes/hr/positions';
+import { index as hrReportingLines } from '@/routes/hr/reporting-lines';
 import { index as hrWorksites } from '@/routes/hr/worksites';
 import { overview } from '@/routes/inventory';
 import { index as approvals } from '@/routes/inventory/approvals';
@@ -123,6 +126,33 @@ export const navItems: NavItem[] = [
         href: () => hrEmployees().url,
         icon: 'users',
         permission: 'hr.employees.view',
+    },
+    {
+        key: 'hr-reporting-lines',
+        label: 'Reporting lines',
+        group: 'Human Resources',
+        href: () => hrReportingLines().url,
+        icon: 'roles',
+        permission: 'hr.employees.view',
+    },
+    {
+        key: 'hr-my-team',
+        label: 'My team',
+        group: 'Human Resources',
+        href: () => hrMyTeam().url,
+        icon: 'users',
+        permission: 'hr.employees.team.view',
+    },
+    {
+        key: 'hr-compensation',
+        label: 'Compensation',
+        group: 'Human Resources',
+        href: () => hrCompensation().url,
+        icon: 'journal',
+        permission: [
+            'hr.payroll.compensation.view',
+            'hr.payroll.compensation.manage',
+        ],
     },
     {
         key: 'hr-worksites',

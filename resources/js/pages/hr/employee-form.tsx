@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
 import { index, show, store, update } from '@/routes/hr/employees';
+import { create as createAssignment } from '@/routes/hr/employees/assignments';
 import {
     ConfigurationInput,
     ConfigurationSelect,
@@ -43,6 +44,7 @@ export default function EmployeeForm({
     payrollGroups,
     payBases,
     accounts,
+    datedAssignments,
 }: {
     record: EmployeeFormRecord | null;
     departments: Options;
@@ -52,6 +54,7 @@ export default function EmployeeForm({
     payrollGroups: Options;
     payBases: Options;
     accounts: Options;
+    datedAssignments: boolean;
 }) {
     const can = useCan();
     const canView = can('hr.employees.view');
@@ -163,8 +166,13 @@ export default function EmployeeForm({
                                     defaultValue={employee?.hire_date ?? ''}
                                     error={errors.hire_date}
                                 />
-                                {organizationFields.map(
-                                    ({ name, label, options }) => (
+                                {organizationFields
+                                    .filter(
+                                        ({ name }) =>
+                                            !datedAssignments ||
+                                            name === 'pay_basis',
+                                    )
+                                    .map(({ name, label, options }) => (
                                         <ConfigurationSelect
                                             key={name}
                                             name={name}
@@ -174,7 +182,19 @@ export default function EmployeeForm({
                                             value={employee?.[name]?.toString()}
                                             error={errors[name]}
                                         />
-                                    ),
+                                    ))}
+                                {employee && datedAssignments && (
+                                    <Button
+                                        variant="outline"
+                                        asChild
+                                        className="justify-self-start"
+                                    >
+                                        <Link
+                                            href={createAssignment(employee.id)}
+                                        >
+                                            Record employment assignment
+                                        </Link>
+                                    </Button>
                                 )}
                             </CardContent>
                         </Card>

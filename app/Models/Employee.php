@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use LogicException;
 
 /**
@@ -90,6 +91,18 @@ class Employee extends Model
     public function employmentClassification(): BelongsTo
     {
         return $this->belongsTo(EmploymentClassification::class);
+    }
+
+    /** @return HasMany<EmploymentAssignment, $this> */
+    public function employmentAssignments(): HasMany
+    {
+        return $this->hasMany(EmploymentAssignment::class);
+    }
+
+    /** @return HasMany<EmployeeCompensation, $this> */
+    public function compensations(): HasMany
+    {
+        return $this->hasMany(EmployeeCompensation::class);
     }
 
     /** @return array<string, string> */

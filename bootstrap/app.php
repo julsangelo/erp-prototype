@@ -40,7 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
         );
 
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request): Response {
-            if ($request->routeIs('hr.employees.private.*', 'hr.employees.payroll-details.*')) {
+            if ($request->routeIs('hr.employees.private.*', 'hr.employees.payroll-details.*', 'hr.employees.compensation.*')) {
                 if ($exception instanceof ValidationException && $request->hasSession()) {
                     $request->session()->forget('_old_input');
                 }

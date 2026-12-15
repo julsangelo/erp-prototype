@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmploymentAssignment;
 use App\Models\EmploymentClassification;
 use App\Models\JobPosition;
 use App\Models\PayrollGroup;
@@ -19,6 +20,8 @@ use Illuminate\Validation\ValidationException;
 
 class EmployeeRecords
 {
+    public function __construct(private EmploymentHistory $history) {}
+
     /** @var array<string, class-string<Department|EmploymentClassification|JobPosition|PayrollGroup|Worksite>> */
     private const array REFERENCES = [
         'worksite_id' => Worksite::class,
@@ -60,10 +63,17 @@ class EmployeeRecords
             $record = $this->lock($company, $employee);
             $record->fill($attributes);
 
+            $changedAssignments = array_intersect(EmploymentAssignment::ORGANIZATION_FIELDS, array_keys($record->getDirty()));
+            if ($changedAssignments !== [] && ($record->status !== Employee::DRAFT || $record->employmentAssignments()->exists())) {
+                $this->references($company, $record);
+                throw ValidationException::withMessages(array_fill_keys($changedAssignments, 'Record this change with an effective date.'));
+            }
+
             if ($record->isDirty([...array_keys(self::REFERENCES), 'hire_date', 'pay_basis'])) {
-                $references = $this->references($company, $record);
                 if ($record->status === Employee::ACTIVE) {
-                    $this->validateActivation($record, $references);
+                    $this->validateCurrentEmployment($company, $record);
+                } else {
+                    $this->references($company, $record);
                 }
             }
 
@@ -79,7 +89,7 @@ class EmployeeRecords
     {
         DB::transaction(function () use ($company, $employee): void {
             $record = $this->lock($company, $employee);
-            $this->validateActivation($record, $this->references($company, $record));
+            $this->validateCurrentEmployment($company, $record);
             $record->status = Employee::ACTIVE;
             $this->persist($record, 'activated');
         }, attempts: 3);
@@ -98,6 +108,17 @@ class EmployeeRecords
     private function lock(Company $company, Employee $employee): Employee
     {
         return Employee::query()->forCompany($company)->whereKey($employee->id)->lockForUpdate()->firstOrFail();
+    }
+
+    private function validateCurrentEmployment(Company $company, Employee $employee): void
+    {
+        $current = clone $employee;
+        $today = today()->toDateString();
+        $assignment = $this->history->assignmentAt($employee, $today);
+        if ($assignment !== null) {
+            $current->fill($assignment->only(EmploymentAssignment::ORGANIZATION_FIELDS));
+        }
+        $this->validateActivation($current, $this->references($company, $current));
     }
 
     /** @return array<string, Model> */
