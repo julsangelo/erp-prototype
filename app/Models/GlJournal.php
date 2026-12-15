@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $id
  * @property int $company_id
  * @property string $source_type
+ * @property string|null $number
  * @property int|null $source_id
  * @property string|null $source_label
  * @property CarbonInterface $entry_date

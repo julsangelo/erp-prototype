@@ -50,6 +50,22 @@ export const accountingNavItems: NavItem[] = [
         permission: 'accounting.journals.post',
     },
     {
+        key: 'manualjournals',
+        label: 'Manual journals',
+        group: 'Accounting',
+        href: () => '/accounting/manual-journals',
+        icon: 'chart',
+        permission: 'accounting.journals.post',
+    },
+    {
+        key: 'financialstatements',
+        label: 'Financial statements',
+        group: 'Accounting',
+        href: () => '/accounting/financial-statements',
+        icon: 'chart',
+        permission: 'accounting.ledger.view',
+    },
+    {
         key: 'accsettings',
         label: 'Accounting settings',
         group: 'Settings',

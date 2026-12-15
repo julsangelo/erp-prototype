@@ -2,6 +2,8 @@
 
 namespace Database\Seeders;
 
+use App\Accounting\AccountMapper;
+use App\Accounting\Enums\MappingScope;
 use App\Inventory\DocumentService;
 use App\Inventory\Enums\DocumentType;
 use App\Inventory\Enums\Feature;
@@ -15,6 +17,7 @@ use App\Inventory\PostingService;
 use App\Manufacturing\BomService;
 use App\Manufacturing\ProductionOrderService;
 use App\Models\Company;
+use App\Models\GlAccount;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
@@ -257,9 +260,19 @@ class InventoryDemoSeeder extends Seeder
                     'parent_id' => $parent === null ? null : ($categories[$parent] ?? null)?->id,
                     'removal_strategy' => $strategy,
                     'default_costing_method' => 'moving_average',
-                    ...$accounts,
                 ],
             );
+            foreach ($accounts as $column => $accountCode) {
+                $role = str_replace('_account', '', $column);
+                $role = match ($role) {
+                    'inventory' => 'inventory', 'cogs' => 'cogs', 'grni' => 'grni', 'adjustment' => 'adjustment', 'loss' => 'loss', 'wip' => 'wip', default => null
+                };
+                if ($role === null) {
+                    continue;
+                }
+                $account = GlAccount::query()->where('company_id', $company->id)->where('code', $accountCode)->first();
+                app(AccountMapper::class)->set($company->id, $role, MappingScope::ItemCategory, $categories[$code]->id, $account, check: false);
+            }
         }
 
         return $categories;

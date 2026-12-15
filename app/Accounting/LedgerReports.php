@@ -15,7 +15,7 @@ class LedgerReports
     public function linesFor(int $accountId, string $from, string $to): Builder
     {
         return GlJournalLine::query()
-            ->with(['account:id,code,name', 'journal:id,source_type,source_label,entry_date'])
+            ->with(['account:id,code,name', 'journal:id,source_type,source_label,entry_date,number'])
             ->where('company_id', Company::current()->id)
             ->where('account_id', $accountId)
             ->whereDate('entry_date', '>=', $from)

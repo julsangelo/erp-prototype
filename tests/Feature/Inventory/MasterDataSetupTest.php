@@ -13,9 +13,9 @@ use App\Models\ReasonCode;
 use App\Models\Uom;
 use App\Models\UomCategory;
 use App\Models\User;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Route;
 use Inertia\Testing\AssertableInertia;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 /**
@@ -23,7 +23,7 @@ use Tests\TestCase;
  */
 class MasterDataSetupTest extends TestCase
 {
-    use InventoryTestHelpers, LazilyRefreshDatabase;
+    use InventoryTestHelpers, LegacyAccountColumnsDatabase;
 
     private User $admin;
 

@@ -18,16 +18,16 @@ use App\Models\Location;
 use App\Models\StockDocument;
 use App\Models\StockMove;
 use Brick\Math\BigDecimal;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 class VendorReturnTest extends TestCase
 {
-    use InventoryTestHelpers, LazilyRefreshDatabase;
+    use InventoryTestHelpers, LegacyAccountColumnsDatabase;
 
     protected function setUp(): void
     {

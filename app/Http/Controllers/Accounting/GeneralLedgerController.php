@@ -42,7 +42,7 @@ class GeneralLedgerController extends Controller
                     'id' => $line->id,
                     'date' => $line->entry_date->toDateString(),
                     'journal_id' => $line->journal_id,
-                    'source' => $journal->source_label ?? ucfirst(str_replace('_', ' ', $journal->source_type)),
+                    'source' => ($journal->number === null ? '' : $journal->number.' · ').($journal->source_label ?? ucfirst(str_replace('_', ' ', $journal->source_type))),
                     'memo' => $line->memo,
                     'debit' => $line->debit,
                     'credit' => $line->credit,

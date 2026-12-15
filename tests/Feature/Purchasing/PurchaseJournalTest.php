@@ -6,13 +6,18 @@ use App\Models\PurchaseJournalEntry;
 use App\Models\PurchasingSetting;
 use App\Models\Supplier;
 use App\Purchasing\PurchaseJournal;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use LogicException;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 class PurchaseJournalTest extends TestCase
 {
-    use LazilyRefreshDatabase;
+    use LegacyAccountColumnsDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+    }
 
     public function test_it_records_skips_zero_and_swaps_negative_amounts(): void
     {

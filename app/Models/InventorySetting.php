@@ -22,7 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonInterface|null $stock_frozen_until
  * @property string $over_receipt_tolerance_pct
  * @property int $retention_years
- * @property array<string, string>|null $default_accounts Legacy company default codes keyed by role (seed source for the chart mapping).
+ * @property array<string, string>|null $default_accounts Legacy database compatibility during migration.
  * @property RecostMode $recost_mode
  * @property int $recost_horizon_days
  * @property int|null $updated_by
@@ -87,7 +87,7 @@ class InventorySetting extends Model
 
     /**
      * Company default account codes per AccountRole, from the chart of accounts mapping ('' when a role has no
-     * account). default_accounts itself is a legacy seed source only.
+     * account).
      *
      * @return array<string, string>
      */

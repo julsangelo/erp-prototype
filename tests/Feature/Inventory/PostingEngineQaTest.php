@@ -27,10 +27,10 @@ use App\Models\Uom;
 use App\Models\User;
 use Brick\Math\BigDecimal;
 use Illuminate\Auth\Access\AuthorizationException;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use LogicException;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 /**
@@ -39,7 +39,7 @@ use Tests\TestCase;
  */
 class PostingEngineQaTest extends TestCase
 {
-    use InventoryTestHelpers, LazilyRefreshDatabase;
+    use InventoryTestHelpers, LegacyAccountColumnsDatabase;
 
     protected function setUp(): void
     {

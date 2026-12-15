@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Inventory;
 
 use App\Accounting\AccountingException;
+use App\Accounting\AccountMapper;
 use App\Accounting\ChartAccountRule;
+use App\Accounting\Enums\MappingScope;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\SetupPages;
 use App\Inventory\AccountResolver;
@@ -12,7 +14,9 @@ use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\RecordStatus;
 use App\Inventory\Enums\RemovalStrategy;
 use App\Inventory\Enums\Tracking;
+use App\Models\AccountRoleMapping;
 use App\Models\Company;
+use App\Models\GlAccount;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemCategory;
@@ -22,6 +26,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -94,6 +99,7 @@ class ItemCategoryController extends Controller
             $category->fill($this->attributes($data, null));
             $category->created_by = $this->actorId($request);
             $category->save();
+            $this->saveAccountMappings($category, $data, $request);
 
             ActivityLogger::record('item_category.created', $category, "Created item category {$category->code}.", ['after' => $this->snapshot($category)]);
 
@@ -131,6 +137,7 @@ class ItemCategoryController extends Controller
             $category->fill([...$this->attributes($data, $category), 'status' => $status]);
             $category->updated_by = $this->actorId($request);
             $category->save();
+            $this->saveAccountMappings($category, $data, $request);
             $after = $this->snapshot($category);
 
             if ($before !== $after) {
@@ -157,7 +164,7 @@ class ItemCategoryController extends Controller
         ];
 
         foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
-            $saved = $category?->getAttribute($role.'_account');
+            $saved = $category === null ? null : $this->directAccountCode($category->id, $role);
             $rules[$role.'_account'] = ['nullable', 'string', 'max:30', new ChartAccountRule($role, is_string($saved) ? $saved : null)];
         }
 
@@ -185,10 +192,6 @@ class ItemCategoryController extends Controller
             'default_tracking' => $this->nullableText($data['default_tracking'] ?? null),
             'shelf_life_days' => isset($data['shelf_life_days']) ? (int) $data['shelf_life_days'] : null,
         ];
-
-        foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
-            $attributes[$role.'_account'] = $this->nullableText($data[$role.'_account'] ?? null);
-        }
 
         return $attributes;
     }
@@ -274,7 +277,7 @@ class ItemCategoryController extends Controller
         ];
 
         foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
-            $details[$role.'_account'] = $category->getAttribute($role.'_account');
+            $details[$role.'_account'] = $this->directAccountCode($category->id, $role);
         }
 
         return $details;
@@ -320,9 +323,16 @@ class ItemCategoryController extends Controller
         $current = $category->parent_id === null ? null : $categories->get($category->parent_id);
 
         while ($current !== null && ! in_array($current->id, $seen, true)) {
-            $value = $current->getAttribute($column);
+            $role = null;
+            foreach (array_keys(self::ACCOUNT_ROLES) as $candidate) {
+                if ($column === $candidate.'_account') {
+                    $role = $candidate;
+                    break;
+                }
+            }
+            $value = $role === null ? null : $this->directAccountCode($current->id, $role);
 
-            if (is_string($value) && $value !== '') {
+            if ($value !== null && $value !== '') {
                 return $current->name;
             }
 
@@ -348,9 +358,44 @@ class ItemCategoryController extends Controller
         ];
 
         foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
-            $snapshot[$role.'_account'] = $category->getAttribute($role.'_account');
+            $snapshot[$role.'_account'] = $this->directAccountCode($category->id, $role);
         }
 
         return $snapshot;
+    }
+
+    private function directAccountCode(int $categoryId, string $role): ?string
+    {
+        $mapped = AccountRoleMapping::query()->with('account')
+            ->where('company_id', Company::current()->id)->where('role', $role)
+            ->where('scope_type', MappingScope::ItemCategory)->where('scope_id', $categoryId)
+            ->first()?->account?->code;
+
+        if ($mapped !== null || ! Schema::hasColumn('item_categories', $role.'_account')) {
+            return $mapped;
+        }
+
+        return ItemCategory::query()->whereKey($categoryId)->value($role.'_account');
+    }
+
+    /** @param array<string, mixed> $data */
+    private function saveAccountMappings(ItemCategory $category, array $data, Request $request): void
+    {
+        foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
+            $code = $this->nullableText($data[$role.'_account'] ?? null);
+            $account = $code === null ? null : GlAccount::query()->where('company_id', $category->company_id)->where('code', $code)->first();
+            $mappingExists = AccountRoleMapping::query()->where('company_id', $category->company_id)->where('role', $role)
+                ->where('scope_type', MappingScope::ItemCategory)->where('scope_id', $category->id)->exists();
+            $legacyCode = Schema::hasColumn('item_categories', $role.'_account')
+                ? ItemCategory::query()->whereKey($category->id)->value($role.'_account')
+                : null;
+
+            // Keep an unchanged pre-chart value readable without turning a legacy wrong-type code into a new mapping.
+            if (! $mappingExists && $account !== null && $code === $legacyCode && app(AccountMapper::class)->refusal($role, $account) !== null) {
+                continue;
+            }
+
+            app(AccountMapper::class)->set($category->company_id, $role, MappingScope::ItemCategory, $category->id, $account, $this->actorId($request));
+        }
     }
 }

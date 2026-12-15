@@ -340,6 +340,10 @@ class RoutePermissionMatrixTest extends TestCase
             'accounting.trial-balance.index' => ['get', 'accounting.ledger.view'],
             'accounting.opening-balances.index' => ['get', 'accounting.journals.post'],
             'accounting.opening-balances.store' => ['post', 'accounting.journals.post'],
+            'accounting.manual-journals.index' => ['get', 'accounting.ledger.view'],
+            'accounting.manual-journals.store' => ['post', 'accounting.journals.post'],
+            'accounting.financial-statements.index' => ['get', 'accounting.ledger.view'],
+            'accounting.financial-statements.close' => ['post', 'accounting.journals.post'],
         ];
     }
 
