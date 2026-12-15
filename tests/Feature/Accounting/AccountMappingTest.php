@@ -24,24 +24,23 @@ use App\Models\ItemCategory;
 use App\Models\PurchasingSetting;
 use App\Models\ReasonCode;
 use App\Models\User;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia as Assert;
 use InvalidArgumentException;
 use Tests\Feature\Inventory\InventoryTestHelpers;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 class AccountMappingTest extends TestCase
 {
     use InventoryTestHelpers;
-    use LazilyRefreshDatabase;
+    use LegacyAccountColumnsDatabase;
 
     private User $accountant;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->installLegacyAccountColumns();
         $this->setUpInventory();
         $this->withoutVite();
         $this->accountant = User::factory()->withRole('accountant')->create();

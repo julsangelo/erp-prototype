@@ -15,23 +15,22 @@ use App\Models\ItemCategory;
 use App\Models\ReasonCode;
 use App\Models\SupplierInvoice;
 use App\Models\User;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Feature\Inventory\InventoryTestHelpers;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 class LedgerAndScreensTest extends TestCase
 {
     use InventoryTestHelpers;
-    use LazilyRefreshDatabase;
+    use LegacyAccountColumnsDatabase;
 
     private User $accountant;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->installLegacyAccountColumns();
         $this->setUpInventory();
         $this->withoutVite();
         $this->accountant = User::factory()->withRole('accountant')->create();

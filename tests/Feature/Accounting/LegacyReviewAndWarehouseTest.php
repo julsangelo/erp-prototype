@@ -27,24 +27,23 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Purchasing\Enums\PurchasingProfile;
 use Brick\Math\BigDecimal;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Feature\Inventory\InventoryTestHelpers;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 class LegacyReviewAndWarehouseTest extends TestCase
 {
     use InventoryTestHelpers;
-    use LazilyRefreshDatabase;
+    use LegacyAccountColumnsDatabase;
 
     private User $accountant;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->installLegacyAccountColumns();
         $this->setUpInventory();
         $this->withoutVite();
         $this->accountant = User::factory()->withRole('accountant')->create();

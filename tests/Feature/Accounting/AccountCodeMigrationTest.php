@@ -17,20 +17,19 @@ use App\Models\Item;
 use App\Models\ItemCategory;
 use App\Models\PurchasingSetting;
 use App\Models\ReasonCode;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Inventory\InventoryTestHelpers;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 class AccountCodeMigrationTest extends TestCase
 {
     use InventoryTestHelpers;
-    use LazilyRefreshDatabase;
+    use LegacyAccountColumnsDatabase;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->installLegacyAccountColumns();
         $this->setUpInventory();
     }
 

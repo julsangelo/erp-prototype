@@ -19,18 +19,17 @@ use App\Models\StockMove;
 use App\Models\Uom;
 use App\Models\Warehouse;
 use Database\Factories\ItemFactory;
-use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\LegacyAccountColumnsDatabase;
 use Tests\TestCase;
 
 class PostingRulesTest extends TestCase
 {
-    use InventoryTestHelpers, LazilyRefreshDatabase;
+    use InventoryTestHelpers, LegacyAccountColumnsDatabase;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->installLegacyAccountColumns();
         $this->setUpInventory();
     }
 
