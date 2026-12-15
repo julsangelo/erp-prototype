@@ -384,6 +384,17 @@ class ItemCategoryController extends Controller
         foreach (array_keys(self::ACCOUNT_ROLES) as $role) {
             $code = $this->nullableText($data[$role.'_account'] ?? null);
             $account = $code === null ? null : GlAccount::query()->where('company_id', $category->company_id)->where('code', $code)->first();
+            $mappingExists = AccountRoleMapping::query()->where('company_id', $category->company_id)->where('role', $role)
+                ->where('scope_type', MappingScope::ItemCategory)->where('scope_id', $category->id)->exists();
+            $legacyCode = Schema::hasColumn('item_categories', $role.'_account')
+                ? ItemCategory::query()->whereKey($category->id)->value($role.'_account')
+                : null;
+
+            // Keep an unchanged pre-chart value readable without turning a legacy wrong-type code into a new mapping.
+            if (! $mappingExists && $account !== null && $code === $legacyCode && app(AccountMapper::class)->refusal($role, $account) !== null) {
+                continue;
+            }
+
             app(AccountMapper::class)->set($category->company_id, $role, MappingScope::ItemCategory, $category->id, $account, $this->actorId($request));
         }
     }

@@ -200,9 +200,17 @@ class ReasonCodeController extends Controller
             ? GlAccount::query()->where('company_id', $reason->company_id)->where('code', $code)->first()
             : null;
 
+        $role = ChartBootstrapper::reasonRole($reason->affects->value);
+        $mappingExists = AccountRoleMapping::query()->where('company_id', $reason->company_id)->where('role', $role)
+            ->where('scope_type', MappingScope::ReasonCode)->where('scope_id', $reason->id)->exists();
+        if (! $mappingExists && $account !== null && $code === $this->accountCode($reason)
+            && Schema::hasColumn('reason_codes', 'gl_account') && app(AccountMapper::class)->refusal($role, $account) !== null) {
+            return;
+        }
+
         app(AccountMapper::class)->set(
             $reason->company_id,
-            ChartBootstrapper::reasonRole($reason->affects->value),
+            $role,
             MappingScope::ReasonCode,
             $reason->id,
             $account,
