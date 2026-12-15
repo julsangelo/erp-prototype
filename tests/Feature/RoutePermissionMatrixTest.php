@@ -43,8 +43,8 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\DepartmentRouteFixtures;
 use Tests\Support\AccountingRouteFixtures;
+use Tests\Support\DepartmentRouteFixtures;
 use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
 

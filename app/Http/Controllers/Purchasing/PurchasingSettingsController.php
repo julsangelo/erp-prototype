@@ -2,10 +2,10 @@
 
 namespace App\Http\Controllers\Purchasing;
 
-use App\Approvals\ApproverDirectory;
-use App\Approvals\ApproverType;
 use App\Accounting\AccountRoles;
 use App\Accounting\ChartResolver;
+use App\Approvals\ApproverDirectory;
+use App\Approvals\ApproverType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchasing\UpdatePurchasingSettingsRequest;
 use App\Models\ApprovalRule;
