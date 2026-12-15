@@ -183,7 +183,7 @@ class JournalEntriesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->has('entries.data', 1)
                 ->where('entries.data.0.source', ['label' => 'landed_cost #7', 'href' => null])
-                ->where('entries.data.0.credit.name', 'Accrued freight'));
+                ->where('entries.data.0.credit.name', 'Accrued freight / import costs'));
 
         $this->actingAs($this->accountant)->post(route('accounting.journals.post-to-gl'))->assertSessionHasNoErrors();
         $this->assertTrue(GlJournal::query()->where('source_type', 'landed_cost')->where('source_id', 7)->exists());

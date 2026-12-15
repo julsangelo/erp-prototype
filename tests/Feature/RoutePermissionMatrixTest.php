@@ -26,6 +26,7 @@ use App\Models\OpeningBalanceImport;
 use App\Models\Permission;
 use App\Models\ProductionOrder;
 use App\Models\ReasonCode;
+use App\Models\RecostJob;
 use App\Models\Role;
 use App\Models\StockCount;
 use App\Models\StockDocument;
@@ -40,6 +41,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\AccountingRouteFixtures;
 use Tests\Support\PurchasingRouteFixtures;
 use Tests\TestCase;
 
@@ -157,6 +159,13 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.families.attributes.store' => ['post', 'inventory.items.manage'],
             'inventory.families.attributes.values.store' => ['post', 'inventory.items.manage'],
             'inventory.families.variants.store' => ['post', 'inventory.items.manage'],
+            // Recost jobs (RC-1): viewing takes either key (costs masked without inventory.costs.view).
+            'accounting.recost.index' => ['get', ['inventory.costs.view', 'inventory.recost.run']],
+            'accounting.recost.show' => ['get', ['inventory.costs.view', 'inventory.recost.run']],
+            'accounting.recost.create' => ['get', 'inventory.recost.run'],
+            'accounting.recost.store' => ['post', 'inventory.recost.run'],
+            'accounting.recost.refresh' => ['post', 'inventory.recost.run'],
+            'accounting.recost.discard' => ['post', 'inventory.recost.run'],
             'manufacturing.boms.index' => ['get', 'manufacturing.view'],
             'manufacturing.boms.show' => ['get', 'manufacturing.view'],
             'manufacturing.boms.create' => ['get', 'manufacturing.bom.manage'],
@@ -183,6 +192,17 @@ class RoutePermissionMatrixTest extends TestCase
             'manufacturing.planning.firm' => ['post', 'manufacturing.planning.run'],
             'manufacturing.planning.forecasts.update' => ['put', 'manufacturing.planning.run'],
             'manufacturing.planning.items.update' => ['put', 'manufacturing.planning.run'],
+            'accounting.accounts.index' => ['get', 'accounting.ledger.view'],
+            'accounting.accounts.store' => ['post', 'accounting.accounts.manage'],
+            'accounting.accounts.load-default' => ['post', ['accounting.accounts.manage', 'accounting.settings.manage']],
+            'accounting.accounts.update' => ['put', 'accounting.accounts.manage'],
+            'accounting.accounts.review' => ['post', 'accounting.accounts.manage'],
+            'accounting.accounts.archive' => ['post', 'accounting.accounts.manage'],
+            'accounting.mapping.index' => ['get', 'accounting.ledger.view'],
+            'accounting.mapping.update' => ['put', 'accounting.accounts.manage'],
+            'accounting.mapping.dismiss-review' => ['post', 'accounting.accounts.manage'],
+            'accounting.settings.edit' => ['get', 'accounting.settings.manage'],
+            'accounting.settings.update' => ['put', 'accounting.settings.manage'],
         ];
     }
 
@@ -379,6 +399,7 @@ class RoutePermissionMatrixTest extends TestCase
             'inventory.reason-codes.update' => route($name, ReasonCode::query()->where('code', 'EXP')->firstOrFail()),
             'inventory.opening-balances.show', 'inventory.opening-balances.errors', 'inventory.opening-balances.post' => route($name, $this->cleanImport()),
             'accounting.journals.batches.download' => route($name, $this->exportBatch()),
+            'accounting.recost.show', 'accounting.recost.refresh', 'accounting.recost.discard' => route($name, $this->recostJob()),
             default => null,
         };
 
@@ -394,6 +415,7 @@ class RoutePermissionMatrixTest extends TestCase
             str_starts_with($name, 'roles.') && $name !== 'roles.index' => route($name, Role::forKey('viewer')),
             in_array($name, ['users.show', 'users.edit', 'users.update', 'users.destroy', 'users.resend-setup'], true) => route($name, User::factory()->create(['setup_pending' => true])),
             str_starts_with($name, 'purchasing.') => PurchasingRouteFixtures::url($name),
+            str_starts_with($name, 'accounting.') => AccountingRouteFixtures::url($name),
             default => route($name),
         };
     }
@@ -593,6 +615,18 @@ class RoutePermissionMatrixTest extends TestCase
             'entry_count' => 0,
             'total' => '0',
             'exported_at' => now(),
+        ]);
+    }
+
+    private function recostJob(): RecostJob
+    {
+        return RecostJob::query()->create([
+            'company_id' => Company::current()->id,
+            'number' => 'RCJ-MATRIX-'.(RecostJob::query()->count() + 1),
+            'status' => 'preview',
+            'trigger' => 'manual',
+            'from_date' => now()->toDateString(),
+            'maker_id' => User::factory()->create()->id,
         ]);
     }
 
