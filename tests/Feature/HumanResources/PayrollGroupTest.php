@@ -45,6 +45,24 @@ class PayrollGroupTest extends TestCase
         $this->assertDatabaseHas('activity_log', ['event' => 'hr.payroll.group.updated', 'properties' => null]);
     }
 
+    public function test_run_policy_inputs_are_validated_and_persisted_with_the_payroll_group(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->withRole('payroll_officer')->create());
+        $group = PayrollGroup::factory()->withPolicy()->create();
+        $policy = [
+            'overtime_policy' => 'approved_only', 'lateness_policy' => 'actual_time',
+            'holiday_rest_day_policy' => 'higher_premium', 'negative_net_policy' => 'hold',
+        ];
+        $url = route('hr.payroll-groups.update', $group);
+        $this->patch($url, [...$this->groupPayload(), ...$policy, 'overtime_policy' => 'automatic'])
+            ->assertSessionHasErrors('overtime_policy');
+        $this->patch($url, [...$this->groupPayload(), ...$policy])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('payroll_groups', ['id' => $group->id, ...$policy]);
+        $this->get(route('hr.payroll-groups.show', $group))->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('runPolicyComplete', true)->where('group.holiday_rest_day_policy', 'higher_premium'));
+    }
+
     public function test_missing_policy_blocks_calculation(): void
     {
         $group = PayrollGroup::factory()->create();

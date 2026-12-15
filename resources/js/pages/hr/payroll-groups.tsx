@@ -32,25 +32,35 @@ import {
     ConfigurationSelect,
 } from './configuration-fields';
 
+const runPolicyFields = [
+    ['overtime_policy', 'Overtime policy'],
+    ['lateness_policy', 'Lateness policy'],
+    ['holiday_rest_day_policy', 'Holiday and rest-day overlap'],
+    ['negative_net_policy', 'Negative-net handling'],
+] as const;
+
+type RunPolicyField = (typeof runPolicyFields)[number][0];
+
 type GroupSummary = {
     id: number;
     code: string;
     name: string;
     pay_basis: string;
     frequency: string;
-    policy_complete: boolean;
+    run_policy_complete: boolean;
 };
 
-type PayrollGroup = Omit<GroupSummary, 'policy_complete'> & {
-    currency: 'PHP';
-    timezone: string;
-    proration_method: string | null;
-    scheduled_days: string | null;
-    scheduled_hours: string | null;
-    holiday_treatment: string | null;
-    rounding_mode: string | null;
-    rounding_scale: number | null;
-};
+type PayrollGroup = Omit<GroupSummary, 'run_policy_complete'> &
+    Record<RunPolicyField, string | null> & {
+        currency: 'PHP';
+        timezone: string;
+        proration_method: string | null;
+        scheduled_days: string | null;
+        scheduled_hours: string | null;
+        holiday_treatment: string | null;
+        rounding_mode: string | null;
+        rounding_scale: number | null;
+    };
 
 const periodFields = [
     ['cutoff_start', 'Cutoff start'],
@@ -64,6 +74,7 @@ type Period = { id: number; locked_at: string | null } & Record<
 >;
 
 type PayrollOptions = Record<
+    | RunPolicyField
     | 'pay_basis'
     | 'frequency'
     | 'proration_method'
@@ -75,7 +86,7 @@ type PayrollOptions = Record<
 type Props = {
     groups: Paginator<GroupSummary>;
     group: PayrollGroup | null;
-    policyComplete: boolean;
+    runPolicyComplete: boolean;
     periods: Paginator<Period> | null;
     options: PayrollOptions;
 };
@@ -83,7 +94,7 @@ type Props = {
 export default function PayrollGroups({
     groups,
     group,
-    policyComplete,
+    runPolicyComplete,
     periods,
     options,
 }: Props) {
@@ -181,7 +192,7 @@ export default function PayrollGroups({
                                             <TableCell>
                                                 <PolicyStatus
                                                     complete={
-                                                        row.policy_complete
+                                                        row.run_policy_complete
                                                     }
                                                 />
                                             </TableCell>
@@ -229,7 +240,7 @@ export default function PayrollGroups({
                     <GroupForm
                         key={group?.id ?? 'new'}
                         group={group}
-                        complete={policyComplete}
+                        complete={runPolicyComplete}
                         options={options}
                     />
                 )}
@@ -272,6 +283,12 @@ function GroupForm({
                     action={group ? update(group.id) : store()}
                     transform={(data) => ({
                         ...data,
+                        ...Object.fromEntries(
+                            runPolicyFields.map(([name]) => [
+                                name,
+                                data[name] === 'unset' ? null : data[name],
+                            ]),
+                        ),
                         proration_method:
                             data.proration_method === 'unset'
                                 ? null
@@ -341,8 +358,8 @@ function GroupForm({
                                 </div>
                                 {!complete && (
                                     <p className="text-sm text-muted-foreground">
-                                        Complete every policy field to enable
-                                        calculations for this group.
+                                        Complete these policy fields before
+                                        preparing a payroll run.
                                     </p>
                                 )}
                                 <ConfigurationSelect
@@ -404,6 +421,19 @@ function GroupForm({
                                         }
                                         error={errors.rounding_scale}
                                     />
+                                </div>
+                                <div className="grid gap-4 sm:grid-cols-2">
+                                    {runPolicyFields.map(([name, label]) => (
+                                        <ConfigurationSelect
+                                            key={name}
+                                            name={name}
+                                            label={label}
+                                            value={group?.[name]}
+                                            options={options[name]}
+                                            error={errors[name]}
+                                            allowUnset
+                                        />
+                                    ))}
                                 </div>
                             </div>
                             <Button

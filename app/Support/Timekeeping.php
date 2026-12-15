@@ -339,6 +339,15 @@ final readonly class Timekeeping
     }
 
     /** @return \Illuminate\Database\Eloquent\Builder<Employee> */
+    /** @return iterable<array{Employee, string}> */
+    public function payrollDates(PayrollGroup $group, PayrollPeriod $period): iterable
+    {
+        $this->ensurePeriod($group, $period);
+
+        return $this->expectedDays($group, $period, $this->employees($group, Company::current())->get());
+    }
+
+    /** @return \Illuminate\Database\Eloquent\Builder<Employee> */
     private function employees(PayrollGroup $group, Company $company): \Illuminate\Database\Eloquent\Builder
     {
         return Employee::query()->forCompany($company)->where('status', '!=', Employee::DRAFT)

@@ -21,6 +21,39 @@ class PayrollPolicy
 
     public const array ROUNDING_MODES = ['half_up' => 'Half up', 'half_even' => 'Half even'];
 
+    public const array RUN_INPUTS = [
+        'overtime_policy' => ['approved_only' => 'Pay approved overtime', 'exclude' => 'Exclude overtime'],
+        'lateness_policy' => ['actual_time' => 'Deduct actual late time', 'ignore' => 'Exclude lateness from payroll'],
+        'holiday_rest_day_policy' => ['higher_premium' => 'Apply the higher premium', 'combined_premiums' => 'Combine configured premiums'],
+        'negative_net_policy' => ['hold' => 'Hold for review', 'carry_forward' => 'Carry the shortfall forward'],
+    ];
+
+    /** @return list<string> */
+    public static function missingRunInputs(PayrollGroup $group): array
+    {
+        $checks = [
+            'proration method' => isset(self::PRORATION_METHODS[$group->proration_method]),
+            'scheduled days' => self::isScheduledAmount($group->scheduled_days),
+            'scheduled hours' => self::isScheduledAmount($group->scheduled_hours),
+            'holiday treatment' => isset(self::HOLIDAY_TREATMENTS[$group->holiday_treatment]),
+            'rounding mode' => isset(self::ROUNDING_MODES[$group->rounding_mode]),
+            'rounding scale' => $group->rounding_scale !== null && $group->rounding_scale >= 0 && $group->rounding_scale <= self::MAX_ROUNDING_SCALE,
+            'overtime policy' => isset(self::RUN_INPUTS['overtime_policy'][$group->overtime_policy]),
+            'lateness policy' => isset(self::RUN_INPUTS['lateness_policy'][$group->lateness_policy]),
+            'holiday and rest-day overlap policy' => isset(self::RUN_INPUTS['holiday_rest_day_policy'][$group->holiday_rest_day_policy]),
+            'negative-net policy' => isset(self::RUN_INPUTS['negative_net_policy'][$group->negative_net_policy]),
+        ];
+
+        $issues = [];
+        foreach ($checks as $field => $configured) {
+            if (! $configured) {
+                $issues[] = "Configure the payroll group's {$field}.";
+            }
+        }
+
+        return $issues;
+    }
+
     public const int MAX_ROUNDING_SCALE = 4;
 
     public static function isScheduledAmount(mixed $amount): bool

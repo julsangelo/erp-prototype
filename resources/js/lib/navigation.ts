@@ -23,6 +23,8 @@ import { index as hrLeaveBalances } from '@/routes/hr/leave-balances';
 import { index as hrLeaveRequests } from '@/routes/hr/leave-requests';
 import { index as hrLeaveTypes } from '@/routes/hr/leave-types';
 import { index as hrMyTeam } from '@/routes/hr/my-team';
+import { index as hrPayrollComponents } from '@/routes/hr/payroll-components';
+import { index as hrPayrollRuns } from '@/routes/hr/payroll-runs';
 import { index as hrPayrollGroups } from '@/routes/hr/payroll-groups';
 import { index as hrPositions } from '@/routes/hr/positions';
 import { index as hrReportingLines } from '@/routes/hr/reporting-lines';
@@ -248,6 +250,22 @@ export const navItems: NavItem[] = [
         href: () => hrEmploymentClassifications().url,
         icon: 'roles',
         permission: 'hr.settings.manage',
+    },
+    {
+        key: 'hr-payroll-runs',
+        label: 'Payroll runs',
+        group: 'Human Resources',
+        href: () => hrPayrollRuns().url,
+        icon: 'activity',
+        permission: 'hr.payroll.runs.view',
+    },
+    {
+        key: 'hr-payroll-components',
+        label: 'Payroll components',
+        group: 'Human Resources',
+        href: () => hrPayrollComponents().url,
+        icon: 'settings',
+        permission: 'hr.payroll.components.manage',
     },
     {
         key: 'hr-payroll-groups',

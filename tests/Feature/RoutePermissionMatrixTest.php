@@ -32,8 +32,10 @@ use App\Models\LeaveType;
 use App\Models\Location;
 use App\Models\Lot;
 use App\Models\OpeningBalanceImport;
+use App\Models\PayrollComponent;
 use App\Models\PayrollGroup;
 use App\Models\PayrollPeriod;
+use App\Models\PayrollRun;
 use App\Models\Permission;
 use App\Models\ProductionOrder;
 use App\Models\ReasonCode;
@@ -230,6 +232,15 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.employment-classifications.index' => ['get', 'hr.settings.manage'],
             'hr.employment-classifications.store' => ['post', 'hr.settings.manage'],
             'hr.employment-classifications.update' => ['patch', 'hr.settings.manage'],
+            'hr.payroll-components.index' => ['get', 'hr.payroll.components.manage'],
+            'hr.payroll-components.show' => ['get', 'hr.payroll.components.manage'],
+            'hr.payroll-components.store' => ['post', 'hr.payroll.components.manage'],
+            'hr.payroll-components.update' => ['patch', 'hr.payroll.components.manage'],
+            'hr.payroll-runs.index' => ['get', 'hr.payroll.runs.view'],
+            'hr.payroll-runs.create' => ['get', 'hr.payroll.runs.manage'],
+            'hr.payroll-runs.show' => ['get', 'hr.payroll.runs.view'],
+            'hr.payroll-runs.store' => ['post', 'hr.payroll.runs.manage'],
+            'hr.payroll-runs.refresh-inputs' => ['patch', 'hr.payroll.runs.manage'],
             'hr.payroll-groups.index' => ['get', 'hr.payroll.settings.manage'],
             'hr.payroll-groups.store' => ['post', 'hr.payroll.settings.manage'],
             'hr.payroll-groups.show' => ['get', 'hr.payroll.settings.manage'],
@@ -471,6 +482,23 @@ class RoutePermissionMatrixTest extends TestCase
         return $dataName;
     }
 
+    /** @return array{payroll_group_id: int, payroll_period_id: int, run_type: string} */
+    private function payrollRunPayload(): array
+    {
+        $period = PayrollPeriod::factory()->create();
+
+        return ['payroll_group_id' => $period->payroll_group_id, 'payroll_period_id' => $period->id, 'run_type' => PayrollRun::Regular];
+    }
+
+    /** @return array<string, mixed> */
+    private function payrollComponentPayload(): array
+    {
+        return [
+            'label' => 'Matrix basic pay', 'calculation_mode' => 'amount', 'tax_treatment' => 'taxable',
+            'contribution_treatment' => 'included', 'effective_from' => '2027-01-01', 'is_active' => true,
+        ];
+    }
+
     private function payrollPeriodUrl(string $name): string
     {
         $period = PayrollPeriod::factory()->create();
@@ -600,6 +628,8 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.departments.update', 'hr.departments.deactivate' => route($name, Department::factory()->create()),
             'hr.positions.update', 'hr.positions.deactivate' => route($name, JobPosition::factory()->create()),
             'hr.employment-classifications.update' => route($name, EmploymentClassification::factory()->create()),
+            'hr.payroll-components.show', 'hr.payroll-components.update' => route($name, PayrollComponent::factory()->create()),
+            'hr.payroll-runs.show', 'hr.payroll-runs.refresh-inputs' => route($name, PayrollRun::factory()->create()),
             'hr.payroll-groups.show', 'hr.payroll-groups.update', 'hr.payroll-groups.periods.store' => route($name, PayrollGroup::factory()->create()),
             'hr.payroll-groups.periods.update', 'hr.payroll-groups.periods.lock', 'hr.payroll-groups.periods.cutoff', 'hr.payroll-groups.periods.prepare' => $this->payrollPeriodUrl($name),
             'inventory.warehouses.update' => route($name, $this->inventoryFixtures()['location']->warehouse_id),
@@ -720,6 +750,10 @@ class RoutePermissionMatrixTest extends TestCase
             'hr.positions.update' => ['title' => 'Matrix position', 'department_id' => Department::factory()->create()->id],
             'hr.employment-classifications.store' => ['code' => 'MATRIX', 'name' => 'Matrix classification', 'is_active' => true],
             'hr.employment-classifications.update' => ['name' => 'Matrix classification', 'is_active' => false],
+            'hr.payroll-components.store' => ['code' => 'MATRIX', 'category' => 'basic_pay', ...$this->payrollComponentPayload()],
+            'hr.payroll-components.update' => $this->payrollComponentPayload(),
+            'hr.payroll-runs.store' => $this->payrollRunPayload(),
+            'hr.payroll-runs.refresh-inputs' => ['revision' => 1],
             'hr.payroll-groups.store' => ['code' => 'MATRIX', ...$this->payrollGroupPayload()],
             'hr.payroll-groups.update' => $this->payrollGroupPayload(),
             'hr.payroll-groups.periods.store', 'hr.payroll-groups.periods.update' => [

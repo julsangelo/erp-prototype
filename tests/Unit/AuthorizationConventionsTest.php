@@ -86,6 +86,8 @@ class AuthorizationConventionsTest extends TestCase
         $this->assertMatchesRegularExpression("/key: 'hr-payroll-activity',[^}]+group: 'Human Resources'/s", $source);
         $this->assertMatchesRegularExpression("/key: 'hr-payroll-groups',[^}]+group: 'Human Resources'/s", $source);
         $this->assertMatchesRegularExpression("/key: 'hr-employment-classifications',[^}]+group: 'Human Resources'/s", $source);
+        $this->assertMatchesRegularExpression("/key: 'hr-payroll-runs',[^}]+group: 'Human Resources'/s", $source);
+        $this->assertMatchesRegularExpression("/key: 'hr-payroll-components',[^}]+group: 'Human Resources'/s", $source);
         $this->assertStringNotContainsString('hr-setup', $source);
         $this->assertArrayNotHasKey('payroll', PermissionCatalogue::groups());
         foreach (PermissionCatalogue::permissions() as $key => $permission) {
