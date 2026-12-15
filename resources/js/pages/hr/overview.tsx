@@ -4,11 +4,23 @@ import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
 import { index as departments } from '@/routes/hr/departments';
 import { index as classifications } from '@/routes/hr/employment-classifications';
+import { index as holidayCalendars } from '@/routes/hr/holiday-calendars';
 import { index as payrollGroups } from '@/routes/hr/payroll-groups';
 import { index as positions } from '@/routes/hr/positions';
+import { index as workSchedules } from '@/routes/hr/work-schedules';
 import { index as worksites } from '@/routes/hr/worksites';
 
 const directories = [
+    {
+        title: 'Work schedules',
+        permission: 'hr.schedules.view',
+        href: workSchedules,
+    },
+    {
+        title: 'Holiday calendars',
+        permission: 'hr.schedules.view',
+        href: holidayCalendars,
+    },
     { title: 'Worksites', permission: 'hr.worksites.view', href: worksites },
     {
         title: 'Departments',
