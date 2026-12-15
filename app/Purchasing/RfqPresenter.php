@@ -303,6 +303,7 @@ class RfqPresenter
     private function activity(Rfq $rfq): array
     {
         return array_values(ActivityLog::query()
+            ->generalEvents()
             ->with('user:id,name')
             ->where('subject_type', $rfq->getMorphClass())
             ->where('subject_id', $rfq->id)

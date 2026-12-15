@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
+use App\Models\Company;
 use App\Models\InventorySetting;
 use App\Models\Role;
 use App\Models\User;
@@ -10,7 +11,6 @@ use DateTimeImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -26,6 +26,8 @@ class ActivityLogController extends Controller
 
     /** @var array<string, string> */
     private const array MODULE_LABELS = [
+        'hr' => 'Human Resources',
+        'payroll' => 'Payroll',
         'user' => 'Users',
         'role' => 'Roles',
         'inventory' => 'Inventory settings',
@@ -113,10 +115,10 @@ class ActivityLogController extends Controller
     {
         $pattern = '%'.$filters['search'].'%';
 
-        return ActivityLog::query()
+        return $this->visibleEntries()
             ->when($filters['search'] !== '', fn (Builder $query) => $query->where(
                 fn (Builder $query) => $query
-                    ->whereLike('description', $pattern)
+                    ->where(fn (Builder $general) => $general->generalEvents()->whereLike('description', $pattern))
                     ->orWhereLike('event', $pattern)
                     ->orWhereHas('user', fn (Builder $query) => $query->whereLike('name', $pattern)->orWhereLike('email', $pattern)),
             ))
@@ -124,6 +126,23 @@ class ActivityLogController extends Controller
             ->when($filters['module'] !== null, fn (Builder $query) => $query->whereLike('event', $filters['module'].'.%'))
             ->when($filters['from'] !== null, fn (Builder $query) => $query->where('created_at', '>=', $filters['from'].' 00:00:00'))
             ->when($filters['to'] !== null, fn (Builder $query) => $query->where('created_at', '<=', $filters['to'].' 23:59:59'));
+    }
+
+    /** @return Builder<ActivityLog> */
+    private function visibleEntries(): Builder
+    {
+        return ActivityLog::query()->where('company_id', Company::current()->id)
+            ->where(function (Builder $query): void {
+                if (Gate::allows('inventory.audit.view')) {
+                    $query->where(fn (Builder $general) => $general->generalEvents());
+                }
+                if (Gate::allows('hr.audit.view')) {
+                    $query->orWhereLike('event', 'hr.%');
+                }
+                if (Gate::allows('payroll.audit.view')) {
+                    $query->orWhereLike('event', 'payroll.%');
+                }
+            });
     }
 
     /** @return array{search: string, user_id: int|null, module: string|null, from: string|null, to: string|null, page: int, per_page: int} */
@@ -164,7 +183,10 @@ class ActivityLogController extends Controller
     {
         $options = [];
 
-        foreach (User::query()->orderBy('name')->orderBy('id')->get(['id', 'name']) as $user) {
+        $users = User::query()->when(Gate::denies('inventory.audit.view'), fn (Builder $query) => $query
+            ->whereIn('id', $this->visibleEntries()->select('user_id')));
+
+        foreach ($users->orderBy('name')->orderBy('id')->get(['id', 'name']) as $user) {
             $options[] = ['id' => $user->id, 'name' => $user->name];
         }
 
@@ -174,9 +196,9 @@ class ActivityLogController extends Controller
     /** @return list<array{value: string, label: string}> */
     private function moduleOptions(): array
     {
-        $modules = ['user', 'role', 'inventory'];
+        $modules = Gate::allows('inventory.audit.view') ? ['user', 'role', 'inventory'] : [];
 
-        foreach (DB::table('activity_log')->distinct()->pluck('event') as $event) {
+        foreach ($this->visibleEntries()->distinct()->pluck('event') as $event) {
             $modules[] = $this->moduleOf((string) $event);
         }
 

@@ -11,6 +11,7 @@ import type { PurchasingNavIcon } from '@/lib/purchasing-navigation';
 import { recostNavIconPaths, recostNavItems } from '@/lib/recost-navigation';
 import type { RecostNavIcon } from '@/lib/recost-navigation';
 import { index as activity } from '@/routes/activity';
+import { setup as hrSetup } from '@/routes/hr';
 import { overview } from '@/routes/inventory';
 import { index as approvals } from '@/routes/inventory/approvals';
 import { index as counts } from '@/routes/inventory/counts';
@@ -33,6 +34,7 @@ import type { FeatureKey } from '@/types/inventory';
 import type { PurchasingFeatureKey } from '@/types/purchasing';
 
 export type NavGroup =
+    | 'Human Resources'
     | 'Inventory'
     | 'Manufacturing'
     | 'Purchasing'
@@ -91,6 +93,7 @@ export const navGroups: NavGroup[] = [
     'Inventory',
     'Manufacturing',
     'Purchasing',
+    'Human Resources',
     'Accounting',
     'Reports',
     'Settings',
@@ -99,6 +102,14 @@ export const navGroups: NavGroup[] = [
 // Later phases append entries here (Overview, Items, Stock on hand, Stock
 // documents, Stock counts, Bills of materials, Production orders, ...).
 export const navItems: NavItem[] = [
+    {
+        key: 'hr-setup',
+        label: 'HR setup',
+        group: 'Human Resources',
+        href: () => hrSetup().url,
+        icon: 'users',
+        permission: 'hr.overview.view',
+    },
     {
         key: 'inventory-overview',
         label: 'Overview',
@@ -286,7 +297,11 @@ export const navItems: NavItem[] = [
         group: 'Settings',
         href: () => activity().url,
         icon: 'activity',
-        permission: 'inventory.audit.view',
+        permission: [
+            'inventory.audit.view',
+            'hr.audit.view',
+            'payroll.audit.view',
+        ],
     },
     ...purchasingNavItems,
     ...accountingNavItems,

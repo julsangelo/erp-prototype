@@ -25,7 +25,13 @@ class ActivityLogger
             'description' => $description,
             'properties' => $properties === [] ? null : $properties,
         ]);
-        $entry->company_id = Company::current()->id;
+        $company = Company::current();
+        if ($subject !== null && ActivityPrivacy::isRestricted($event)) {
+            $subjectCompany = $subject instanceof Company ? $subject->id : $subject->getAttribute('company_id');
+            abort_if($subjectCompany !== null && (int) $subjectCompany !== $company->id, 404);
+        }
+
+        $entry->company_id = $company->id;
         $entry->user_id = $actor instanceof User ? $actor->id : null;
         $entry->subject_type = $subject?->getMorphClass();
         $entry->subject_id = is_numeric($subjectKey) ? (int) $subjectKey : null;

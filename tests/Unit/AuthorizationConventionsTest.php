@@ -20,7 +20,7 @@ class AuthorizationConventionsTest extends TestCase
         $allowed = ['Auth/PermissionCatalogue.php', 'Models/Role.php'];
         $offenders = [];
 
-        foreach ($this->files(dirname(__DIR__, 2).'/app', 'php') as $path => $relative) {
+        foreach ($this->authorizationSources() as $path => $relative) {
             if (in_array($relative, $allowed, true)) {
                 continue;
             }
@@ -47,17 +47,11 @@ class AuthorizationConventionsTest extends TestCase
         $unknown = [];
         $checks = 0;
 
-        $sources = [
-            ...$this->files(dirname(__DIR__, 2).'/app', 'php'),
-            dirname(__DIR__, 2).'/routes/web.php' => 'routes/web.php',
-            dirname(__DIR__, 2).'/routes/purchasing.php' => 'routes/purchasing.php',
-        ];
-
-        foreach ($sources as $path => $relative) {
+        foreach ($this->authorizationSources() as $path => $relative) {
             $code = (string) file_get_contents($path);
             preg_match_all('/(?:Gate::(?:allows|authorize|denies|forUser\([^)]*\)->allows)|hasPermission|can:)\(?[\'"]?([a-z_]+(?:\.[a-z_]+)+)/', $code, $matches);
 
-            preg_match_all('/Gate::any\(\[([^\]]*)\]/', $code, $any);
+            preg_match_all('/(?:Gate::any|->canAny)\(\[([^\]]*)\]/', $code, $any);
             preg_match_all("/'([a-z_]+(?:\.[a-z_]+)+)'/", implode(' ', $any[1]), $anyKeys);
             $matches[1] = [...$matches[1], ...$anyKeys[1]];
 
@@ -105,6 +99,18 @@ class AuthorizationConventionsTest extends TestCase
         preg_match_all("/'([^']+)'/", implode(' ', $found[1]), $keys);
 
         return $keys[1];
+    }
+
+    /** @return iterable<string, string> */
+    private function authorizationSources(): iterable
+    {
+        $root = dirname(__DIR__, 2);
+        yield from $this->files($root.'/app', 'php');
+        foreach ($this->files($root.'/routes', 'php') as $path => $relative) {
+            if ($relative !== 'console.php') {
+                yield $path => 'routes/'.$relative;
+            }
+        }
     }
 
     /** @return iterable<string, string> absolute path => path relative to the root */

@@ -781,6 +781,7 @@ class PurchaseOrderPresenter
     private function activity(PurchaseOrder $order): array
     {
         return array_values(ActivityLog::query()
+            ->generalEvents()
             ->with('user:id,name')
             ->where('subject_type', $order->getMorphClass())
             ->where('subject_id', $order->id)

@@ -11,6 +11,6 @@ class ActivityLogPolicy
 {
     public function viewAny(User $actor): bool
     {
-        return $actor->hasPermission('inventory.audit.view');
+        return $actor->canAny(['inventory.audit.view', 'hr.audit.view', 'payroll.audit.view']);
     }
 }
