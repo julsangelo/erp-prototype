@@ -67,6 +67,7 @@ class HrOrganizationTest extends TestCase
         $this->actingAs($officer)->get(route('hr.departments.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page->component('hr/departments')->where('records.data.0.id', $department->id));
         $this->get(route('purchasing.settings.edit'))->assertForbidden();
+        $this->put(route('settings.departments.update', $department), ['cost_centre_code' => 'CC-1'])->assertForbidden();
 
         $this->post(route('hr.departments.store'), ['code' => ' FIN ', 'name' => 'Finance'])
             ->assertSessionHasNoErrors()->assertRedirectToRoute('hr.departments.index');
@@ -120,7 +121,7 @@ class HrOrganizationTest extends TestCase
         $url = route('purchasing.approval-rules.update');
         $band = [
             'department_id' => $department->id, 'min_amount' => '0', 'max_amount' => '100',
-            'approver_role_ids' => [Role::forKey('admin')->id],
+            'approvers' => [['type' => 'role', 'role_id' => Role::forKey('admin')->id]],
         ];
         $payload = ['document_type' => 'purchase_order', 'bands' => [$band]];
 

@@ -169,15 +169,20 @@ export default function RequestShow({
     options: {
         items: ItemOption[];
         departments: { id: number; name: string }[];
+        default_department_id?: number | null;
     };
     steps: Step[];
     can: Can;
 }) {
     const form = useForm<FormData>({
         department_id:
-            request === null || request.department_id === null
-                ? NONE
-                : String(request.department_id),
+            request === null
+                ? options.default_department_id
+                    ? String(options.default_department_id)
+                    : NONE
+                : request.department_id === null
+                  ? NONE
+                  : String(request.department_id),
         needed_by: request?.needed_by ?? '',
         notes: request?.notes ?? '',
         lines:
