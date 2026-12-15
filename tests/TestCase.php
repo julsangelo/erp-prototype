@@ -8,9 +8,18 @@ use Illuminate\Support\Facades\Schema;
 
 abstract class TestCase extends BaseTestCase
 {
+    /** @var array<string, true> */
+    private static array $legacyAccountFixturesInstalled = [];
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        $connection = app('db')->connection();
+        $fixtureKey = $connection->getName().':'.spl_object_id($connection->getPdo());
+        if (isset(self::$legacyAccountFixturesInstalled[$fixtureKey])) {
+            return;
+        }
 
         // Legacy account import and backward-compatibility tests simulate a pre-A1-3 database.
         foreach ([
@@ -35,5 +44,7 @@ abstract class TestCase extends BaseTestCase
                 }
             });
         }
+
+        self::$legacyAccountFixturesInstalled[$fixtureKey] = true;
     }
 }
