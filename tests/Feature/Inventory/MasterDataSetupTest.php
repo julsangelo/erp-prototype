@@ -30,6 +30,7 @@ class MasterDataSetupTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->installLegacyAccountColumns();
         $this->withoutVite();
         $this->setUpInventory();
         $this->admin = User::factory()->admin()->create();

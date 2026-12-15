@@ -14,6 +14,12 @@ class PurchaseJournalTest extends TestCase
 {
     use LazilyRefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->installLegacyAccountColumns();
+    }
+
     public function test_it_records_skips_zero_and_swaps_negative_amounts(): void
     {
         $source = Supplier::factory()->create();

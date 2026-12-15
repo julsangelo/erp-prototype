@@ -41,6 +41,7 @@ class AccountMappingTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->installLegacyAccountColumns();
         $this->setUpInventory();
         $this->withoutVite();
         $this->accountant = User::factory()->withRole('accountant')->create();

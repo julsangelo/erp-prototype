@@ -30,6 +30,7 @@ class AccountCodeMigrationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->installLegacyAccountColumns();
         $this->setUpInventory();
     }
 

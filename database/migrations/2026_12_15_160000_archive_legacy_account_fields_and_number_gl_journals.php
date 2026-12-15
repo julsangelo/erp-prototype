@@ -75,6 +75,11 @@ return new class extends Migration
 
     public function down(): void
     {
+        // The unique index is the only remaining index that can support the company FK on MySQL.
+        Schema::table('gl_journals', function (Blueprint $table): void {
+            $table->index('company_id', 'gl_journals_company_id_index');
+        });
+
         Schema::table('gl_journals', function (Blueprint $table): void {
             $table->dropUnique('gl_journals_company_number_unique');
             $table->dropColumn('number');
