@@ -1,36 +1,36 @@
 ﻿# ERP Project Status
 
-**Status checked:** 15 December 2026, 15:53 SGT
+**Status checked:** 15 December 2026 (SGT)
 **Source:** live GitHub state for [`julsangelo/erp-prototype`](https://github.com/julsangelo/erp-prototype). This page separates work already on `main`, work implemented in open pull requests, and follow-on work described by those pull requests.
 
 ## Current state
 
-The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. Handoff work has merged PRs #15–29, #30–38: HR foundations through statutory payroll rules, Recost RC-1 through RC-3, Accounting A1-1 and A1-2, the PO expense-account picker, and the Dependabot action update. P0 and P1 are integrated; Accounting A1-3 is now in progress on `codex/accounting-a1-3-close-statements`.
+The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. Handoff work has merged PRs #15–29, #30–39: HR foundations through statutory payroll rules, Recost RC-1 through RC-3, Accounting A1-1 through A1-3, the PO expense-account picker, and the Dependabot action update. P0, P1, and P2 are integrated. The next active item is the January 2027 PhilHealth source check; its contribution rate remains unverified.
 
 ### Priorities and completion
 
 Completion below measures integration into `main`, not how much code exists on an open branch.
 
-| Priority | Work                                                                                                                    |             Completion | Current status                                                                                        |
-| -------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------: | ----------------------------------------------------------------------------------------------------- |
-| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |  100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
-| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |  100% (7/7 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
-| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 80% (4/5 items merged) | PO picker #34, Recost RC-2/#36 and RC-3/#37, and Accounting A1-2/#38 are merged. A1-3 is in progress. |
-| P3       | January 2027 payroll sample source verification                                                                         |            0% verified | Confirm official PhilHealth coverage before calling the sample ready.                                 |
+| Priority | Work                                                                                                                    |              Completion | Current status                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------: | ----------------------------------------------------------------------------------------------------- |
+| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |   100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
+| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |   100% (7/7 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
+| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 100% (5/5 items merged) | PO picker #34, Recost RC-2/#36 and RC-3/#37, Accounting A1-2/#38, and A1-3/#39 are merged.            |
+| P3       | January 2027 payroll sample source verification                                                                         |        0% rate verified | Official sources reviewed only establish rates through 2025; keep the January 2027 sample as a draft. |
 
-Accounting A1-3 is the active implementation in this handoff. PRs #25–28 and #30–32 were authored by the repository contributor; this handoff updated and integrated them in dependency order. PR #34 implemented the PO picker in this handoff.
+PRs #25–28 and #30–32 were authored by the repository contributor; this handoff updated and integrated them in dependency order. PR #34 implemented the PO picker and PR #39 completed Accounting A1-3.
 
 ### Active implementation and ownership
 
-| Sequence | Task                                                                            | Implementation status                                   | Owner / next gate                                                                       |
-| -------- | ------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| 1        | Manual journals with balanced immutable GL lines and journal numbers            | Implemented on `codex/accounting-a1-3-close-statements` | Current handoff; GitHub CI and MySQL gates pending.                                     |
-| 2        | Year-end close and books-closed cutoff                                          | Implemented on the same branch                          | Current handoff; follows A1-2, with posting and pending-source checks.                  |
-| 3        | Income statement and balance sheet                                              | Implemented on the same branch                          | Current handoff; reports use posted GL lines.                                           |
-| 4        | Archive old account values and remove their columns from the application schema | Implemented on the same branch                          | Current handoff; migration has a rollback path and test compatibility fixtures.         |
-| 5        | Verify January 2027 PhilHealth source coverage                                  | Queued; 0% verified                                     | No active owner recorded; official-source verification is the next priority after A1-3. |
+| Sequence | Task                                                                            | Implementation status                       | Owner / next gate                                                                        |
+| -------- | ------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 1        | Manual journals with balanced immutable GL lines and journal numbers            | Complete; merged in PR #39                  | `ci` passed (2m35s); MySQL passed (10m40s).                                              |
+| 2        | Year-end close and books-closed cutoff                                          | Complete; merged in PR #39                  | Books-closed posting cutoff and close checks are integrated.                             |
+| 3        | Income statement and balance sheet                                              | Complete; merged in PR #39                  | Reports use posted GL lines.                                                             |
+| 4        | Archive old account values and remove their columns from the application schema | Complete; merged in PR #39                  | Migration has a rollback path; MySQL-tested legacy fixture runs before transactions.     |
+| 5        | Verify January 2027 PhilHealth source coverage                                  | Source review done; rate remains unverified | Current handoff; keep the demo sample draft until PhilHealth publishes applicable rules. |
 
-### Open pull requests
+### Related pull requests
 
 | Area                      | PRs                                                                                                                                                                               | Current work                                                                                          |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -41,9 +41,9 @@ Accounting A1-3 is the active implementation in this handoff. PRs #25–28 and #
 | Project status            | [#35](https://github.com/julsangelo/erp-prototype/pull/35)                                                                                                                        | This refreshed status snapshot.                                                                       |
 | Inventory recost          | [#36](https://github.com/julsangelo/erp-prototype/pull/36), [#37](https://github.com/julsangelo/erp-prototype/pull/37)                                                            | RC-2 and RC-3 automatic queueing/nightly worker merged.                                               |
 | Accounting                | [#38](https://github.com/julsangelo/erp-prototype/pull/38)                                                                                                                        | Merged A1-2: built-in GL lines, reports, opening balances and books-closed posting lock.              |
-| Accounting                | `codex/accounting-a1-3-close-statements`                                                                                                                                          | In progress: manual journals, year-end close, statements, and archived legacy-account values.         |
+| Accounting                | [#39](https://github.com/julsangelo/erp-prototype/pull/39)                                                                                                                        | Merged A1-3: manual journals, year-end close, statements, and archived legacy-account values.         |
 
-PRs #25–38 listed above are merged. Accounting A1-3 is the active priority implementation in this handoff branch.
+PRs #25–39 listed above are merged. Accounting A1-3 is complete; PhilHealth source verification is the next active priority.
 
 ## Follow-on work explicitly called out in the PRs
 
@@ -61,7 +61,8 @@ PRs #25–38 listed above are merged. Accounting A1-3 is the active priority imp
 
 ### Payroll readiness
 
-- The #32 description says January 2027 demo payroll still needs official PhilHealth source coverage; that sample remains a draft until coverage is verified.
+- **Source review, 15 December 2026:** PhilHealth's [official UHC schedule](https://www.philhealth.gov.ph/uhc/) lists premium rates, floors, and ceilings only through 2025. [Advisory 2025-0002](https://www.philhealth.gov.ph/advisories/2025/PA2025-0002.pdf) says the 5% rate, ₱10,000 floor, and ₱100,000 ceiling apply beginning January 2025 and identifies the salary basis for that period. Neither establishes a January 2027 contribution rule. Do not carry 2025 values forward into 2027; keep that payroll sample as a draft until an applicable official issuance is published.
+- Next step: recheck PhilHealth's official circulars and advisories when the 2027 schedule is published, then update the versioned statutory rule and sample with the source and effective date.
 - Database-backed feature tests for the draft HR/payroll stack are expected to run in GitHub Actions (`ci` and `mysql`); several descriptions say those were not run locally.
 
 ## Merged during this handoff
@@ -89,11 +90,12 @@ PRs #25–38 listed above are merged. Accounting A1-3 is the active priority imp
 - [#36](https://github.com/julsangelo/erp-prototype/pull/36): Recost RC-2 checker approval and posting; CI (3m04s) and MySQL (9m22s) passed.
 - [#37](https://github.com/julsangelo/erp-prototype/pull/37): Recost RC-3 automatic queueing and nightly worker; CI (3m39s) and MySQL (9m52s) passed.
 - [#38](https://github.com/julsangelo/erp-prototype/pull/38): Accounting A1-2: immutable GL lines, General Ledger, Trial Balance, opening balances, and books-closed posting lock; CI (3m14s) and MySQL (8m35s) passed.
+- [#39](https://github.com/julsangelo/erp-prototype/pull/39): Accounting A1-3: manual journals, year-end close, income statement and balance sheet, and legacy-account archival; CI (2m35s) and MySQL (10m40s) passed.
 
 ## Suggested next sequence
 
-1. Finish Accounting A1-3 (manual journals, year-end close, financial statements, and legacy-account data transition).
-2. Verify official January 2027 PhilHealth coverage before treating the sample payroll as ready.
+1. Recheck official PhilHealth circulars and advisories for January 2027 contribution coverage when the applicable issuance is published.
+2. Update the versioned statutory rule and sample with the verified rate, floor, ceiling, salary basis, source, and effective date; keep the sample as a draft until then.
 
 ## Scope and caveats
 
