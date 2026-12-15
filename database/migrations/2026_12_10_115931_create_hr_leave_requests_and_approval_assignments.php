@@ -29,10 +29,12 @@ return new class extends Migration
             $table->index(['company_id', 'employee_id', 'status', 'starts_on']);
         });
 
-        Schema::table('approval_steps', function (Blueprint $table): void {
-            $table->foreignId('assigned_user_id')->nullable()->constrained('users')->nullOnDelete();
-            $table->index(['company_id', 'document_type', 'assigned_user_id'], 'approval_steps_assigned_user_index');
-        });
+        if (Schema::hasColumn('approval_steps', 'assigned_user_id')
+            && ! Schema::hasIndex('approval_steps', 'approval_steps_assigned_user_index')) {
+            Schema::table('approval_steps', function (Blueprint $table): void {
+                $table->index(['company_id', 'document_type', 'assigned_user_id'], 'approval_steps_assigned_user_index');
+            });
+        }
 
         Schema::table('payroll_periods', function (Blueprint $table): void {
             $table->timestamp('locked_at')->nullable();
@@ -47,10 +49,11 @@ return new class extends Migration
             $table->dropColumn('locked_at');
         });
 
-        Schema::table('approval_steps', function (Blueprint $table): void {
-            $table->dropIndex('approval_steps_assigned_user_index');
-            $table->dropConstrainedForeignId('assigned_user_id');
-        });
+        if (Schema::hasIndex('approval_steps', 'approval_steps_assigned_user_index')) {
+            Schema::table('approval_steps', function (Blueprint $table): void {
+                $table->dropIndex('approval_steps_assigned_user_index');
+            });
+        }
 
         Schema::dropIfExists('leave_requests');
     }

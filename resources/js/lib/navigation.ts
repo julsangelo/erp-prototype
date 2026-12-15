@@ -1,9 +1,16 @@
 import { index as hrTimekeeping } from '@/routes/hr/timekeeping';
 import {
+    accountingNavIconPaths,
+    accountingNavItems,
+} from '@/lib/accounting-navigation';
+import type { AccountingNavIcon } from '@/lib/accounting-navigation';
+import {
     purchasingNavIconPaths,
     purchasingNavItems,
 } from '@/lib/purchasing-navigation';
 import type { PurchasingNavIcon } from '@/lib/purchasing-navigation';
+import { recostNavIconPaths, recostNavItems } from '@/lib/recost-navigation';
+import type { RecostNavIcon } from '@/lib/recost-navigation';
 import { index as activity } from '@/routes/activity';
 import { overview as hrOverview } from '@/routes/hr';
 import { index as hrAttendance } from '@/routes/hr/attendance';
@@ -49,6 +56,7 @@ export type NavGroup =
     | 'Inventory'
     | 'Manufacturing'
     | 'Purchasing'
+    | 'Accounting'
     | 'Reports'
     | 'Settings';
 
@@ -74,7 +82,9 @@ export type NavIcon =
     | 'users'
     | 'roles'
     | 'activity'
-    | PurchasingNavIcon;
+    | PurchasingNavIcon
+    | AccountingNavIcon
+    | RecostNavIcon;
 
 export type NavItem = {
     key: string;
@@ -91,6 +101,8 @@ export type NavItem = {
     anyFeature?: FeatureKey[];
     purchasingFeature?: PurchasingFeatureKey;
     badge?: NavBadgeKey;
+    /** Shown only while this boolean shared page prop is true. */
+    sharedFlag?: 'recostMenu';
 };
 
 export type NavBadgeKey = 'approvals' | 'qc' | 'replen' | 'production';
@@ -100,6 +112,7 @@ export const navGroups: NavGroup[] = [
     'Manufacturing',
     'Purchasing',
     'Human Resources',
+    'Accounting',
     'Reports',
     'Settings',
 ];
@@ -355,6 +368,7 @@ export const navItems: NavItem[] = [
         permission: 'inventory.items.view',
         badge: 'approvals',
     },
+    ...recostNavItems,
     {
         key: 'reports-valuation',
         label: 'Stock valuation',
@@ -467,6 +481,7 @@ export const navItems: NavItem[] = [
         permission: 'inventory.audit.view',
     },
     ...purchasingNavItems,
+    ...accountingNavItems,
 ];
 
 export const navIconPaths: Record<NavIcon, string[]> = {
@@ -527,4 +542,6 @@ export const navIconPaths: Record<NavIcon, string[]> = {
         'M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-4',
     ],
     ...purchasingNavIconPaths,
+    ...accountingNavIconPaths,
+    ...recostNavIconPaths,
 };

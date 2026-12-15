@@ -50,6 +50,7 @@ export default function StockValuation({
         inventory_value: string | null;
         item_count: number;
         gl_balance: string | null;
+        gl_accounts: string;
         gl_matches: boolean | null;
         pending_entries: number;
         write_down_needed: string | null;
@@ -175,7 +176,7 @@ export default function StockValuation({
                     }
                 />
                 <Kpi
-                    label="GL 1140–1160"
+                    label={'GL ' + (kpis.gl_accounts || 'inventory and WIP')}
                     value={money(kpis.gl_balance)}
                     tone={
                         kpis.gl_matches === null
