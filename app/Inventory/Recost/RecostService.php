@@ -193,8 +193,8 @@ class RecostService
             $valuations = ItemValuation::query()->whereIn('item_id', $itemIds)->orderBy('item_id')->lockForUpdate()->get()->keyBy('item_id');
             foreach ($items as $row) {
                 $valuation = $valuations->get($row->item_id);
-                $currentValue = BigDecimal::of($valuation?->total_value ?? '0')->toScale(4);
-                $currentQty = BigDecimal::of($valuation?->qty_on_hand ?? '0')->toScale(4);
+                $currentValue = BigDecimal::of($valuation === null ? '0' : $valuation->total_value)->toScale(4);
+                $currentQty = BigDecimal::of($valuation === null ? '0' : $valuation->qty_on_hand)->toScale(4);
 
                 if ($row->old_value === null || $row->qty_on_hand === null
                     || $currentValue->compareTo($row->old_value) !== 0
