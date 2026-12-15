@@ -11,24 +11,24 @@ The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing h
 
 Completion below measures integration into `main`, not how much code exists on an open branch.
 
-| Priority | Work                                                                                                                    |             Completion | Current status                                                                                        |
-| -------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------: | ----------------------------------------------------------------------------------------------------- |
-| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |  100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
-| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |  100% (7/7 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
-| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 100% (5/5 items merged) | PO picker #34, Recost RC-2/#36 and RC-3/#37, Accounting A1-2/#38, and A1-3/#39 are merged.             |
-| P3       | January 2027 payroll sample source verification                                                                         | 0% rate verified | Official sources reviewed only establish rates through 2025; keep the January 2027 sample as a draft. |
+| Priority | Work                                                                                                                    |              Completion | Current status                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- | ----------------------: | ----------------------------------------------------------------------------------------------------- |
+| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |   100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
+| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |   100% (7/7 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                           |
+| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 100% (5/5 items merged) | PO picker #34, Recost RC-2/#36 and RC-3/#37, Accounting A1-2/#38, and A1-3/#39 are merged.            |
+| P3       | January 2027 payroll sample source verification                                                                         |        0% rate verified | Official sources reviewed only establish rates through 2025; keep the January 2027 sample as a draft. |
 
 PRs #25–28 and #30–32 were authored by the repository contributor; this handoff updated and integrated them in dependency order. PR #34 implemented the PO picker and PR #39 completed Accounting A1-3.
 
 ### Active implementation and ownership
 
-| Sequence | Task                                                                            | Implementation status                                   | Owner / next gate                                                                       |
-| -------- | ------------------------------------------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| 1        | Manual journals with balanced immutable GL lines and journal numbers            | Complete; merged in PR #39                               | `ci` passed (2m35s); MySQL passed (10m40s).                                               |
-| 2        | Year-end close and books-closed cutoff                                          | Complete; merged in PR #39                               | Books-closed posting cutoff and close checks are integrated.                              |
-| 3        | Income statement and balance sheet                                              | Complete; merged in PR #39                               | Reports use posted GL lines.                                                             |
-| 4        | Archive old account values and remove their columns from the application schema | Complete; merged in PR #39                               | Migration has a rollback path; MySQL-tested legacy fixture runs before transactions.      |
-| 5        | Verify January 2027 PhilHealth source coverage                                  | Source review done; rate remains unverified               | Current handoff; keep the demo sample draft until PhilHealth publishes applicable rules. |
+| Sequence | Task                                                                            | Implementation status                       | Owner / next gate                                                                        |
+| -------- | ------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 1        | Manual journals with balanced immutable GL lines and journal numbers            | Complete; merged in PR #39                  | `ci` passed (2m35s); MySQL passed (10m40s).                                              |
+| 2        | Year-end close and books-closed cutoff                                          | Complete; merged in PR #39                  | Books-closed posting cutoff and close checks are integrated.                             |
+| 3        | Income statement and balance sheet                                              | Complete; merged in PR #39                  | Reports use posted GL lines.                                                             |
+| 4        | Archive old account values and remove their columns from the application schema | Complete; merged in PR #39                  | Migration has a rollback path; MySQL-tested legacy fixture runs before transactions.     |
+| 5        | Verify January 2027 PhilHealth source coverage                                  | Source review done; rate remains unverified | Current handoff; keep the demo sample draft until PhilHealth publishes applicable rules. |
 
 ### Related pull requests
 
@@ -41,7 +41,7 @@ PRs #25–28 and #30–32 were authored by the repository contributor; this hand
 | Project status            | [#35](https://github.com/julsangelo/erp-prototype/pull/35)                                                                                                                        | This refreshed status snapshot.                                                                       |
 | Inventory recost          | [#36](https://github.com/julsangelo/erp-prototype/pull/36), [#37](https://github.com/julsangelo/erp-prototype/pull/37)                                                            | RC-2 and RC-3 automatic queueing/nightly worker merged.                                               |
 | Accounting                | [#38](https://github.com/julsangelo/erp-prototype/pull/38)                                                                                                                        | Merged A1-2: built-in GL lines, reports, opening balances and books-closed posting lock.              |
-| Accounting                | [#39](https://github.com/julsangelo/erp-prototype/pull/39)                                                                                                                        | Merged A1-3: manual journals, year-end close, statements, and archived legacy-account values.          |
+| Accounting                | [#39](https://github.com/julsangelo/erp-prototype/pull/39)                                                                                                                        | Merged A1-3: manual journals, year-end close, statements, and archived legacy-account values.         |
 
 PRs #25–39 listed above are merged. Accounting A1-3 is complete; PhilHealth source verification is the next active priority.
 
