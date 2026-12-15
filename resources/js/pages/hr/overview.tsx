@@ -3,6 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import AppLayout from '@/layouts/app-layout';
 import { useCan } from '@/lib/permissions';
 import { index as departments } from '@/routes/hr/departments';
+import { index as classifications } from '@/routes/hr/employment-classifications';
+import { index as payrollGroups } from '@/routes/hr/payroll-groups';
 import { index as positions } from '@/routes/hr/positions';
 import { index as worksites } from '@/routes/hr/worksites';
 
@@ -18,9 +20,25 @@ const directories = [
         permission: 'hr.positions.view',
         href: positions,
     },
+    {
+        title: 'Employment classifications',
+        permission: 'hr.settings.manage',
+        href: classifications,
+    },
+    {
+        title: 'Payroll groups',
+        permission: 'hr.payroll.settings.manage',
+        href: payrollGroups,
+    },
 ];
 
-export default function HrOverview({ companyName }: { companyName: string }) {
+export default function HrOverview({
+    companyName,
+    hasActiveEmploymentClassification,
+}: {
+    companyName: string;
+    hasActiveEmploymentClassification: boolean;
+}) {
     const can = useCan();
 
     return (
@@ -43,6 +61,13 @@ export default function HrOverview({ companyName }: { companyName: string }) {
                                 <CardTitle>{title}</CardTitle>
                             </CardHeader>
                             <CardContent>
+                                {href === classifications &&
+                                    !hasActiveEmploymentClassification && (
+                                        <p className="mb-2 text-sm text-muted-foreground">
+                                            Add an active classification for
+                                            employee assignments.
+                                        </p>
+                                    )}
                                 <Link
                                     href={href()}
                                     className="text-sm underline underline-offset-4"
