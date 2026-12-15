@@ -7,6 +7,7 @@ use App\Inventory\Enums\RecordStatus as ItemStatus;
 use App\Inventory\Exceptions\DocumentStateException;
 use App\Models\ApprovalStep;
 use App\Models\Company;
+use App\Models\Department;
 use App\Models\Item;
 use App\Models\ItemUomConversion;
 use App\Models\PurchaseRequest;
@@ -16,6 +17,7 @@ use App\Purchasing\Enums\ApprovalDocumentType;
 use App\Purchasing\Enums\ApprovalStepStatus;
 use App\Purchasing\Enums\PurchaseRequestSource;
 use App\Purchasing\Enums\PurchaseRequestStatus;
+use App\Purchasing\Enums\RecordStatus;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -64,7 +66,11 @@ class PurchaseRequestService
             $request = $this->lock($request);
             $this->ensureDraft($request, 'Only draft purchase requests can be edited.');
 
-            $request->fill($this->headerValues($header));
+            $values = $this->headerValues($header);
+            if ($values['department_id'] !== $request->department_id) {
+                $this->ensureActiveDepartment($request->company_id, $values['department_id']);
+            }
+            $request->fill($values);
             $request->updated_by = $actor->id;
             $request->save();
             $this->syncLines($request, $lines, $keepBlankCosts);
@@ -212,7 +218,9 @@ class PurchaseRequestService
     private function newDraft(array $header, PurchaseRequestSource $source, ?int $actorId): PurchaseRequest
     {
         $companyId = Company::current()->id;
-        $request = new PurchaseRequest($this->headerValues($header));
+        $values = $this->headerValues($header);
+        $this->ensureActiveDepartment($companyId, $values['department_id']);
+        $request = new PurchaseRequest($values);
         $request->company_id = $companyId;
         $request->number = $this->numberer->next('PR', $companyId, (int) now()->format('Y'));
         $request->source = $source;
@@ -240,6 +248,18 @@ class PurchaseRequestService
             'needed_by' => is_string($neededBy) && $neededBy !== '' ? $neededBy : null,
             'notes' => is_string($notes) && trim($notes) !== '' ? trim($notes) : null,
         ];
+    }
+
+    private function ensureActiveDepartment(int $companyId, ?int $departmentId): void
+    {
+        if ($departmentId === null) {
+            return;
+        }
+
+        $department = Department::query()->where('company_id', $companyId)->whereKey($departmentId)->lockForUpdate()->first();
+        if ($department?->status !== RecordStatus::Active) {
+            throw ValidationException::withMessages(['department_id' => 'Choose an active department.']);
+        }
     }
 
     /**

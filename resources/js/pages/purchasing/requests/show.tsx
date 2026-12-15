@@ -474,6 +474,21 @@ export default function RequestShow({
                                     <SelectItem value={NONE}>
                                         No department
                                     </SelectItem>
+                                    {request?.department_id &&
+                                        request.department &&
+                                        !options.departments.some(
+                                            ({ id }) =>
+                                                id === request.department_id,
+                                        ) && (
+                                            <SelectItem
+                                                value={String(
+                                                    request.department_id,
+                                                )}
+                                                disabled
+                                            >
+                                                {request.department} (inactive)
+                                            </SelectItem>
+                                        )}
                                     {options.departments.map((department) => (
                                         <SelectItem
                                             key={department.id}
