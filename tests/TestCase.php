@@ -16,7 +16,7 @@ abstract class TestCase extends BaseTestCase
         parent::setUp();
 
         $connection = app('db')->connection();
-        $fixtureKey = $connection->getName().':'.spl_object_id($connection->getPdo());
+        $fixtureKey = $connection->getName().':'.$connection->getDatabaseName();
         if (isset(self::$legacyAccountFixturesInstalled[$fixtureKey])) {
             return;
         }
