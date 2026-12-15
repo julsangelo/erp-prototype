@@ -161,7 +161,7 @@ class PermissionsTest extends TestCase
         $this->assertFalse($finance->can('hr.payroll.components.manage'));
 
         $this->assertSame(
-            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'manufacturing.view', 'accounting.journals.post', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
+            ['inventory.items.view', 'inventory.costs.view', 'inventory.backdate', 'inventory.reports.view', 'inventory.audit.view', 'inventory.recost.run', 'manufacturing.view', 'accounting.journals.post', 'accounting.ledger.view', 'accounting.accounts.manage', 'purchasing.orders.view', 'purchasing.prices.view', 'purchasing.requests.view'],
             PermissionCatalogue::roles()['accountant']['permissions'],
         );
 

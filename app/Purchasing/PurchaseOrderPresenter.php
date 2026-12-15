@@ -597,7 +597,7 @@ class PurchaseOrderPresenter
     {
         return array_values($this->approvals->steps($order)->map(fn (ApprovalStep $step): array => [
             'step' => $step->step,
-            'role_name' => $step->approverRole?->name,
+            'role_name' => $step->targetLabel(),
             'approver_name' => $step->approver?->name,
             'status' => $step->status->value,
             'status_label' => $step->status->label(),
