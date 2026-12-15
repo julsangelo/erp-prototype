@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\HumanResources\AttendanceController;
 use App\Http\Controllers\HumanResources\EmployeeController;
 use App\Http\Controllers\HumanResources\EmployeeDocumentController;
 use App\Http\Controllers\HumanResources\EmployeeScheduleController;
@@ -43,6 +44,22 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
         ->middleware(['can:hr.employees.team.view', 'cache.headers:private;no_store'])->name('my-team.index');
     Route::get('compensation', [EmploymentHistoryController::class, 'compensationIndex'])
         ->middleware('cache.headers:private;no_store')->name('compensation.index');
+
+    Route::controller(AttendanceController::class)->prefix('attendance')->name('attendance.')
+        ->middleware('cache.headers:private;no_store')->group(function (): void {
+            Route::get('/', 'index')->middleware('can:hr.timekeeping.view')->name('index');
+            Route::get('records/{attendancePunch}', 'show')->middleware('can:hr.timekeeping.view')
+                ->whereNumber('attendancePunch')->name('show');
+            Route::post('records/{attendancePunch}/corrections', 'correct')->middleware('can:hr.timekeeping.manage')
+                ->whereNumber('attendancePunch')->name('correct');
+
+            Route::middleware('can:hr.timekeeping.import')->group(function (): void {
+                Route::get('imports/create', 'create')->name('create');
+                Route::post('imports', 'preview')->name('preview');
+                Route::get('imports/{attendanceImport}', 'batch')->whereNumber('attendanceImport')->name('batch');
+                Route::post('imports/{attendanceImport}/confirm', 'confirm')->whereNumber('attendanceImport')->name('confirm');
+            });
+        });
 
     Route::controller(LeaveTypeController::class)->prefix('leave-types')->name('leave-types.')->group(function (): void {
         Route::get('/', 'index')->middleware('can:hr.leave.view')->name('index');
