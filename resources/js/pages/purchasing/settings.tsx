@@ -1,6 +1,8 @@
 import { Link, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import type { SubmitEvent } from 'react';
+import RoleAccountsSection from '@/components/accounting/role-accounts-section';
+import type { RoleAccount } from '@/components/accounting/role-accounts-section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -104,6 +106,7 @@ export default function PurchasingSettings({
     approverUsers,
     canManageDepartments,
     canViewHrDepartments,
+    accounts,
 }: {
     settings: Settings;
     profiles: Profile[];
@@ -116,6 +119,7 @@ export default function PurchasingSettings({
     approverUsers: ApproverUser[];
     canManageDepartments: boolean;
     canViewHrDepartments: boolean;
+    accounts: RoleAccount[];
 }) {
     const form = useForm<Settings>(settings);
     const errors = form.errors as Record<string, string | undefined>;
@@ -475,6 +479,8 @@ export default function PurchasingSettings({
                     canManage={canManageDepartments}
                     canViewHr={canViewHrDepartments}
                 />
+
+                <RoleAccountsSection accounts={accounts} />
             </div>
         </AppLayout>
     );

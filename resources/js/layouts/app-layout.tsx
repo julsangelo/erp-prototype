@@ -40,7 +40,7 @@ function NavIcon({ icon }: { icon: NavItem['icon'] }) {
 function Sidebar() {
     const {
         url,
-        props: { inventory, purchasing, navBadges },
+        props: { inventory, purchasing, navBadges, ...shared },
     } = usePage();
     const can = useCan();
     const hasFeature = useFeature();
@@ -53,7 +53,8 @@ function Sidebar() {
             (!item.anyFeature ||
                 item.anyFeature.some((key) => hasFeature(key))) &&
             (!item.purchasingFeature ||
-                purchasing?.features[item.purchasingFeature]),
+                purchasing?.features[item.purchasingFeature]) &&
+            (!item.sharedFlag || shared[item.sharedFlag] === true),
     );
 
     const [open, setOpen] = useState<Partial<Record<NavGroup, boolean>>>({});
