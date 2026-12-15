@@ -1,5 +1,6 @@
 <?php
 
+use App\Inventory\Recost\RecostService;
 use App\Models\Role;
 use App\Models\User;
 use App\Support\ShiftPattern;
@@ -31,3 +32,12 @@ Artisan::command('users:grant-admin {email}', function (string $email): int {
 })->purpose('Grant administrator access to an existing active account');
 
 Schedule::command('hr:process-leave-policies')->daily()->timezone(ShiftPattern::DefaultTimezone)->withoutOverlapping();
+
+Artisan::command('inventory:process-recost-queue', function (RecostService $recost): int {
+    $processed = $recost->processQueued();
+    $this->info("Built {$processed} recost preview(s).");
+
+    return 0;
+})->purpose('Build queued recost previews');
+
+Schedule::command('inventory:process-recost-queue')->dailyAt('02:00')->timezone(ShiftPattern::DefaultTimezone)->withoutOverlapping();
