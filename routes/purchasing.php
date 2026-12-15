@@ -17,6 +17,7 @@ use App\Http\Controllers\Purchasing\SupplierController;
 use App\Http\Controllers\Purchasing\SupplierInvoiceController;
 use App\Http\Controllers\Purchasing\SupplierPriceController;
 use App\Http\Controllers\Purchasing\VendorReturnController;
+use App\Http\Controllers\Settings\DepartmentController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -27,6 +28,10 @@ use Illuminate\Support\Facades\Route;
 Route::get('settings/purchasing', [PurchasingSettingsController::class, 'edit'])->name('purchasing.settings.edit');
 Route::put('settings/purchasing', [PurchasingSettingsController::class, 'update'])->name('purchasing.settings.update');
 Route::put('settings/purchasing/approval-rules', [ApprovalRuleController::class, 'update'])->name('purchasing.approval-rules.update');
+// Settings > Department heads & routing: heads, deputies, cost centres and members of the departments HR
+// maintains (/hr/departments). Replaces the old purchasing.departments.* routes; there is no create here.
+Route::get('settings/departments', [DepartmentController::class, 'index'])->name('settings.departments.index');
+Route::put('settings/departments/{department}', [DepartmentController::class, 'update'])->name('settings.departments.update');
 
 Route::post('purchasing/suppliers/{supplier}/archive', [SupplierController::class, 'archive'])->name('purchasing.suppliers.archive');
 Route::resource('purchasing/suppliers', SupplierController::class)
