@@ -54,7 +54,7 @@ class DepartmentController extends Controller
                     'department_code' => $user->department_id === null ? null : ($codes[$user->department_id] ?? null),
                 ])
                 ->all(),
-            'canViewHrDepartments' => Gate::allows('hr.organization.view'),
+            'canViewHrDepartments' => Gate::allows('hr.departments.view'),
         ]);
     }
 
