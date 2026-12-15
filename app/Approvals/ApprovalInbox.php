@@ -35,13 +35,21 @@ class ApprovalInbox
         }
 
         $steps = ApprovalStep::query()
-            ->with('approverRole:id,name')
+            ->with(['approverRole:id,name', 'fallbackRole:id,name', 'assignedUser:'.ApprovalService::ASSIGNEE_COLUMNS])
             ->where('company_id', Company::current()->id)
             ->where('status', ApprovalStepStatus::Waiting)
             ->whereIn('document_type', $types)
-            ->when(! $user->hasPermission(self::ADMIN_FALLBACK), fn (Builder $query) => $query->where(
-                fn (Builder $query) => $query->whereNull('approver_role_id')->orWhere('approver_role_id', $user->role_id),
-            ))
+            // Candidates: steps assigned to me; unassigned steps for my role; assigned steps whose fallback role is
+            // mine (they are mine when the assignee can no longer act); everything for users.manage holders.
+            // canAct() below has the final say (assignee availability, maker-checker).
+            ->when(! $user->hasPermission(self::ADMIN_FALLBACK), fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                ->where('assigned_user_id', $user->id)
+                ->orWhere(fn (Builder $query) => $query
+                    ->whereNull('assigned_user_id')
+                    ->where(fn (Builder $query) => $query->whereNull('approver_role_id')->orWhere('approver_role_id', $user->role_id)))
+                ->orWhere(fn (Builder $query) => $query
+                    ->whereNotNull('assigned_user_id')
+                    ->where(fn (Builder $query) => $query->whereNull('fallback_role_id')->orWhere('fallback_role_id', $user->role_id)))))
             ->orderBy('id')
             ->get();
 

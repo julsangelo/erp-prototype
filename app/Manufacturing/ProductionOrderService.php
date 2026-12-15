@@ -2,6 +2,7 @@
 
 namespace App\Manufacturing;
 
+use App\Accounting\ChartResolver;
 use App\Inventory\AccountResolver;
 use App\Inventory\DocumentService;
 use App\Inventory\Enums\AccountRole;
@@ -56,7 +57,7 @@ class ProductionOrderService
 {
     use SubcontractOrders;
 
-    /** Default accounts for journals that have no stock move (company settings may override by key). */
+    /** Legacy default codes of journals that have no stock move; the chart of accounts mapping is read instead. */
     public const array ACCOUNTS = [
         'applied_labour' => '5300',
         'applied_overhead' => '5310',
@@ -1004,10 +1005,7 @@ class ProductionOrderService
 
     private function account(string $key): string
     {
-        $stored = InventorySetting::current()->default_accounts ?? [];
-        $value = $stored[$key] ?? null;
-
-        return is_string($value) && $value !== '' ? $value : self::ACCOUNTS[$key];
+        return app(ChartResolver::class)->code($key);
     }
 
     private function internal(int $id, string $field): Location
