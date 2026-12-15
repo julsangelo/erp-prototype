@@ -1,35 +1,36 @@
 ﻿# ERP Project Status
 
-**Status checked:** 15 December 2026, 12:17 SGT
+**Status checked:** 15 December 2026, 13:48 SGT
 **Source:** live GitHub state for [`julsangelo/erp-prototype`](https://github.com/julsangelo/erp-prototype). This page separates work already on `main`, work implemented in open pull requests, and follow-on work described by those pull requests.
 
 ## Current state
 
-The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. Handoff work has also merged PRs #15–24: HR foundation and organization, Recost phase 1, Accounting A1-1, job positions, employment setup, employee records, private records, and employment history. PR #25 is now being checked against the updated `main`; follow-on PRs remain stacked behind it.
+The foundation, Inventory phases 0–4, Purchasing phases 1–4, manufacturing hooks, and container setup are merged through PR #14. Handoff work has merged PRs #15–28 and #30–34: HR foundations through statutory payroll rules, Recost phase 1, Accounting A1-1, the PO expense-account picker, and the Dependabot action update. P1 is integrated; the next implementation is Recost RC-2.
 
 ### Priorities and completion
 
 Completion below measures integration into `main`, not how much code exists on an open branch.
 
-| Priority | Work                                                                                                                    |                      Completion | Current status                                                                                           |
-| -------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------: | -------------------------------------------------------------------------------------------------------- |
-| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |           100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.                                              |
-| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |             0% (0/7 PRs merged) | #25 has been updated to `main`; its fresh `ci`/`mysql` checks are running. Continue in dependency order. |
-| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 0% (0/5 follow-on items merged) | Follow-on implementation; start after the current HR stack is stable.                                    |
-| P3       | January 2027 payroll sample source verification                                                                         |                     0% verified | Confirm official PhilHealth coverage before calling the sample ready.                                    |
+| Priority | Work                                                                                                                    |             Completion | Current status                                                         |
+| -------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------: | ---------------------------------------------------------------------- |
+| P0       | HR foundation, organization, job positions, employment setup, employee directory; Recost RC-1; Accounting A1-1 (#15–22) |  100% (8/8 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.            |
+| P1       | Work schedules, leave, attendance, timekeeping, payroll and statutory rules (#25–28, #30–32)                            |  100% (7/7 PRs merged) | Complete; `ci` and `mysql` passed on each refreshed branch.            |
+| P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 20% (1/5 items merged) | PO picker #34 is merged. Next: Recost RC-2, then RC-3, A1-2, and A1-3. |
+| P3       | January 2027 payroll sample source verification                                                                         |            0% verified | Confirm official PhilHealth coverage before calling the sample ready.  |
 
-No open PRs in this stack had an assignee when checked. The existing feature branches were authored by the repository contributor; this handoff is updating and integrating them in the priority order above.
+No open priority PRs remained when checked. PRs #25–28 and #30–32 were authored by the repository contributor; this handoff updated and integrated them in dependency order. PR #34 implemented the PO picker in this handoff.
 
 ### Open pull requests
 
-| Area                      | PRs                                                                                                                                                                               | Current work                                                                                                                  |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| HR schedules and leave    | [#25](https://github.com/julsangelo/erp-prototype/pull/25)–[#27](https://github.com/julsangelo/erp-prototype/pull/27)                                                             | Work schedules, holiday calendars, leave balances, requests, and approvals.                                                   |
-| HR attendance and payroll | [#28](https://github.com/julsangelo/erp-prototype/pull/28), [#30](https://github.com/julsangelo/erp-prototype/pull/30)–[#32](https://github.com/julsangelo/erp-prototype/pull/32) | Attendance import, timekeeping review and cutoff snapshots, payroll components and draft runs, and versioned statutory rules. |
-| Maintenance               | [#29](https://github.com/julsangelo/erp-prototype/pull/29)                                                                                                                        | Dependabot update for `actions/setup-node`.                                                                                   |
-| Project status            | [#33](https://github.com/julsangelo/erp-prototype/pull/33)                                                                                                                        | This status snapshot.                                                                                                         |
+| Area                      | PRs                                                                                                                                                                               | Current work                                                                                          |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| HR schedules and leave    | [#25](https://github.com/julsangelo/erp-prototype/pull/25)–[#27](https://github.com/julsangelo/erp-prototype/pull/27)                                                             | Merged: work schedules, holiday calendars, leave balances, requests, and approvals.                   |
+| HR attendance and payroll | [#28](https://github.com/julsangelo/erp-prototype/pull/28), [#30](https://github.com/julsangelo/erp-prototype/pull/30)–[#32](https://github.com/julsangelo/erp-prototype/pull/32) | Merged: attendance import, timekeeping cutoff snapshots, payroll runs, and versioned statutory rules. |
+| Maintenance               | [#29](https://github.com/julsangelo/erp-prototype/pull/29)                                                                                                                        | Merged Dependabot update for `actions/setup-node`.                                                    |
+| Purchasing                | [#34](https://github.com/julsangelo/erp-prototype/pull/34)                                                                                                                        | Merged chart-of-accounts picker for PO expense lines.                                                 |
+| Project status            | [#35](https://github.com/julsangelo/erp-prototype/pull/35)                                                                                                                        | This refreshed status snapshot.                                                                       |
 
-All listed PRs were open when this status was checked. PRs #25–28, #30–32, and #33 are drafts; #29 is not marked draft. PR #25 now targets `main` and has fresh checks running after the latest merges. Remaining HR/payroll PRs target preceding feature branches and should be retargeted one at a time as dependencies merge.
+PRs #25–34 listed above are merged. No priority PRs are currently open.
 
 ## Follow-on work explicitly called out in the PRs
 
@@ -43,7 +44,7 @@ All listed PRs were open when this status was checked. PRs #25–28, #30–32, a
 
 - **A1-2:** built-in ledger lines, General Ledger, Trial Balance, books-closed lock, and GL opening balances.
 - **A1-3:** manual journals, year-end close, financial statements, and eventual removal of legacy account columns.
-- Replace the PO expense-account free-text field with a chart-of-accounts picker; #19 calls this out as a TODO.
+- The PO expense-account free-text field was replaced with the chart-of-accounts picker in #34.
 
 ### Payroll readiness
 
@@ -62,13 +63,21 @@ All listed PRs were open when this status was checked. PRs #25–28, #30–32, a
 - [#22](https://github.com/julsangelo/erp-prototype/pull/22): Employee directory and core records; resolved route-matrix conflicts, and both checks passed.
 - [#23](https://github.com/julsangelo/erp-prototype/pull/23): Private employee records and documents; updated to `main` and both checks passed.
 - [#24](https://github.com/julsangelo/erp-prototype/pull/24): Reporting lines and effective-dated employment history; refreshed against `main` and both checks passed.
+- [#25](https://github.com/julsangelo/erp-prototype/pull/25): Work schedules and holidays; both checks passed.
+- [#26](https://github.com/julsangelo/erp-prototype/pull/26): Leave-balance ledger; both checks passed.
+- [#27](https://github.com/julsangelo/erp-prototype/pull/27): Leave requests and approvals; fixed additive migration and rollback interactions, then both checks passed.
+- [#28](https://github.com/julsangelo/erp-prototype/pull/28): Attendance CSV import and raw punches; both checks passed.
+- [#29](https://github.com/julsangelo/erp-prototype/pull/29): Dependabot `actions/setup-node` update; both checks passed.
+- [#30](https://github.com/julsangelo/erp-prototype/pull/30): Timekeeping exceptions and cutoff snapshots; both checks passed.
+- [#31](https://github.com/julsangelo/erp-prototype/pull/31): Payroll components, policies and draft runs; updated to `main`, then CI (3m11s) and MySQL (10m23s) passed.
+- [#32](https://github.com/julsangelo/erp-prototype/pull/32): Versioned Philippine statutory payroll rules; updated to `main`, then CI (3m24s) and MySQL (9m54s) passed.
+- [#34](https://github.com/julsangelo/erp-prototype/pull/34): PO expense-account picker; CI (3m49s) and MySQL (8m28s) passed.
 
 ## Suggested next sequence
 
-1. Finish #25, then #26, #27, and #28; proceed to #30, #31, and #32 in order.
-2. Implement the PO expense-account picker on the now-merged chart of accounts.
-3. Implement Recost RC-2 (checker, posting, valuation/balance updates), then RC-3 (automatic queueing and worker).
-4. Deliver Accounting A1-2 before A1-3. Verify official January 2027 PhilHealth coverage before treating the sample payroll as ready.
+1. Implement Recost RC-2 (checker, posting, valuation/balance updates), then RC-3 (automatic queueing and worker).
+2. Deliver Accounting A1-2 before A1-3.
+3. Verify official January 2027 PhilHealth coverage before treating the sample payroll as ready.
 
 ## Scope and caveats
 
