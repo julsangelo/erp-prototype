@@ -7,6 +7,7 @@ use App\Accounting\Enums\MappingScope;
 use App\Models\AccountRoleMapping;
 use App\Models\GlAccount;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * The one write path for account_role_mappings. Refuses accounts of the wrong type, headers and archived
@@ -64,11 +65,11 @@ class AccountMapper
 
     private function mirror(RoleDefinition $role, MappingScope $scope, int $scopeId, ?string $code): void
     {
-        if ($scope === MappingScope::ItemCategory && $role->categoryColumn !== null) {
+        if ($scope === MappingScope::ItemCategory && $role->categoryColumn !== null && Schema::hasColumn('item_categories', $role->categoryColumn)) {
             DB::table('item_categories')->where('id', $scopeId)->update([$role->categoryColumn => $code]);
         }
 
-        if ($scope === MappingScope::ReasonCode) {
+        if ($scope === MappingScope::ReasonCode && Schema::hasColumn('reason_codes', 'gl_account')) {
             $affects = DB::table('reason_codes')->where('id', $scopeId)->value('affects');
 
             if (ChartBootstrapper::reasonRole((string) $affects) === $role->key) {

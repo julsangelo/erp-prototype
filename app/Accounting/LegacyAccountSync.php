@@ -10,6 +10,7 @@ use App\Models\ItemCategory;
 use App\Models\PurchasingSetting;
 use App\Models\ReasonCode;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Keeps account_role_mappings in step when code still writes the legacy sources (item category account columns,
@@ -25,6 +26,10 @@ class LegacyAccountSync
 
     public function category(ItemCategory $category): void
     {
+        if (! Schema::hasColumn('item_categories', 'inventory_account')) {
+            return;
+        }
+
         foreach (AccountRoles::overridableBy(MappingScope::ItemCategory) as $role) {
             $column = $role->categoryColumn;
 
@@ -38,6 +43,10 @@ class LegacyAccountSync
 
     public function reason(ReasonCode $reason): void
     {
+        if (! Schema::hasColumn('reason_codes', 'gl_account')) {
+            return;
+        }
+
         if (! ($reason->wasRecentlyCreated || $reason->wasChanged('gl_account') || $reason->wasChanged('affects'))) {
             return;
         }
@@ -57,6 +66,11 @@ class LegacyAccountSync
      */
     public function settings(InventorySetting|PurchasingSetting $settings): void
     {
+        $table = $settings instanceof InventorySetting ? 'inventory_settings' : 'purchasing_settings';
+        if (! Schema::hasColumn($table, 'default_accounts')) {
+            return;
+        }
+
         if (! ($settings->wasRecentlyCreated || $settings->wasChanged('default_accounts'))) {
             return;
         }

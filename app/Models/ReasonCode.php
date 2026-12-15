@@ -16,7 +16,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $code
  * @property string $name
  * @property ReasonAffects $affects
- * @property string|null $gl_account
+ * @property string|null $gl_account Legacy database compatibility; canonical mapping is account_role_mappings.
  * @property bool $requires_approval
  * @property list<string>|null $required_attachments
  * @property bool $is_system

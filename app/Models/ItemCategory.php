@@ -16,7 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Account columns are nullable: an empty column inherits from the parent, then the company default.
+ * Account overrides are stored in account_role_mappings; an absent mapping inherits from the parent, then company default.
  *
  * @property int $id
  * @property int $company_id
@@ -27,7 +27,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property RemovalStrategy|null $removal_strategy
  * @property Tracking|null $default_tracking
  * @property int|null $shelf_life_days
- * @property string|null $inventory_account
+ * @property string|null $inventory_account Legacy database compatibility; canonical mapping is account_role_mappings.
  * @property string|null $cogs_account
  * @property string|null $grni_account
  * @property string|null $adjustment_account
@@ -44,8 +44,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 #[Fillable([
     'company_id', 'parent_id', 'name', 'code', 'default_costing_method', 'removal_strategy', 'default_tracking',
-    'shelf_life_days', 'inventory_account', 'cogs_account', 'grni_account', 'adjustment_account', 'loss_account',
-    'wip_account', 'status',
+    'shelf_life_days', 'inventory_account', 'cogs_account', 'grni_account', 'adjustment_account', 'loss_account', 'wip_account', 'status',
 ])]
 class ItemCategory extends Model
 {

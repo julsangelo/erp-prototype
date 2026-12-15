@@ -13,6 +13,7 @@ use App\Models\ReasonCode;
 use App\Models\Uom;
 use App\Models\UomCategory;
 use App\Models\Warehouse;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Creates the rows every company needs before stock can move. Safe to run any number of times.
@@ -40,8 +41,8 @@ class InventoryBootstrapper
         $this->mainWarehouse($company, $warehouseCode, $warehouseName);
         $this->baseUnits($company);
         $this->reasonCodes($company);
-        $this->defaultAccounts($company);
         app(ChartBootstrapper::class)->ensureForCompany($company);
+        $this->defaultAccounts($company);
     }
 
     private function virtualLocations(Company $company): void
@@ -125,8 +126,11 @@ class InventoryBootstrapper
 
     private function defaultAccounts(Company $company): void
     {
-        $settings = InventorySetting::current();
+        if (! Schema::hasColumn('inventory_settings', 'default_accounts')) {
+            return;
+        }
 
+        $settings = InventorySetting::current();
         if ($settings->company_id === $company->id && $settings->default_accounts === null) {
             $settings->default_accounts = AccountRole::defaults();
             $settings->save();

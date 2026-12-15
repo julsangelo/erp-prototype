@@ -14,6 +14,7 @@ use App\Models\Company;
 use App\Models\GlAccount;
 use App\Purchasing\Enums\PurchasingProfile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Seeds charts and migrates today's account codes into them. Every step is idempotent: it adds what is missing
@@ -234,14 +235,16 @@ class ChartBootstrapper
         }
 
         foreach (AccountRoles::all() as $role) {
-            if ($role->categoryColumn !== null) {
+            if ($role->categoryColumn !== null && Schema::hasColumn('item_categories', $role->categoryColumn)) {
                 $values = DB::table('item_categories')->where('company_id', $companyId)->whereNotNull($role->categoryColumn)->distinct()->pluck($role->categoryColumn);
                 $codes = [...$codes, ...$values->map(fn ($code): string => (string) $code)->all()];
             }
         }
 
-        $reasons = DB::table('reason_codes')->where('company_id', $companyId)->whereNotNull('gl_account')->distinct()->pluck('gl_account');
-        $codes = [...$codes, ...$reasons->map(fn ($code): string => (string) $code)->all()];
+        if (Schema::hasColumn('reason_codes', 'gl_account')) {
+            $reasons = DB::table('reason_codes')->where('company_id', $companyId)->whereNotNull('gl_account')->distinct()->pluck('gl_account');
+            $codes = [...$codes, ...$reasons->map(fn ($code): string => (string) $code)->all()];
+        }
 
         foreach (self::JOURNAL_TABLES as $table) {
             foreach (['debit_account', 'credit_account'] as $column) {
@@ -344,7 +347,7 @@ class ChartBootstrapper
         $added = 0;
 
         foreach (AccountRoles::all() as $role) {
-            if ($role->categoryColumn === null) {
+            if ($role->categoryColumn === null || ! Schema::hasColumn('item_categories', $role->categoryColumn)) {
                 continue;
             }
 
@@ -370,6 +373,10 @@ class ChartBootstrapper
     /** reason_codes.gl_account → reason_code scope (scrap reasons map the loss role, others adjustment). */
     private function reasonMappings(int $companyId): int
     {
+        if (! Schema::hasColumn('reason_codes', 'gl_account')) {
+            return 0;
+        }
+
         $added = 0;
 
         foreach (DB::table('reason_codes')->where('company_id', $companyId)->whereNotNull('gl_account')->get(['id', 'code', 'affects', 'gl_account']) as $row) {
@@ -428,6 +435,12 @@ class ChartBootstrapper
         $result = [];
 
         foreach (['inventory_settings', 'purchasing_settings'] as $table) {
+            if (! Schema::hasColumn($table, 'default_accounts')) {
+                $result[] = [];
+
+                continue;
+            }
+
             $raw = DB::table($table)->where('company_id', $companyId)->value('default_accounts');
             $decoded = is_string($raw) ? json_decode($raw, true) : null;
             $json = [];

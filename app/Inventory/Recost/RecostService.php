@@ -2,6 +2,8 @@
 
 namespace App\Inventory\Recost;
 
+use App\Accounting\ChartBootstrapper;
+use App\Accounting\ChartResolver;
 use App\Inventory\AccountResolver;
 use App\Inventory\DocumentNumberer;
 use App\Inventory\Enums\AccountRole;
@@ -638,8 +640,9 @@ class RecostService
     private function counterAccount(Item $item, ?StockDocument $document, ?ProductionOrder $order): string
     {
         $type = $document?->doc_type;
-        $reason = $document?->reasonCode?->gl_account;
-        $reason = is_string($reason) && $reason !== '' ? $reason : null;
+        $reasonCode = $document?->reasonCode;
+        $reason = $reasonCode === null ? null : app(ChartResolver::class)
+            ->find(ChartBootstrapper::reasonRole($reasonCode->affects->value), $item->category, $reasonCode->id)?->code();
 
         return match (true) {
             $type === DocumentType::VendorReturn => VarianceAccounts::code(VarianceAccounts::PPV),

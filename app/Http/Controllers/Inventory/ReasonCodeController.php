@@ -2,13 +2,17 @@
 
 namespace App\Http\Controllers\Inventory;
 
+use App\Accounting\AccountMapper;
 use App\Accounting\ChartAccountRule;
 use App\Accounting\ChartBootstrapper;
+use App\Accounting\Enums\MappingScope;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\Inventory\Concerns\SetupPages;
 use App\Inventory\Enums\ReasonAffects;
 use App\Inventory\Enums\RecordStatus;
+use App\Models\AccountRoleMapping;
 use App\Models\Company;
+use App\Models\GlAccount;
 use App\Models\ReasonCode;
 use App\Models\StockDocument;
 use App\Support\ActivityLogger;
@@ -43,7 +47,7 @@ class ReasonCodeController extends Controller
                     'name' => $reason->name,
                     'affects' => $reason->affects->value,
                     'affects_label' => $reason->affects->label(),
-                    'gl_account' => $reason->gl_account,
+                    'gl_account' => $this->accountCode($reason),
                     'requires_approval' => $reason->requires_approval,
                     'required_attachments' => $reason->required_attachments ?? [],
                     'is_system' => $reason->is_system,
@@ -66,6 +70,7 @@ class ReasonCodeController extends Controller
             $reason = new ReasonCode(['company_id' => $companyId, 'is_system' => false, ...$this->attributes($data)]);
             $reason->created_by = $this->actorId($request);
             $reason->save();
+            $this->saveAccountMapping($reason, $data['gl_account'] ?? null, $request);
 
             ActivityLogger::record('reason_code.created', $reason, "Created reason code {$reason->code}.", ['after' => $this->snapshot($reason)]);
 
@@ -93,18 +98,20 @@ class ReasonCodeController extends Controller
             $reason = ReasonCode::query()->whereKey($reasonCode->id)->lockForUpdate()->firstOrFail();
             $before = $this->snapshot($reason);
             $reason->fill([...$this->attributes($data), 'status' => RecordStatus::from($this->text($data['status']))]);
+            $reason->updated_by = $this->actorId($request);
+            $reason->save();
+            if ($before['affects'] !== $reason->affects->value) {
+                app(AccountMapper::class)->set($reason->company_id, ChartBootstrapper::reasonRole($before['affects']), MappingScope::ReasonCode, $reason->id, null, $this->actorId($request));
+            }
+            $this->saveAccountMapping($reason, $data['gl_account'] ?? null, $request);
             $after = $this->snapshot($reason);
             $changed = array_keys(array_diff_assoc(
                 array_map(fn ($value): string => (string) json_encode($value), $before),
                 array_map(fn ($value): string => (string) json_encode($value), $after),
             ));
-
             if (array_diff($changed, ['status']) !== [] && StockDocument::query()->where('reason_code_id', $reason->id)->exists()) {
                 $this->fail('reason_code', "{$before['code']} is used on stock documents: it can only be deactivated.");
             }
-
-            $reason->updated_by = $this->actorId($request);
-            $reason->save();
 
             if ($changed !== []) {
                 ActivityLogger::record('reason_code.updated', $reason, "Updated reason code {$reason->code}.", ['before' => $before, 'after' => $after]);
@@ -121,7 +128,7 @@ class ReasonCodeController extends Controller
     {
         $affects = (string) request()->input('affects');
         // The saved code is only exempt while the reason keeps its role (scrap → loss, others → adjustment).
-        $unchanged = $reason !== null && $reason->affects->value === $affects ? $reason->gl_account : null;
+        $unchanged = $reason !== null && $reason->affects->value === $affects ? $this->accountCode($reason) : null;
 
         return [
             'code' => ['required', 'string', 'max:20', 'regex:/^[A-Za-z0-9-]+$/', Rule::unique('reason_codes', 'code')->where('company_id', $companyId)->ignore($reason?->id)],
@@ -154,7 +161,6 @@ class ReasonCodeController extends Controller
             'code' => strtoupper($this->text($data['code'])),
             'name' => $this->text($data['name']),
             'affects' => ReasonAffects::from($this->text($data['affects'])),
-            'gl_account' => $this->nullableText($data['gl_account'] ?? null),
             'requires_approval' => (bool) ($data['requires_approval'] ?? false),
             'required_attachments' => $attachments === [] ? null : $attachments,
         ];
@@ -167,10 +173,35 @@ class ReasonCodeController extends Controller
             'code' => $reason->code,
             'name' => $reason->name,
             'affects' => $reason->affects->value,
-            'gl_account' => $reason->gl_account,
+            'gl_account' => $this->accountCode($reason),
             'requires_approval' => $reason->requires_approval,
             'required_attachments' => $reason->required_attachments,
             'status' => $reason->status->value,
         ];
+    }
+
+    private function accountCode(ReasonCode $reason): ?string
+    {
+        $mapping = AccountRoleMapping::query()->with('account')->where('company_id', $reason->company_id)
+            ->where('role', ChartBootstrapper::reasonRole($reason->affects->value))
+            ->where('scope_type', MappingScope::ReasonCode)->where('scope_id', $reason->id)->first();
+
+        return $mapping?->account?->code;
+    }
+
+    private function saveAccountMapping(ReasonCode $reason, mixed $code, Request $request): void
+    {
+        $account = is_string($code) && $code !== ''
+            ? GlAccount::query()->where('company_id', $reason->company_id)->where('code', $code)->first()
+            : null;
+
+        app(AccountMapper::class)->set(
+            $reason->company_id,
+            ChartBootstrapper::reasonRole($reason->affects->value),
+            MappingScope::ReasonCode,
+            $reason->id,
+            $account,
+            $this->actorId($request),
+        );
     }
 }

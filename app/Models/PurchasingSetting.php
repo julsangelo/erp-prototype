@@ -23,8 +23,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $price_tolerance_amount
  * @property bool $prices_include_vat
  * @property bool $ewt_enabled
+ * @property array<string, string>|null $default_accounts Legacy database compatibility during migration.
  * @property int|null $updated_by
- * @property array<string, string>|null $default_accounts
  * @property CarbonInterface|null $created_at
  * @property CarbonInterface|null $updated_at
  * @property-read Company|null $company
@@ -57,17 +57,6 @@ class PurchasingSetting extends Model
             ],
         );
     }
-
-    /** Legacy default codes: a seed source for the chart of accounts mapping, no longer read for postings. */
-    public const array DEFAULT_ACCOUNTS = [
-        'grni' => '2110',
-        'ap' => '2100',
-        'input_vat' => '1410',
-        'ewt_payable' => '2160',
-        'ppv' => '5180',
-        'asset_clearing' => '1590',
-        'accrued_import' => '2120',
-    ];
 
     /**
      * Account code for a role such as `grni` or `ap`, from the chart of accounts mapping (`accrued_import` is an
@@ -136,13 +125,13 @@ class PurchasingSetting extends Model
             'company_id' => 'integer',
             'business_profile' => PurchasingProfile::class,
             'features' => 'array',
-            'default_accounts' => 'array',
             'default_match_mode' => MatchMode::class,
             'qty_tolerance_pct' => 'decimal:4',
             'price_tolerance_pct' => 'decimal:4',
             'price_tolerance_amount' => 'decimal:4',
             'prices_include_vat' => 'boolean',
             'ewt_enabled' => 'boolean',
+            'default_accounts' => 'array',
             'updated_by' => 'integer',
         ];
     }
