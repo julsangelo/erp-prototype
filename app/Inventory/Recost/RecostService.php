@@ -7,6 +7,7 @@ use App\Inventory\DocumentNumberer;
 use App\Inventory\Enums\AccountRole;
 use App\Inventory\Enums\CostingMethod;
 use App\Inventory\Enums\DocumentType;
+use App\Inventory\Enums\JournalStatus;
 use App\Inventory\Enums\RecostStatus;
 use App\Inventory\Enums\RecostTrigger;
 use App\Inventory\Exceptions\InventoryException;
@@ -14,6 +15,7 @@ use App\Inventory\Exceptions\RecostException;
 use App\Inventory\Valuation\VarianceAccounts;
 use App\Manufacturing\Enums\ProductionOrderStatus;
 use App\Models\Company;
+use App\Models\InventoryJournalEntry;
 use App\Models\InventorySetting;
 use App\Models\Item;
 use App\Models\ItemValuation;
@@ -22,11 +24,13 @@ use App\Models\ProductionOrder;
 use App\Models\RecostJob;
 use App\Models\RecostJobItem;
 use App\Models\RecostJobLine;
+use App\Models\StockBalance;
 use App\Models\StockDocument;
 use App\Models\StockMove;
 use App\Models\User;
 use App\Support\ActivityLogger;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -157,6 +161,106 @@ class RecostService
 
             return $locked;
         }, attempts: 3);
+    }
+
+    /** Apply a reviewed preview once, updating moving-average valuation and creating pending GL entries. */
+    public function post(RecostJob $job, User $reviewer): RecostJob
+    {
+        return DB::transaction(function () use ($job, $reviewer): RecostJob {
+            $locked = RecostJob::query()->whereKey($job->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->status === RecostStatus::Posted) {
+                return $locked;
+            }
+
+            if ($locked->status !== RecostStatus::Preview) {
+                throw new RecostException("{$locked->number} must have a current preview before it can be posted.", 'job');
+            }
+
+            if ($locked->maker_id === $reviewer->id) {
+                throw new RecostException('The person who built the preview cannot post it. Ask another authorized reviewer.', 'job');
+            }
+
+            $items = RecostJobItem::query()->where('job_id', $locked->id)->orderBy('item_id')->lockForUpdate()->get();
+            $itemIds = $items->pluck('item_id')->map(fn ($id): int => (int) $id)->all();
+            $watermark = StockMove::query()->whereIn('item_id', $itemIds)->max('id');
+
+            if (($watermark === null ? null : (int) $watermark) !== $locked->move_watermark) {
+                throw new RecostException('Stock moved after this preview was built. Refresh the preview and review it again.', 'job');
+            }
+
+            $balances = StockBalance::query()->whereIn('item_id', $itemIds)->orderBy('item_id')->orderBy('id')->lockForUpdate()->get()->groupBy('item_id');
+            $valuations = ItemValuation::query()->whereIn('item_id', $itemIds)->orderBy('item_id')->lockForUpdate()->get()->keyBy('item_id');
+            foreach ($items as $row) {
+                $valuation = $valuations->get($row->item_id);
+                $currentValue = BigDecimal::of($valuation?->total_value ?? '0')->toScale(4);
+                $currentQty = BigDecimal::of($valuation?->qty_on_hand ?? '0')->toScale(4);
+
+                if ($row->old_value === null || $row->qty_on_hand === null
+                    || $currentValue->compareTo($row->old_value) !== 0
+                    || $currentQty->compareTo($row->qty_on_hand) !== 0
+                    || $row->new_value === null || $row->new_average === null) {
+                    throw new RecostException('Valuation changed after this preview was built. Refresh the preview and review it again.', 'job');
+                }
+
+                $valuation ??= new ItemValuation(['company_id' => $locked->company_id, 'item_id' => $row->item_id]);
+                $valuation->total_value = (string) BigDecimal::of($row->new_value)->toScale(4, RoundingMode::HalfUp);
+                $valuation->average_cost = (string) BigDecimal::of($row->new_average)->toScale(6, RoundingMode::HalfUp);
+                $valuation->save();
+
+                $this->spreadBalances($balances->get($row->item_id, collect())->all(), BigDecimal::of($row->new_average), BigDecimal::of($row->new_value));
+                Item::query()->whereKey($row->item_id)->update(['average_cost' => $valuation->average_cost]);
+            }
+
+            foreach ($locked->lines()->orderBy('id')->get() as $line) {
+                $difference = BigDecimal::of($line->difference);
+
+                if ($difference->isZero()) {
+                    continue;
+                }
+
+                InventoryJournalEntry::query()->create([
+                    'company_id' => $locked->company_id,
+                    'stock_move_id' => $line->stock_move_id,
+                    'production_order_id' => $line->production_order_id,
+                    'source_type' => $locked->getMorphClass(),
+                    'source_id' => $locked->id,
+                    'entry_date' => $line->entry_date,
+                    'debit_account' => $line->debit_account,
+                    'credit_account' => $line->credit_account,
+                    'amount' => (string) $difference->abs()->toScale(4),
+                    'memo' => "Recost {$locked->number} · item {$line->item_id}",
+                    'status' => JournalStatus::Pending,
+                ]);
+            }
+
+            RecostJobItem::query()->where('job_id', $locked->id)->update(['open' => false, 'open_item_key' => null]);
+            $locked->status = RecostStatus::Posted;
+            $locked->posted_by = $reviewer->id;
+            $locked->posted_at = now();
+            $locked->idempotency_key = 'recost-job-'.$locked->id;
+            $locked->save();
+
+            ActivityLogger::record('recost_job.posted', $locked, "Posted recost job {$locked->number} after independent review.");
+
+            return $locked;
+        }, attempts: 3);
+    }
+
+    /** @param list<StockBalance> $balances */
+    private function spreadBalances(array $balances, BigDecimal $average, BigDecimal $target): void
+    {
+        $stocked = array_values(array_filter($balances, fn (StockBalance $balance): bool => ! BigDecimal::of($balance->qty_on_hand)->isZero()));
+        $remaining = $target;
+
+        foreach ($stocked as $index => $balance) {
+            $value = $index === count($stocked) - 1
+                ? $remaining
+                : BigDecimal::of($balance->qty_on_hand)->multipliedBy($average)->toScale(4, RoundingMode::HalfUp);
+            $remaining = $remaining->minus($value);
+            $balance->value = (string) $value->toScale(4, RoundingMode::HalfUp);
+            $balance->save();
+        }
     }
 
     /**

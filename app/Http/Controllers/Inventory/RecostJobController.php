@@ -33,9 +33,9 @@ use Inertia\Inertia;
 use Inertia\Response;
 
 /**
- * Accounting > Recost jobs (RC-1: log, manual job and preview; nothing is posted).
+ * Accounting > Recost jobs (RC-2 adds maker-checker posting).
  * Viewing needs inventory.costs.view or inventory.recost.run; costs are masked without inventory.costs.view.
- * Building, refreshing and discarding need inventory.recost.run.
+ * Building, refreshing and discarding need inventory.recost.run; posting needs inventory.recost.post.
  */
 class RecostJobController extends Controller
 {
@@ -164,7 +164,7 @@ class RecostJobController extends Controller
         $this->ensureCompany($job);
 
         $costs = $this->canSeeCosts();
-        $job->load(['maker:id,name', 'canceller:id,name', 'triggerDocument:id,number', 'items.item.baseUom']);
+        $job->load(['maker:id,name', 'poster:id,name', 'canceller:id,name', 'triggerDocument:id,number', 'items.item.baseUom']);
         $lines = $job->lines()
             ->with(['item:id,sku,name,base_uom_id', 'item.baseUom', 'stockMove.document', 'stockMove.toLocation', 'productionOrder:id,number,status'])
             ->orderBy('item_id')
@@ -186,6 +186,9 @@ class RecostJobController extends Controller
                 'trigger_document' => $job->triggerDocument->number ?? null,
                 'from_date' => $job->from_date->format('d M Y'),
                 'maker' => $this->userName($job->maker),
+                'posted_by' => $this->userName($job->poster),
+                'posted_at' => $job->posted_at?->format('d M Y H:i'),
+                'can_post' => Gate::allows('inventory.recost.post') && $job->status === RecostStatus::Preview && $job->maker_id !== auth()->id(),
                 'created' => $job->created_at?->format('d M Y H:i'),
                 'previewed_at' => $job->previewed_at?->format('d M Y H:i'),
                 'move_watermark' => $job->move_watermark,
@@ -231,6 +234,17 @@ class RecostJobController extends Controller
 
         $job = $this->recost->refresh($job);
         Inertia::flash('message', $this->outcome($job, 'Refreshed'));
+
+        return to_route('accounting.recost.show', $job);
+    }
+
+    public function post(Request $request, RecostJob $job): RedirectResponse
+    {
+        Gate::authorize('inventory.recost.post');
+        $this->ensureCompany($job);
+
+        $job = $this->recost->post($job, $this->actor($request));
+        Inertia::flash('message', "Posted {$job->number}. Valuation is updated and journal entries are pending GL posting.");
 
         return to_route('accounting.recost.show', $job);
     }
