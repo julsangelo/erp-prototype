@@ -114,6 +114,8 @@ class PermissionsTest extends TestCase
             'hr.employees.private.manage',
             'hr.employees.private.view',
             'hr.employees.view',
+            'hr.leave.manage',
+            'hr.leave.view',
             'hr.overview.view',
             'hr.positions.manage',
             'hr.positions.view',

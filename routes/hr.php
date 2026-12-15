@@ -8,6 +8,8 @@ use App\Http\Controllers\HumanResources\EmploymentClassificationController;
 use App\Http\Controllers\HumanResources\EmploymentHistoryController;
 use App\Http\Controllers\HumanResources\HolidayCalendarController;
 use App\Http\Controllers\HumanResources\JobPositionController;
+use App\Http\Controllers\HumanResources\LeaveBalanceController;
+use App\Http\Controllers\HumanResources\LeaveTypeController;
 use App\Http\Controllers\HumanResources\OrganizationController;
 use App\Http\Controllers\HumanResources\OverviewController;
 use App\Http\Controllers\HumanResources\PayrollGroupController;
@@ -41,9 +43,24 @@ Route::prefix('hr')->name('hr.')->group(function (): void {
     Route::get('compensation', [EmploymentHistoryController::class, 'compensationIndex'])
         ->middleware('cache.headers:private;no_store')->name('compensation.index');
 
+    Route::controller(LeaveTypeController::class)->prefix('leave-types')->name('leave-types.')->group(function (): void {
+        Route::get('/', 'index')->middleware('can:hr.leave.view')->name('index');
+        Route::get('{leaveType}', 'show')->middleware('can:hr.leave.view')->whereNumber('leaveType')->name('show');
+        Route::post('/', 'store')->middleware('can:hr.leave.manage')->name('store');
+        Route::patch('{leaveType}', 'update')->middleware('can:hr.leave.manage')->whereNumber('leaveType')->name('update');
+    });
+
+    Route::get('leave-balances', [LeaveBalanceController::class, 'index'])
+        ->middleware(['can:hr.leave.view', 'cache.headers:private;no_store'])->name('leave-balances.index');
+
     Route::prefix('employees/{employeeRecord}')->name('employees.')
         ->whereNumber('employeeRecord')->middleware('cache.headers:private;no_store')
         ->group(function (): void {
+            Route::get('leave-balances', [LeaveBalanceController::class, 'show'])
+                ->middleware('can:hr.leave.view')->name('leave-balances.show');
+            Route::post('leave-balances', [LeaveBalanceController::class, 'store'])
+                ->middleware('can:hr.leave.manage')->name('leave-balances.store');
+
             Route::controller(EmployeeScheduleController::class)->prefix('schedule')->name('schedule.')->group(function (): void {
                 Route::get('/', 'show')->middleware('can:hr.schedules.view')->name('show');
                 Route::middleware('can:hr.schedules.manage')->group(function (): void {

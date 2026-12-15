@@ -19,6 +19,7 @@ import { useCan } from '@/lib/permissions';
 import { activate, deactivate, edit, index, show } from '@/routes/hr/employees';
 import { create as createAssignment } from '@/routes/hr/employees/assignments';
 import { show as compensation } from '@/routes/hr/employees/compensation';
+import { show as leaveBalances } from '@/routes/hr/employees/leave-balances';
 import { show as payrollDetails } from '@/routes/hr/employees/payroll-details';
 import { show as privateRecords } from '@/routes/hr/employees/private';
 import { show as schedule } from '@/routes/hr/employees/schedule';
@@ -136,6 +137,13 @@ export default function EmployeeProfile({
                 subtitle={employee.employee_number}
                 actions={
                     <div className="flex flex-wrap gap-2">
+                        {can('hr.leave.view') && (
+                            <Button variant="outline" asChild>
+                                <Link href={leaveBalances(employee.id)}>
+                                    Leave balances
+                                </Link>
+                            </Button>
+                        )}
                         {can('hr.schedules.view') && (
                             <Button variant="outline" asChild>
                                 <Link href={schedule(employee.id)}>

@@ -2,9 +2,11 @@
 
 use App\Models\Role;
 use App\Models\User;
+use App\Support\ShiftPattern;
 use App\UserStatus;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -27,3 +29,5 @@ Artisan::command('users:grant-admin {email}', function (string $email): int {
 
     return 0;
 })->purpose('Grant administrator access to an existing active account');
+
+Schedule::command('hr:process-leave-policies')->daily()->timezone(ShiftPattern::DefaultTimezone)->withoutOverlapping();
