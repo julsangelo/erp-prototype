@@ -17,6 +17,9 @@ abstract class TestCase extends BaseTestCase
 
         $connection = app('db')->connection();
         $fixtureKey = $connection->getName().':'.$connection->getDatabaseName();
+        if ($connection->getDriverName() === 'sqlite' && $connection->getDatabaseName() === ':memory:') {
+            $fixtureKey .= ':'.spl_object_id($connection->getPdo());
+        }
         if (isset(self::$legacyAccountFixturesInstalled[$fixtureKey])) {
             return;
         }
