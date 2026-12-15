@@ -1,6 +1,6 @@
 ﻿# ERP Project Status
 
-**Status checked:** 15 December 2026, 14:48 SGT
+**Status checked:** 15 December 2026, 15:18 SGT
 **Source:** live GitHub state for [`julsangelo/erp-prototype`](https://github.com/julsangelo/erp-prototype). This page separates work already on `main`, work implemented in open pull requests, and follow-on work described by those pull requests.
 
 ## Current state
@@ -18,7 +18,7 @@ Completion below measures integration into `main`, not how much code exists on a
 | P2       | PO expense-account picker; Recost RC-2 then RC-3; Accounting A1-2 then A1-3                                             | 60% (3/5 items merged) | PO picker #34 and Recost RC-2/#36 and RC-3/#37 are merged. A1-2 is in progress, then A1-3. |
 | P3       | January 2027 payroll sample source verification                                                                         |            0% verified | Confirm official PhilHealth coverage before calling the sample ready.                      |
 
-Accounting A1-2 is in progress. PRs #25–28 and #30–32 were authored by the repository contributor; this handoff updated and integrated them in dependency order. PR #34 implemented the PO picker in this handoff.
+Accounting A1-2 is in progress as PR #38. PRs #25–28 and #30–32 were authored by the repository contributor; this handoff updated and integrated them in dependency order. PR #34 implemented the PO picker in this handoff.
 
 ### Open pull requests
 
@@ -30,9 +30,9 @@ Accounting A1-2 is in progress. PRs #25–28 and #30–32 were authored by the r
 | Purchasing                | [#34](https://github.com/julsangelo/erp-prototype/pull/34)                                                                                                                        | Merged chart-of-accounts picker for PO expense lines.                                                 |
 | Project status            | [#35](https://github.com/julsangelo/erp-prototype/pull/35)                                                                                                                        | This refreshed status snapshot.                                                                       |
 | Inventory recost          | [#36](https://github.com/julsangelo/erp-prototype/pull/36), [#37](https://github.com/julsangelo/erp-prototype/pull/37)                                                            | RC-2 and RC-3 automatic queueing/nightly worker merged.                                               |
-| Accounting                | A1-2 in progress                                                                                                                                                                  | Built-in GL lines, reports, opening balances and books-closed posting lock.                           |
+| Accounting                | [#38](https://github.com/julsangelo/erp-prototype/pull/38)                                                                                                                        | A1-2: built-in GL lines, reports, opening balances and books-closed posting lock.                      |
 
-PRs #25–37 listed above are merged; Accounting A1-2 is the active priority implementation.
+PRs #25–37 listed above are merged; #38 is the active priority implementation.
 
 ## Follow-on work explicitly called out in the PRs
 
