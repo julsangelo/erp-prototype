@@ -20,12 +20,14 @@ use Illuminate\Support\Facades\DB;
  * @property Carbon|null $email_verified_at
  * @property string $password
  * @property int $role_id
+ * @property int|null $department_id
  * @property UserStatus $status
  * @property bool $setup_pending
  * @property string|null $remember_token
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property-read Role|null $role
+ * @property-read Department|null $department
  */
 #[Fillable(['name', 'email', 'password', 'role_id', 'status'])]
 #[Hidden(['password', 'remember_token', 'setup_pending'])]
@@ -46,6 +48,12 @@ class User extends Authenticatable
     public function role(): BelongsTo
     {
         return $this->belongsTo(Role::class);
+    }
+
+    /** @return BelongsTo<Department, $this> */
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
     }
 
     public function hasPermission(string $key): bool
@@ -94,6 +102,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'role_id' => 'integer',
+            'department_id' => 'integer',
             'status' => UserStatus::class,
             'setup_pending' => 'boolean',
         ];

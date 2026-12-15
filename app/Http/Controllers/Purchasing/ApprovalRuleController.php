@@ -65,14 +65,17 @@ class ApprovalRuleController extends Controller
             $current->update(['status' => RecordStatus::Archived->value, 'updated_at' => now()]);
 
             foreach ($bands as $band) {
-                foreach ($band['approver_role_ids'] as $position => $roleId) {
+                foreach ($band['approvers'] as $position => $approver) {
                     $rule = new ApprovalRule([
                         'document_type' => $type,
                         'department_id' => $band['department_id'],
                         'min_amount' => $band['min_amount'],
                         'max_amount' => $band['max_amount'],
                         'step' => $position + 1,
-                        'approver_role_id' => $roleId,
+                        'approver_type' => $approver['type'],
+                        'approver_role_id' => $approver['role_id'],
+                        'approver_user_id' => $approver['user_id'],
+                        'fallback_role_id' => $approver['fallback_role_id'],
                         'status' => RecordStatus::Active,
                     ]);
                     $rule->company_id = $companyId;
@@ -97,7 +100,7 @@ class ApprovalRuleController extends Controller
         return to_route('purchasing.settings.edit');
     }
 
-    /** @return list<array{department_id: int|null, department_name: string|null, min_amount: string, max_amount: string|null, approvers: list<array{role_id: int, role_name: string}>}> */
+    /** @return list<array<string, mixed>> */
     private function snapshot(string $type): array
     {
         foreach (PurchasingSettingsController::approvalMatrix() as $matrix) {
