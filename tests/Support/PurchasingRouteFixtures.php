@@ -50,7 +50,6 @@ use App\Purchasing\RfqService;
 use App\Purchasing\SubcontractService;
 use App\Purchasing\SupplierInvoiceService;
 use App\Purchasing\VendorReturnService;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -466,7 +465,7 @@ final class PurchasingRouteFixtures
             'received_by_name' => 'Ana Lim',
             'supplier_dr_no' => 'DR-1',
             'lines' => [['row' => 0, 'purchase_order_line_id' => (int) $order->lines()->value('id'), 'qty' => '1']],
-        ], UploadedFile::fake()->image('dr.jpg'), (string) Str::uuid());
+        ], ImageFixtures::png(), (string) Str::uuid());
     }
 
     /** @return array<string, mixed> */
