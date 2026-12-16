@@ -1,5 +1,7 @@
 # ERP Prototype — Containerization Handover
 
+For an end-user walkthrough, see the [English beginner's manual](docs/USER-MANUAL-EN.md). For the current Windows SQLite setup, see [Local setup](docs/LOCAL-SETUP-WINDOWS.md); reproduced issues and test limits are in [Local test findings](docs/LOCAL-TEST-FINDINGS.md). The functional cases and edge-case checklist are in the [QA test plan](docs/QA-TEST-PLAN.md).
+
 This guide sets up the project for local development on Windows using Ubuntu through WSL 2 and Docker Desktop.
 
 The application uses Laravel Sail's PHP 8.5 runtime. Sail provides the Dockerfile under `vendor/laravel/sail/runtimes/8.5`, so Composer dependencies must be installed before building the application image.

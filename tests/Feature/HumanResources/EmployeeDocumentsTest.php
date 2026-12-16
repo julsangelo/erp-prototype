@@ -30,6 +30,7 @@ class EmployeeDocumentsTest extends TestCase
     public function test_hr_tracks_a_required_item_uploads_it_and_downloads_an_attachment_with_safe_metadata(): void
     {
         $disk = Storage::fake(EmployeeDocuments::DISK);
+        $this->assertSame('private', config('filesystems.disks.'.EmployeeDocuments::DISK.'.visibility'));
         $employee = Employee::factory()->create();
         $this->actingAs(User::factory()->withRole('hr_officer')->create());
 
@@ -63,7 +64,10 @@ class EmployeeDocumentsTest extends TestCase
         $this->assertMatchesRegularExpression('/^[0-9a-f-]{36}\.pdf$/', $document->storage_name);
         $path = "{$employee->company_id}/{$employee->id}/{$document->storage_name}";
         $disk->assertExists($path);
-        $this->assertSame('private', $disk->getVisibility($path));
+        // Windows does not preserve POSIX visibility bits on the fake local disk.
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $this->assertSame('private', $disk->getVisibility($path));
+        }
         $this->assertSame([$path], $disk->allFiles());
 
         $this->get(route('hr.employees.private.show', $employee))->assertOk()

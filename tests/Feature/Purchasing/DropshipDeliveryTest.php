@@ -44,6 +44,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Inertia\Testing\AssertableInertia;
+use Tests\Support\ImageFixtures;
 use Tests\TestCase;
 
 /**
@@ -198,7 +199,7 @@ class DropshipDeliveryTest extends TestCase
         $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['photo' => UploadedFile::fake()->create('dr.pdf', 10, 'application/pdf')])
             ->assertSessionHasErrors('photo');
 
-        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['photo' => UploadedFile::fake()->image('dr.jpg', 640, 480)])
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['photo' => ImageFixtures::png()])
             ->assertSessionHasNoErrors();
 
         $confirmation = DropshipConfirmation::query()->sole();
@@ -548,7 +549,7 @@ class DropshipDeliveryTest extends TestCase
     {
         $order = $this->sentOrder();
         $line = $order->lines()->firstOrFail();
-        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['photo' => UploadedFile::fake()->image('dr.jpg')])->assertSessionHasNoErrors();
+        $this->confirm($order, [['purchase_order_line_id' => $line->id, 'qty' => '10']], ['photo' => ImageFixtures::png()])->assertSessionHasNoErrors();
         $confirmation = DropshipConfirmation::query()->sole();
         $this->setFeature(PurchasingFeature::Dropship, false);
 

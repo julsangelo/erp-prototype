@@ -402,8 +402,9 @@ function CategoryForm({
                 title="Default GL accounts"
                 labelledBy="category-accounts"
                 description="Picked from the chart of accounts; the same overrides show in Accounting › Account mapping. Leave an account on Inherit to use the parent's or the company default."
+                className="grid-cols-[minmax(0,1fr)]"
             >
-                <div className="rounded-md border border-border">
+                <div className="w-full min-w-0 overflow-hidden rounded-md border border-border">
                     <Table aria-labelledby="category-accounts">
                         <TableHeader className={tableHead}>
                             <TableRow>
